@@ -77,6 +77,7 @@ class PlaybackService : MediaLibraryService() {
     }
     private var screenOff: android.content.BroadcastReceiver? = null
     private var displayListener: android.hardware.display.DisplayManager.DisplayListener? = null
+    private var alarmPlaybackCallback: android.media.AudioManager.AudioPlaybackCallback? = null
     private var keyguardLockedListener: Any? = null
     private var lastKeyguardLocked: Boolean = false
     private var lastDefaultDisplayState: Int = android.view.Display.STATE_UNKNOWN
@@ -311,11 +312,37 @@ class PlaybackService : MediaLibraryService() {
                 schedulePostWakeLockCheck(source)
             }
         }
+        fun refreshNextAlarm() {
+            val trigger = runCatching {
+                (getSystemService(ALARM_SERVICE) as? android.app.AlarmManager)?.nextAlarmClock?.triggerTime ?: 0L
+            }.getOrDefault(0L)
+            LockPlayerPolicy.updateScheduledAlarm(trigger, System.currentTimeMillis())
+        }
+        refreshNextAlarm()
+        val audioManagerForAlarms = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager
+        if (audioManagerForAlarms != null) {
+            val cb = object : android.media.AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>) {
+                    val ringing = configs.any { it.audioAttributes.usage == android.media.AudioAttributes.USAGE_ALARM }
+                    val wasRinging = LockPlayerPolicy.alarmAudioActive
+                    LockPlayerPolicy.alarmAudioActive = ringing
+                    if (ringing && !wasRinging) {
+                        cancelPostWakeLockCheck()
+                        CarLog.lockPlayer(this@PlaybackService, "alarm audio started (USAGE_ALARM); dismissing lock player")
+                        bridge.dismissLockPlayerForAlarm()
+                    }
+                }
+            }
+            alarmPlaybackCallback = cb
+            runCatching { audioManagerForAlarms.registerAudioPlaybackCallback(cb, mainHandler) }
+        }
         screenOff = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         LockPlayerPolicy.isDreaming = false
+                        if (!LockPlayerPolicy.alarmAudioActive) LockPlayerPolicy.alarmAlertBroadcastActive = false
+                        refreshNextAlarm()
                         cancelPostWakeLockCheck()
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "screen OFF received; wants=${wantsLockPlayer(player)}")
@@ -323,6 +350,7 @@ class PlaybackService : MediaLibraryService() {
                     Intent.ACTION_SCREEN_ON -> handleWakeSignal("screen ON received")
                     Intent.ACTION_DREAMING_STARTED -> {
                         LockPlayerPolicy.isDreaming = true
+                        refreshNextAlarm()
                         cancelPostWakeLockCheck()
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "dreaming STARTED; wants=${wantsLockPlayer(player)}")
@@ -330,8 +358,36 @@ class PlaybackService : MediaLibraryService() {
                     Intent.ACTION_DREAMING_STOPPED -> handleWakeSignal("dreaming STOPPED")
                     Intent.ACTION_USER_PRESENT -> {
                         LockPlayerPolicy.isDreaming = false
+                        LockPlayerPolicy.clearFiredAlarmWindow()
                         cancelPostWakeLockCheck()
                         CarLog.lockPlayer(this@PlaybackService, "user PRESENT received")
+                    }
+                    android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> {
+                        refreshNextAlarm()
+                        if (LockPlayerPolicy.isAlarmActive(this@PlaybackService)) {
+                            cancelPostWakeLockCheck()
+                            CarLog.lockPlayer(this@PlaybackService, "scheduled alarm fired; dismissing lock player")
+                            bridge.dismissLockPlayerForAlarm()
+                        }
+                    }
+                    "com.android.deskclock.ALARM_ALERT",
+                    "com.google.android.deskclock.ALARM_ALERT",
+                    "com.samsung.sec.android.clockpackage.alarm.ALARM_ALERT",
+                    "com.samsung.sec.android.clockpackage.alarm.ALARM_STARTED_IN_ALERT" -> {
+                        LockPlayerPolicy.alarmAlertBroadcastActive = true
+                        cancelPostWakeLockCheck()
+                        CarLog.lockPlayer(this@PlaybackService, "alarm alert broadcast (${intent.action}); dismissing lock player")
+                        bridge.dismissLockPlayerForAlarm()
+                    }
+                    "com.android.deskclock.ALARM_DONE",
+                    "com.android.deskclock.ALARM_DISMISS",
+                    "com.android.deskclock.ALARM_SNOOZE",
+                    "com.google.android.deskclock.ALARM_DONE",
+                    "com.google.android.deskclock.ALARM_DISMISS",
+                    "com.google.android.deskclock.ALARM_SNOOZE",
+                    "com.samsung.sec.android.clockpackage.alarm.ALARM_STOPPED_IN_ALERT" -> {
+                        LockPlayerPolicy.clearFiredAlarmWindow()
+                        refreshNextAlarm()
                     }
                 }
             }
@@ -344,6 +400,18 @@ class PlaybackService : MediaLibraryService() {
                 addAction(Intent.ACTION_DREAMING_STARTED)
                 addAction(Intent.ACTION_DREAMING_STOPPED)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+                addAction("com.android.deskclock.ALARM_ALERT")
+                addAction("com.google.android.deskclock.ALARM_ALERT")
+                addAction("com.samsung.sec.android.clockpackage.alarm.ALARM_ALERT")
+                addAction("com.samsung.sec.android.clockpackage.alarm.ALARM_STARTED_IN_ALERT")
+                addAction("com.android.deskclock.ALARM_DONE")
+                addAction("com.android.deskclock.ALARM_DISMISS")
+                addAction("com.android.deskclock.ALARM_SNOOZE")
+                addAction("com.google.android.deskclock.ALARM_DONE")
+                addAction("com.google.android.deskclock.ALARM_DISMISS")
+                addAction("com.google.android.deskclock.ALARM_SNOOZE")
+                addAction("com.samsung.sec.android.clockpackage.alarm.ALARM_STOPPED_IN_ALERT")
             },
             androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
@@ -926,7 +994,12 @@ class PlaybackService : MediaLibraryService() {
             runCatching { (getSystemService(DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)?.unregisterDisplayListener(dl) }
         }
         displayListener = null
+        alarmPlaybackCallback?.let { cb ->
+            runCatching { (getSystemService(AUDIO_SERVICE) as? android.media.AudioManager)?.unregisterAudioPlaybackCallback(cb) }
+        }
+        alarmPlaybackCallback = null
         LockPlayerPolicy.isDreaming = false
+        LockPlayerPolicy.alarmAudioActive = false
         session?.player?.let { memory.saveCursor(it) }
         if (::crossfader.isInitialized) crossfader.close()
         scope.cancel()
