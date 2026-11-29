@@ -1,5 +1,6 @@
 package com.local.hive.mobile.ui
 
+import androidx.compose.ui.graphics.luminance
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.LocalHiveColors
 import com.local.hive.mobile.ui.theme.withAccent
@@ -72,28 +73,31 @@ import kotlin.math.abs
 @Composable
 fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
     val c = Hive.colors
+    val themeName by vm.themeName.collectAsStateWithLifecycle()
+    val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
+    val isLightBg = c.bg.luminance() > 0.4f
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
     val frame = rotatingCover(nowArt, now.trackId)
     val activeAura = frame.aura ?: aura
     val animatedPrimary by androidx.compose.animation.animateColorAsState(
-        activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA,
+        if (isCoverTheme || isLightBg) (activeAura?.theme?.ambientA ?: c.ambientA) else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
         animationSpec = tween(600),
         label = "lockAmbientA"
     )
     val animatedSecondary by androidx.compose.animation.animateColorAsState(
-        activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB,
+        if (isCoverTheme || isLightBg) (activeAura?.theme?.ambientB ?: c.ambientB) else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
         animationSpec = tween(600),
         label = "lockAmbientB"
     )
     val animatedAccent by androidx.compose.animation.animateColorAsState(
-        activeAura?.accent ?: c.accent,
+        if (isCoverTheme) (activeAura?.theme?.accent ?: c.accent) else (activeAura?.accent ?: c.accent),
         animationSpec = tween(600),
         label = "lockAccent"
     )
     val animatedGlow by androidx.compose.animation.animateColorAsState(
-        activeAura?.primary ?: c.accentGlow,
+        if (isCoverTheme || isLightBg) (activeAura?.theme?.accentGlow ?: c.accentGlow) else (activeAura?.primary ?: c.accentGlow),
         animationSpec = tween(600),
         label = "lockGlow"
     )

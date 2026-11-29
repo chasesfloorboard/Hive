@@ -148,9 +148,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.local.hive.mobile.data.NowArtworkResolver.resolve(playerArt, track, hidden)
     }.distinctUntilChanged().state(null)
 
-    /** Colours of what is playing now, for the aura and the accent. */
+    /** Colours of what is playing now, for the aura, the accent, and the Cover art theme. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val aura: StateFlow<AuraColors?> = nowArtworkUri
+    val aura: StateFlow<AuraColors?> = combine(
+        nowArtworkUri,
+        com.local.hive.mobile.data.AlbumArtFetcher.onlineCoverVersion,
+    ) { uri, _ -> uri }
         .mapLatest { uri -> ArtColors.extract(app, uri?.let(android.net.Uri::parse)) }
         .state(null)
 
@@ -850,7 +853,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val themeName = app.themes.name
     val themes get() = app.themes
     val themePacks get() = app.themes.packs
-    fun applyTheme(p: com.local.hive.mobile.ui.theme.ThemePack) = if (p.name == com.local.hive.mobile.ui.theme.ThemeStore.YOUR_THEME) app.themes.reset() else app.themes.apply(p.css, p.name)
+    fun applyTheme(p: com.local.hive.mobile.ui.theme.ThemePack) = if (p.name == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART) app.themes.reset() else app.themes.apply(p.css, p.name)
 
     companion object {
         const val AUTO_PLAYLIST_SIZE = 100

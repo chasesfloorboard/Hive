@@ -64,18 +64,25 @@ import kotlinx.coroutines.launch
 @Composable
 fun HiveRoot(vm: MainViewModel, openPlayerInitially: Boolean) = HiveThemed(vm) { ThemeRevealHost(vm.themes) { HiveContent(vm, openPlayerInitially) } }
 
-/** Hive's colours for [content]: the theme, with the accent following the playing cover. */
+/** Hive's colours for [content]: either the full live Cover art theme or the picked theme with optional cover accent. */
 @Composable
 fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
     val theme by vm.colors.collectAsStateWithLifecycle()
+    val themeName by vm.themeName.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
     val fromCover by vm.themes.accentFromCover.collectAsStateWithLifecycle()
+    val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
+    val baseTheme = if (isCoverTheme) (aura?.theme ?: com.local.hive.mobile.ui.theme.HiveColors.Default) else theme
     // In one step, not a fade: every screen reads the accent, so fading it redrew
     // the whole app every frame for most of a second after each skip.
-    val accent = if (fromCover) accentFor(aura, theme.accent) else theme.accent
+    val accent = when {
+        isCoverTheme -> baseTheme.accent
+        fromCover -> accentFor(aura, baseTheme.accent)
+        else -> baseTheme.accent
+    }
     // The theme's own accent stays exactly as the theme has it (a Custom theme's neon stays neon); only a
     // cover's colour is adjusted to read on the theme's background.
-    val colors = if (accent == theme.accent) theme else theme.withAccent(accent)
+    val colors = if (accent == baseTheme.accent) baseTheme else baseTheme.withAccent(accent)
     val scheme = darkColorScheme(
         primary = colors.accent, background = colors.bg, onBackground = colors.text,
         surface = colors.bg, onSurface = colors.text, surfaceVariant = colors.panelStrong,
@@ -83,13 +90,13 @@ fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
     )
     // Status and navigation bar icons dark on a light theme, light on a dark one.
     val view = androidx.compose.ui.platform.LocalView.current
-    val lightTheme = colors.bg.luminance() > 0.5f
+    val lightTheme = colors.bg.luminance() > 0.4f
     androidx.compose.runtime.SideEffect {
         (view.context as? android.app.Activity)?.window?.let { w ->
             androidx.core.view.WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = lightTheme; isAppearanceLightNavigationBars = lightTheme }
         }
     }
-    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides theme) {
+    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides baseTheme) {
         MaterialTheme(colorScheme = scheme) { content() }
     }
 }
@@ -233,7 +240,13 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
 
     CompositionLocalProvider(LocalOpenSettings provides openSettings, LocalStreamNav provides streamNav) { Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(c.bg)) {
-            HiveAmbient(aura?.primary?.copy(alpha = 0.32f) ?: c.ambientA, aura?.secondary?.copy(alpha = 0.26f) ?: c.ambientB, Modifier.fillMaxSize())
+            val themeName by vm.themeName.collectAsStateWithLifecycle()
+            val useThemeAmbient = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART || c.bg.luminance() > 0.4f
+            HiveAmbient(
+                if (useThemeAmbient) c.ambientA else (aura?.primary?.copy(alpha = 0.32f) ?: c.ambientA),
+                if (useThemeAmbient) c.ambientB else (aura?.secondary?.copy(alpha = 0.26f) ?: c.ambientB),
+                Modifier.fillMaxSize(),
+            )
             HiveGlassLayers(
                 Modifier.fillMaxSize(),
                 content = {
