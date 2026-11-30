@@ -303,7 +303,7 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }
                     log("Got ${file.name} from ${pick.user}")
                     // A song that can't be saved is missed on its own; the rest of the album carries on.
-                    val saved = runCatching { save(part, request, file, settings) }
+                    val saved = runCatching { save(part, request, file, settings, trackIndex = i) }
                     part.delete()
                     if (saved.isFailure) {
                         log("Couldn't save ${file.name}: ${saved.exceptionOrNull()?.message}")
@@ -522,10 +522,13 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun jobFor(r: SoulseekRequest) = DownloadJob(r.id, r.artist, r.album, r.label, r.tracks.map { DownloadSong(it.title) }, message = "Waiting", request = Json.encodeToString(SoulseekRequest.serializer(), r))
 
-    /** Into Music/<folder>/<artist>/<album>/ on the chosen storage, through MediaStore, where the library (and song sync) find it. */
-    private fun save(part: File, request: SoulseekRequest, file: SharedFile, settings: SoulseekSettings): android.net.Uri = save(part, request, file.name, file.extension, settings)
+    private val coverCache = HashMap<String, ByteArray>()
 
-    private fun save(part: File, request: SoulseekRequest, name: String, extension: String, settings: SoulseekSettings): android.net.Uri {
+    /** Into Music/<folder>/<artist>/<album>/ on the chosen storage, through MediaStore, where the library (and song sync) find it. */
+    private fun save(part: File, request: SoulseekRequest, file: SharedFile, settings: SoulseekSettings, trackIndex: Int = -1): android.net.Uri =
+        save(part, request, file.name, file.extension, settings, trackIndex)
+
+    private fun save(part: File, request: SoulseekRequest, name: String, extension: String, settings: SoulseekSettings, trackIndex: Int = -1): android.net.Uri {
         fun safe(s: String) = s.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().trimEnd('.').ifBlank { "Unknown" }.take(80)
         val base = settings.folder.split('/').filter { it.isNotBlank() }.joinToString("/") { safe(it) }
         val folder = listOf("Music", base, safe(request.artist), safe(if (request.kind == "track") "Singles" else request.album)).filter { it.isNotBlank() }.joinToString("/", postfix = "/")
@@ -538,6 +541,22 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         // Someone else's Loves and POPM/rating tags came along in the file; they aren't the user's, so they go before the library sees it.
         if (com.local.hive.mobile.data.LoveTag.clearFile(part)) log("Cleared a previous owner's Love/rating tags from $name")
+        val reqTrack = request.tracks.getOrNull(trackIndex)
+        val artUrl = reqTrack?.artworkUrl?.ifBlank { null } ?: request.artworkUrl.ifBlank { null }
+        val coverBytes = if (artUrl != null && artUrl.startsWith("https://")) {
+            coverCache[artUrl] ?: runCatching { YouTubeFallback.image(artUrl) }.getOrNull()?.also { coverCache[artUrl] = it }
+        } else null
+        if (reqTrack != null || coverBytes != null) {
+            YouTubeFallback.cleanAndTagDownload(
+                file = part,
+                title = reqTrack?.title.orEmpty(),
+                artist = reqTrack?.artist?.ifBlank { null } ?: request.artist,
+                album = reqTrack?.album?.ifBlank { null } ?: request.album,
+                year = reqTrack?.year?.ifBlank { null } ?: reqYear?.toString().orEmpty(),
+                trackNumber = reqTrack?.trackNumber ?: 0,
+                cover = coverBytes,
+            )
+        }
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, safe(name.substringBeforeLast('.')).take(120) + "." + extension)
             put(MediaStore.Audio.Media.MIME_TYPE, mime)

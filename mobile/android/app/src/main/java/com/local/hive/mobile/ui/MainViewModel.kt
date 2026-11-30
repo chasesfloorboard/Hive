@@ -240,6 +240,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dao.upsertRatings(listOf(com.local.hive.mobile.data.Rating(trackId, stars.coerceAtLeast(0f), System.currentTimeMillis(), pending = true)))
         if (app.linkStore.pairing != null) app.sync.syncNow()
     }
+    /** On-demand repair: removes star ratings (and embedded POPM/FMPS rating tags) from all songs that aren't liked. */
+    fun clearUnlikedRatings(onDone: (String) -> Unit) = viewModelScope.launch {
+        val (cleared, files) = runCatching { app.loveFiles.clearUnlikedRatings() }.getOrDefault(0 to 0)
+        if (app.linkStore.pairing != null) app.sync.syncNow()
+        val msg = when {
+            cleared == 0 && files == 0 -> "No unliked songs had ratings"
+            files > 0 -> "Cleared ratings on $cleared unliked song(s) ($files file(s) updated)"
+            else -> "Cleared ratings on $cleared unliked song(s)"
+        }
+        onDone(msg)
+    }
     // Artist photos from Deezer (keyless, compliant), or the artist's own album covers — both editions.
     suspend fun artistImage(name: String) = app.artistImages.lookup(name)
     /** Artist photos from the internet (true), or the artist's album covers (false). */

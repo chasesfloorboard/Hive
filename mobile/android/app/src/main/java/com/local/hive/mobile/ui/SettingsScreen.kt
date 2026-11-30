@@ -200,7 +200,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.advancedSettings(vm: 
         }
     }
     item { Section("Themes", "") { ThemeMoreRows(vm) } }
-    item { Section("Library details", "") { LibraryInfoRows(vm) } }
+    item { Section("Library details", "") { LibraryInfoRows(vm); ClearUnlikedRatingsRow(vm) } }
     item { Section("Hive on your PC", "") { DeletedSongsRow(vm, always = true) } }
     item {
         Section("About", "") {
@@ -695,6 +695,21 @@ private fun LibraryInfoRows(vm: MainViewModel) {
             Row {
                 Text(label, style = HiveText.small, color = c.textDim, modifier = Modifier.width(120.dp))
                 Text(value, style = HiveText.body, color = c.text, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClearUnlikedRatingsRow(vm: MainViewModel) {
+    var running by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Removes star ratings and POPM tags from songs you haven't liked") }
+    SettingRow("Clear ratings on unliked songs", status) {
+        HiveButton(if (running) "Cleaning…" else "Clear", enabled = !running) {
+            running = true
+            vm.clearUnlikedRatings { msg ->
+                running = false
+                status = msg
             }
         }
     }
