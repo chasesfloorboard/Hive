@@ -35,6 +35,19 @@ object LoveTag {
     /** Whether [file]'s tags say it is Loved; null when the file can't be read. */
     fun readFile(file: File): Boolean? = runCatching { read(AudioFileIO.read(file).tag) }.getOrNull()
 
+    /**
+     * Takes any Love out of [file] — for a song fresh from someone else's library, whose Loves aren't
+     * the user's. True when a Love was found and removed; false when there was none (or it couldn't be read).
+     */
+    fun clearFile(file: File): Boolean = runCatching {
+        val audio = AudioFileIO.read(file)
+        val tag = audio.tag ?: return false
+        if (!read(tag)) return false
+        set(tag, false)
+        AudioFileIO.write(audio)
+        true
+    }.getOrDefault(false)
+
     fun read(tag: Tag?): Boolean = when (tag) {
         null -> false
         is WavTag -> tag.getID3Tag()?.let(::read) ?: false

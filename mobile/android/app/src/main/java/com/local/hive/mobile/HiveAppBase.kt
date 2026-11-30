@@ -100,7 +100,7 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
     override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader = coil3.ImageLoader.Builder(context)
         .components {
             add(com.local.hive.mobile.data.AlbumArtFetcher.Factory(this@HiveAppBase))
-            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory())
+            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { com.local.hive.mobile.data.defaultHttp() }))
         }
         // Room for many full-size covers, so ones already seen come back sharp instead of reloading.
         .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.35).build() }

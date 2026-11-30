@@ -216,7 +216,14 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "hive:soulseek")
                 .apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
-        val client = SoulseekClient(settings.username, settings.password, log = ::log)
+        val client = SoulseekClient(settings.username, settings.password, log = ::log, rateLimitBytesPerSec = {
+            // Slows right down while the user is searching or loading pages, then speeds back up.
+            com.local.hive.mobile.data.BandwidthPolicy.effectiveBytesPerSec(
+                com.local.hive.mobile.data.DownloadSpeedMode.Auto,
+                com.local.hive.mobile.data.ForegroundNetwork.isBusy(),
+                com.local.hive.mobile.data.BandwidthPolicy.estimatedDownstreamKbps(applicationContext),
+            )
+        })
         // Cancelled from the list: the connection closes, which stops the song coming in.
         val watcher = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + com.local.hive.mobile.data.CrashLog.handler()).launch {
             downloads.jobs.first { list -> list.firstOrNull { it.id == request.id }?.cancelled == true }
@@ -244,6 +251,8 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 log("\"$query\": ${results.size} peers answered, ${picks.size} folders fit; best: " + picks.take(3).joinToString { "${it.user} ${it.format} ${it.files.size}/${wanted.size} free=${it.freeSlot}" })
                 if (picks.isNotEmpty()) break
             }
+            // Only the few folders we'll actually try keep their peer connections; the rest stop using the link.
+            client.retainPeers(picks.take(6).mapTo(HashSet()) { it.user })
             if (picks.isEmpty() && request.losslessOnly) { finish("Nobody on Soulseek is sharing a lossless copy of ${request.label} right now", request, "failed"); return Result.success() }
             if (picks.isEmpty()) {
                 log("Not on Soulseek: trying YouTube")
@@ -527,6 +536,8 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
             runCatching { part.delete() }
             throw SoulseekException("Downloaded file $name is not a valid audio container ($extension)")
         }
+        // Someone else's Loves came along in the file's tags; they aren't the user's, so they go before the library sees it.
+        if (com.local.hive.mobile.data.LoveTag.clearFile(part)) log("Cleared a previous owner's Love from $name")
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, safe(name.substringBeforeLast('.')).take(120) + "." + extension)
             put(MediaStore.Audio.Media.MIME_TYPE, mime)

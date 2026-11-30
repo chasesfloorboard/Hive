@@ -42,6 +42,23 @@ data class HiveColors(
     val logo: Color = accent,
 ) {
     companion object {
+        /** [a] blended toward [b] by [t] (0 = a, 1 = b): every colour and size, for a theme fading into the next. */
+        fun lerp(a: HiveColors, b: HiveColors, t: Float): HiveColors {
+            val f = t.coerceIn(0f, 1f)
+            if (f <= 0f) return a
+            if (f >= 1f) return b
+            fun c(x: Color, y: Color) = androidx.compose.ui.graphics.lerp(x, y, f)
+            return HiveColors(
+                bg = c(a.bg, b.bg), panel = c(a.panel, b.panel), panelStrong = c(a.panelStrong, b.panelStrong),
+                border = c(a.border, b.border), text = c(a.text, b.text), textDim = c(a.textDim, b.textDim),
+                textDimmer = c(a.textDimmer, b.textDimmer), accent = c(a.accent, b.accent),
+                accentSoft = c(a.accentSoft, b.accentSoft), accentGlow = c(a.accentGlow, b.accentGlow),
+                ambientA = c(a.ambientA, b.ambientA), ambientB = c(a.ambientB, b.ambientB),
+                radius = androidx.compose.ui.unit.lerp(a.radius, b.radius, f), blur = androidx.compose.ui.unit.lerp(a.blur, b.blur, f),
+                logo = c(a.logo, b.logo),
+            )
+        }
+
         /** Hive's built-in look (app/renderer/styles.css :root). */
         val Default = HiveColors(
             bg = Color(0xFF0A0A0D),

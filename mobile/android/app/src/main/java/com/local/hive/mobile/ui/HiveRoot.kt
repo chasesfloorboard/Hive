@@ -72,7 +72,10 @@ fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
     val aura by vm.aura.collectAsStateWithLifecycle()
     val fromCover by vm.themes.accentFromCover.collectAsStateWithLifecycle()
     val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
-    val baseTheme = if (isCoverTheme) (aura?.theme ?: com.local.hive.mobile.ui.theme.HiveColors.Default) else theme
+    val coverTarget = aura?.theme ?: com.local.hive.mobile.ui.theme.HiveColors.Default
+    // Cover art: each skip fades the whole player from the last cover's colours to the new one's.
+    val coverShown = rememberCoverFade(coverTarget, isCoverTheme)
+    val baseTheme = if (isCoverTheme) coverShown else theme
     // In one step, not a fade: every screen reads the accent, so fading it redrew
     // the whole app every frame for most of a second after each skip.
     val accent = when {
@@ -96,10 +99,32 @@ fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
             androidx.core.view.WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = lightTheme; isAppearanceLightNavigationBars = lightTheme }
         }
     }
-    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides baseTheme) {
+    // Cover art keeps one key across songs, so colours fade with the cover rather than jumping as a theme switch.
+    val themeKey: Any = if (isCoverTheme) com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART else baseTheme
+    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides themeKey) {
         MaterialTheme(colorScheme = scheme) { content() }
     }
 }
+
+/** [target] faded in from whatever was showing over [COVER_FADE_MS]; jumps straight there when [fade] is off. */
+@Composable
+private fun rememberCoverFade(target: com.local.hive.mobile.ui.theme.HiveColors, fade: Boolean): com.local.hive.mobile.ui.theme.HiveColors {
+    val from = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(target) }
+    val to = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(target) }
+    val t = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+    androidx.compose.runtime.LaunchedEffect(target, fade) {
+        if (target == to.value) return@LaunchedEffect
+        // Start from what's on screen now, so a skip mid-fade carries on smoothly.
+        from.value = com.local.hive.mobile.ui.theme.HiveColors.lerp(from.value, to.value, t.value)
+        to.value = target
+        if (!fade) { t.snapTo(1f); return@LaunchedEffect }
+        t.snapTo(0f)
+        t.animateTo(1f, androidx.compose.animation.core.tween(COVER_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    return if (t.value >= 1f) to.value else com.local.hive.mobile.ui.theme.HiveColors.lerp(from.value, to.value, t.value)
+}
+
+private const val COVER_FADE_MS = 700
 
 // Pages push in from the right edge with One UI's 450 ms open curve while the
 // page beneath drifts a quarter-width left and fades out quickly, so two glass
