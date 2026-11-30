@@ -99,9 +99,9 @@ fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
             androidx.core.view.WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = lightTheme; isAppearanceLightNavigationBars = lightTheme }
         }
     }
-    // Cover art keeps one key across songs, so colours fade with the cover rather than jumping as a theme switch.
-    val themeKey: Any = if (isCoverTheme) com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART else baseTheme
-    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides themeKey) {
+    // Keying off baseTheme keeps every animateUiColorAsState in lockstep with c every frame,
+    // while state-driven transitions (selecting a tab, toggling shuffle) still animate when baseTheme is stable.
+    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides baseTheme) {
         MaterialTheme(colorScheme = scheme) { content() }
     }
 }
@@ -124,7 +124,7 @@ private fun rememberCoverFade(target: com.local.hive.mobile.ui.theme.HiveColors,
     return if (t.value >= 1f) to.value else com.local.hive.mobile.ui.theme.HiveColors.lerp(from.value, to.value, t.value)
 }
 
-private const val COVER_FADE_MS = 700
+private const val COVER_FADE_MS = 400
 
 // Pages push in from the right edge with One UI's 450 ms open curve while the
 // page beneath drifts a quarter-width left and fades out quickly, so two glass

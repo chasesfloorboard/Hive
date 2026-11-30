@@ -234,10 +234,10 @@ fun PlayerSheet(
         }
     }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val glass by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.panelStrong.copy(alpha = 0.78f), 0.09f), tween(900), label = "barGlass")
+    val glass by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.panelStrong.copy(alpha = 0.78f), 0.09f), tween(400), label = "barGlass")
     // Frosted like Hive's player bar: what scrolls under the bar is blurred, not just tinted.
     val haze = LocalHiveHaze.current
-    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.border, 0.14f), tween(900), label = "barEdge")
+    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.border, 0.14f), tween(400), label = "barEdge")
 
     LaunchedEffect(open) {
         val spec = settleMs?.let { tween<Float>(it, easing = Motion.Open) } ?: if (open) Motion.open() else Motion.close()
@@ -563,22 +563,22 @@ private fun FullPlayerContent(
     val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
     val isLightBg = c.bg.luminance() > 0.4f
     val activeAura = frame.aura ?: aura
-    val animatedPrimary by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme || isLightBg) (activeAura?.theme?.ambientA ?: c.ambientA) else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
-        animationSpec = tween(600),
+    val animatedPrimary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientA else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
+        spec = tween(400),
         label = "playerAmbientA"
     )
-    val animatedSecondary by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme || isLightBg) (activeAura?.theme?.ambientB ?: c.ambientB) else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
-        animationSpec = tween(600),
+    val animatedSecondary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientB else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
+        spec = tween(400),
         label = "playerAmbientB"
     )
-    val animatedAccent by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme) (activeAura?.theme?.accent ?: c.accent) else (activeAura?.accent ?: c.accent),
-        animationSpec = tween(600),
+    val animatedAccent by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme) c.accent else (activeAura?.accent ?: c.accent),
+        spec = tween(400),
         label = "playerAccent"
     )
-    val playerColors = remember(c, animatedAccent) { c.withAccent(animatedAccent) }
+    val playerColors = remember(c, isCoverTheme, animatedAccent) { if (isCoverTheme) c else c.withAccent(animatedAccent) }
 
     CompositionLocalProvider(LocalHiveColors provides playerColors) {
         var current by remember { mutableStateOf<Track?>(null) }
@@ -609,7 +609,7 @@ private fun FullPlayerContent(
             HiveAmbient(animatedPrimary, animatedSecondary, Modifier.fillMaxSize(), intensity = 1.25f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Blur a quarter-size copy of the active rotating cover and scale it up from the center to cover edge-to-edge
-                Crossfade(frame.current ?: nowArt, modifier = Modifier.fillMaxSize(), animationSpec = tween(600), label = "blurredBackdrop") { artModel ->
+                Crossfade(frame.current ?: nowArt, modifier = Modifier.fillMaxSize(), animationSpec = tween(400), label = "blurredBackdrop") { artModel ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         BlurredBackdropArt(artModel, Modifier.fillMaxSize(0.25f).graphicsLayer { scaleX = 4.5f; scaleY = 4.5f; alpha = 0.22f }.blur(24.dp))
                     }
@@ -812,7 +812,7 @@ internal fun TransportButton(icon: ImageVector, label: String, iconSize: Dp, act
     val shown by com.local.hive.mobile.ui.theme.animateUiColorAsState(tint ?: when (active) { null -> c.text; true -> c.accent; false -> c.textDim }, tween(150), label = "tint")
     Box(Modifier.size(56.dp).clip(CircleShape).pressable(onClick, 0.86f), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = shown, modifier = Modifier.size(iconSize))
-        if (active == true) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(4.dp).clip(CircleShape).background(c.accent))
+        if (active == true) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(4.dp).clip(CircleShape).background(shown))
     }
 }
 

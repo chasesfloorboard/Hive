@@ -81,27 +81,27 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
     val aura by vm.aura.collectAsStateWithLifecycle()
     val frame = rotatingCover(nowArt, now.trackId)
     val activeAura = frame.aura ?: aura
-    val animatedPrimary by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme || isLightBg) (activeAura?.theme?.ambientA ?: c.ambientA) else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
-        animationSpec = tween(600),
+    val animatedPrimary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientA else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
+        spec = tween(400),
         label = "lockAmbientA"
     )
-    val animatedSecondary by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme || isLightBg) (activeAura?.theme?.ambientB ?: c.ambientB) else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
-        animationSpec = tween(600),
+    val animatedSecondary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientB else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
+        spec = tween(400),
         label = "lockAmbientB"
     )
-    val animatedAccent by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme) (activeAura?.theme?.accent ?: c.accent) else (activeAura?.accent ?: c.accent),
-        animationSpec = tween(600),
+    val animatedAccent by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme) c.accent else (activeAura?.accent ?: c.accent),
+        spec = tween(400),
         label = "lockAccent"
     )
-    val animatedGlow by androidx.compose.animation.animateColorAsState(
-        if (isCoverTheme || isLightBg) (activeAura?.theme?.accentGlow ?: c.accentGlow) else (activeAura?.primary ?: c.accentGlow),
-        animationSpec = tween(600),
+    val animatedGlow by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.accentGlow else (activeAura?.primary ?: c.accentGlow),
+        spec = tween(400),
         label = "lockGlow"
     )
-    val lockColors = remember(c, animatedAccent) { c.withAccent(animatedAccent) }
+    val lockColors = remember(c, isCoverTheme, animatedAccent) { if (isCoverTheme) c else c.withAccent(animatedAccent) }
 
     CompositionLocalProvider(LocalHiveColors provides lockColors) {
         val clock by produceState(LocalDateTime.now()) { while (true) { value = LocalDateTime.now(); kotlinx.coroutines.delay(1_000) } }
