@@ -536,8 +536,8 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
             runCatching { part.delete() }
             throw SoulseekException("Downloaded file $name is not a valid audio container ($extension)")
         }
-        // Someone else's Loves came along in the file's tags; they aren't the user's, so they go before the library sees it.
-        if (com.local.hive.mobile.data.LoveTag.clearFile(part)) log("Cleared a previous owner's Love from $name")
+        // Someone else's Loves and POPM/rating tags came along in the file; they aren't the user's, so they go before the library sees it.
+        if (com.local.hive.mobile.data.LoveTag.clearFile(part)) log("Cleared a previous owner's Love/rating tags from $name")
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, safe(name.substringBeforeLast('.')).take(120) + "." + extension)
             put(MediaStore.Audio.Media.MIME_TYPE, mime)

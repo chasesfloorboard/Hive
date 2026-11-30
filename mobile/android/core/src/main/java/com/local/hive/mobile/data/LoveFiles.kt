@@ -65,11 +65,22 @@ class LoveFiles(
     /** One pass; true when some files were left for later (in use, or briefly unwritable). */
     private suspend fun pass(): Boolean = lock.withLock {
         withContext(Dispatchers.IO) {
+            val prefs = context.getSharedPreferences("love-files", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val love = dao.allLove().associateBy { it.trackId }
+            val lovedIds = love.values.asSequence().filter { it.loved }.map { it.trackId }.toHashSet()
+            // Any star rating on a song that isn't liked came from a pre-populated POPM/FMPS tag — clear it
+            // and mark it pending=true (0 stars) so Hive on the PC clears its copy too.
+            val unlikedRatings = dao.allRatings().filter { it.stars > 0f && it.trackId !in lovedIds }
+            if (unlikedRatings.isNotEmpty()) {
+                dao.upsertRatings(unlikedRatings.map { Rating(it.trackId, 0f, now, fromPc = false, pending = true) })
+                Log.i(TAG, "Cleared star ratings on ${unlikedRatings.size} unliked song(s)")
+            }
             val tracks = dao.allTracks().filter { TagWriter.canWrite(it) }
             if (tracks.isEmpty()) return@withContext false
             val paths = paths()
             val memory = load()
-            val love = dao.allLove().associateBy { it.trackId }
+            val ratingSweepDone = prefs.getBoolean("unliked-ratings-swept-v1", false)
             val canWrite = android.os.Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
             val busy = inUse()
             val viaPc = if (canWrite) runCatching { mirrored() }.getOrDefault(emptySet()) else emptySet()
@@ -78,14 +89,38 @@ class LoveFiles(
             val onPc = if (viaPc.isEmpty()) emptySet() else dao.allMatches().mapTo(HashSet()) { it.trackId }
             val found = mutableListOf<LoveState>()
             var leftOver = false
+            var sweepIncomplete = false
             var read = 0; var written = 0
             for (t in tracks) {
                 val file = paths[t.id]?.let(::File) ?: continue
                 val size = file.length().takeIf { it > 0 } ?: continue
                 val wanted = love[t.id]
+                val isLoved = wanted?.loved == true
                 var known = memory[t.id]?.takeIf { it.size == size }?.loved
-                if (known == null) {
-                    known = LoveTag.readFile(file) ?: continue
+                // During the one-time rating sweep, inspect unliked files even if their size was cached before
+                // so any embedded POPM / FMPS_Rating tag in an unliked file is stripped from the audio file too.
+                if (known == null || (!ratingSweepDone && !isLoved)) {
+                    val audioTag = runCatching { org.jaudiotagger.audio.AudioFileIO.read(file).tag }.getOrNull() ?: continue
+                    known = LoveTag.read(audioTag)
+                    val hasEmbeddedRating = !isLoved && LoveTag.hasRating(audioTag)
+                    if (hasEmbeddedRating) {
+                        if (!canWrite || t.id in busy) {
+                            leftOver = true
+                            sweepIncomplete = true
+                        } else {
+                            try {
+                                TagWriter.write(context, t, TagEdit(loved = if (wanted != null) wanted.loved else null, clearRating = true))
+                                val newSize = file.length()
+                                memory[t.id] = Known(newSize, if (wanted != null) wanted.loved else known)
+                                written++
+                                continue
+                            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                                Log.w(TAG, "Rating not cleared in ${t.fileName}: ${e.message}")
+                                leftOver = true
+                                sweepIncomplete = true
+                            }
+                        }
+                    }
                     memory[t.id] = Known(size, known); read++
                 }
                 when {
@@ -99,13 +134,16 @@ class LoveFiles(
                     file.path.lowercase() in viaPc && t.id in onPc -> Unit
                     t.id in busy -> leftOver = true
                     else -> try {
-                        TagWriter.write(context, t, TagEdit(loved = wanted.loved))
+                        TagWriter.write(context, t, TagEdit(loved = wanted.loved, clearRating = !wanted.loved))
                         memory[t.id] = Known(file.length(), wanted.loved); written++
                     } catch (e: CancellationException) { throw e } catch (e: Exception) {
                         Log.w(TAG, "Love not written into ${t.fileName}: ${e.message}")
                         leftOver = true
                     }
                 }
+            }
+            if (!ratingSweepDone && canWrite && !sweepIncomplete) {
+                prefs.edit().putBoolean("unliked-ratings-swept-v1", true).apply()
             }
             if (found.isNotEmpty()) dao.upsertLove(found)
             save(memory)

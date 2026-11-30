@@ -169,6 +169,13 @@ class SyncEngine(
     override suspend fun setLoved(trackIds: Collection<Long>, loved: Boolean) {
         val now = System.currentTimeMillis()
         dao.upsertLove(trackIds.map { LoveState(it, loved, now, pending = store.pairing != null) })
+        if (!loved && trackIds.isNotEmpty()) {
+            val wanted = trackIds.toHashSet()
+            val rated = dao.allRatings().filter { it.trackId in wanted && it.stars > 0f }
+            if (rated.isNotEmpty()) {
+                dao.upsertRatings(rated.map { Rating(it.trackId, 0f, now, fromPc = false, pending = true) })
+            }
+        }
         if (store.pairing != null) scope.launch { syncNow() }
     }
 
@@ -456,12 +463,25 @@ class SyncEngine(
         if (stats.tracks.isNotEmpty()) {
             val tracksFor = dao.allMatches().groupBy({ it.pcId }, { it.trackId })
             val mine = dao.allRatings().associateBy { it.trackId }
+            val lovedIds = dao.allLove().asSequence().filter { it.loved }.map { it.trackId }.toHashSet()
+            val now = System.currentTimeMillis()
             val ratings = ArrayList<Triple<Long, Float, Long>>()
+            val clearUnliked = ArrayList<Rating>()
             for (s in stats.tracks) for (trackId in tracksFor[s.id].orEmpty()) {
                 dao.setPcPlays(trackId, s.playCount)
-                ratings += Triple(trackId, s.rating.toFloat(), s.ratedAt)
+                val stars = s.rating.toFloat()
+                if (stars > 0f && trackId !in lovedIds) {
+                    // An unliked song with a rating on the PC (from an embedded POPM/FMPS tag) is cleared here and queued to clear on the PC.
+                    clearUnliked += Rating(trackId, 0f, maxOf(now, s.ratedAt + 1L), fromPc = false, pending = true)
+                } else {
+                    ratings += Triple(trackId, stars, s.ratedAt)
+                }
             }
             adoptRatings(ratings, mine)
+            if (clearUnliked.isNotEmpty()) {
+                dao.upsertRatings(clearUnliked)
+                if (pcTakesRatings) runCatchingNotCancelled { pushRatings(conn) }
+            }
         }
         if (stats.now > 0) store.trackStatsSince = stats.now
     }
