@@ -200,7 +200,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.advancedSettings(vm: 
         }
     }
     item { Section("Themes", "") { ThemeMoreRows(vm) } }
-    item { Section("Library details", "") { LibraryInfoRows(vm); ClearUnlikedRatingsRow(vm) } }
+    item { Section("Library details", "") { LibraryInfoRows(vm) } }
     item { Section("Hive on your PC", "") { DeletedSongsRow(vm, always = true) } }
     item {
         Section("About", "") {
@@ -526,8 +526,6 @@ private fun ThemePicker(vm: MainViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val current by vm.themeName.collectAsStateWithLifecycle()
     val packs by vm.themePacks.collectAsStateWithLifecycle()
-    val aura by vm.aura.collectAsStateWithLifecycle()
-    val liveCoverTheme = aura?.theme ?: com.local.hive.mobile.ui.theme.HiveColors.Default
     // Two rows of themes, side-scrolling; Custom opens its colour picker.
     var customizing by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf<String?>(null) }
@@ -537,18 +535,11 @@ private fun ThemePicker(vm: MainViewModel) {
     ) {
         items(packs.size) { i ->
             val pack = packs[i]
-            val isCover = pack.name == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
             val custom = pack.name == com.local.hive.mobile.ui.theme.ThemeStore.CUSTOM
             val own = vm.themes.isSaved(pack.name)
             // Custom comes back as last saved; tapped again (it's on), its colours open to change.
             // A theme you saved: hold it to rename or delete it.
-            ThemeSwatch(
-                pack = pack,
-                selected = pack.name == current,
-                editable = custom,
-                liveColors = if (isCover) liveCoverTheme else null,
-                onHold = if (own) { { holding = pack.name } } else null,
-            ) {
+            ThemeSwatch(pack, pack.name == current, editable = custom, onHold = if (own) { { holding = pack.name } } else null) {
                 when { !custom -> vm.applyTheme(pack); pack.name == current -> customizing = true; else -> vm.themes.applyCustom() }
             }
         }
@@ -566,14 +557,7 @@ private fun ThemePicker(vm: MainViewModel) {
         } else NameDialog("Rename theme", name, "Rename", onDismiss = { holding = null }, hint = "Theme name") { vm.themes.renameTheme(name, it); holding = null }
     }
     val fromCover by vm.themes.accentFromCover.collectAsStateWithLifecycle()
-    SettingRow(
-        "Accent colour",
-        when {
-            current == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART -> "Cover art themes the whole player"
-            fromCover -> "From the playing cover"
-            else -> "The theme's own"
-        },
-    ) {
+    SettingRow("Accent colour", if (fromCover) "From the playing cover" else "The theme's own") {
         HiveToggle(listOf("Theme", "Cover"), if (fromCover) 1 else 0, { i -> vm.themes.setAccentFromCover(i == 1) })
     }
 }
@@ -641,26 +625,9 @@ private fun ScheduleRows(vm: MainViewModel, names: List<String>) {
 /** A theme as a little window: its background, a panel and its accent. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun ThemeSwatch(
-    pack: com.local.hive.mobile.ui.theme.ThemePack,
-    selected: Boolean,
-    editable: Boolean = false,
-    liveColors: com.local.hive.mobile.ui.theme.HiveColors? = null,
-    onHold: (() -> Unit)? = null,
-    onClick: () -> Unit,
-) {
+private fun ThemeSwatch(pack: com.local.hive.mobile.ui.theme.ThemePack, selected: Boolean, editable: Boolean = false, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = Hive.colors
-    val target = liveColors ?: remember(pack) { pack.colors }
-    val t = if (liveColors != null) {
-        val bg by androidx.compose.animation.animateColorAsState(target.bg, androidx.compose.animation.core.tween(350), label = "coverSwatchBg")
-        val panelStrong by androidx.compose.animation.animateColorAsState(target.panelStrong, androidx.compose.animation.core.tween(350), label = "coverSwatchPanel")
-        val border by androidx.compose.animation.animateColorAsState(target.border, androidx.compose.animation.core.tween(350), label = "coverSwatchBorder")
-        val accent by androidx.compose.animation.animateColorAsState(target.accent, androidx.compose.animation.core.tween(350), label = "coverSwatchAccent")
-        val textDim by androidx.compose.animation.animateColorAsState(target.textDim, androidx.compose.animation.core.tween(350), label = "coverSwatchDim")
-        target.copy(bg = bg, panelStrong = panelStrong, border = border, accent = accent, textDim = textDim)
-    } else {
-        target
-    }
+    val t = remember(pack) { pack.colors }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(Modifier.width(96.dp).clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = onClick, onLongClick = onHold?.let { h -> { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); h() } }), horizontalAlignment = Alignment.CenterHorizontally) {
         ThemePreview(t, Modifier.size(96.dp, 70.dp), selected) {
@@ -695,21 +662,6 @@ private fun LibraryInfoRows(vm: MainViewModel) {
             Row {
                 Text(label, style = HiveText.small, color = c.textDim, modifier = Modifier.width(120.dp))
                 Text(value, style = HiveText.body, color = c.text, modifier = Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ClearUnlikedRatingsRow(vm: MainViewModel) {
-    var running by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Removes star ratings and POPM tags from songs you haven't liked") }
-    SettingRow("Clear ratings on unliked songs", status) {
-        HiveButton(if (running) "Cleaning…" else "Clear", enabled = !running) {
-            running = true
-            vm.clearUnlikedRatings { msg ->
-                running = false
-                status = msg
             }
         }
     }

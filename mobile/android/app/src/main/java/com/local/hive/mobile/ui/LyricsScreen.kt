@@ -1,7 +1,6 @@
 package com.local.hive.mobile.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -72,23 +71,15 @@ import kotlinx.coroutines.delay
 fun LyricsScreen(vm: MainViewModel, onClose: () -> Unit) {
     val c = Hive.colors
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
-    val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }
 
-    val themeName by vm.themeName.collectAsStateWithLifecycle()
-    val useThemeAmbient = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART || c.bg.luminance() > 0.4f
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
-        HiveAmbient(
-            if (useThemeAmbient) c.ambientA else (aura?.primary?.copy(alpha = 0.75f) ?: c.ambientA),
-            if (useThemeAmbient) c.ambientB else (aura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
-            Modifier.fillMaxSize().background(c.bg),
-            intensity = if (useThemeAmbient) 1.0f else 1.3f,
-        )
+        HiveAmbient(aura?.primary?.copy(alpha = 0.75f) ?: c.ambientA, aura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB, Modifier.fillMaxSize().background(c.bg), intensity = 1.3f)
     }, overlay = {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(nowArt, Modifier.size(46.dp), RoundedCornerShape(8.dp))
+                Artwork(now.artworkUri, Modifier.size(46.dp), RoundedCornerShape(8.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(now.title, style = HiveText.rowStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(now.artist, style = HiveText.small, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)

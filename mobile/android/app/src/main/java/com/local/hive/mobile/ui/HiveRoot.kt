@@ -64,28 +64,18 @@ import kotlinx.coroutines.launch
 @Composable
 fun HiveRoot(vm: MainViewModel, openPlayerInitially: Boolean) = HiveThemed(vm) { ThemeRevealHost(vm.themes) { HiveContent(vm, openPlayerInitially) } }
 
-/** Hive's colours for [content]: either the full live Cover art theme or the picked theme with optional cover accent. */
+/** Hive's colours for [content]: the theme, with the accent following the playing cover. */
 @Composable
 fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
     val theme by vm.colors.collectAsStateWithLifecycle()
-    val themeName by vm.themeName.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
     val fromCover by vm.themes.accentFromCover.collectAsStateWithLifecycle()
-    val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
-    val coverTarget = aura?.theme ?: com.local.hive.mobile.ui.theme.HiveColors.Default
-    // Cover art: each skip fades the whole player from the last cover's colours to the new one's.
-    val coverShown = rememberCoverFade(coverTarget, isCoverTheme)
-    val baseTheme = if (isCoverTheme) coverShown else theme
     // In one step, not a fade: every screen reads the accent, so fading it redrew
     // the whole app every frame for most of a second after each skip.
-    val accent = when {
-        isCoverTheme -> baseTheme.accent
-        fromCover -> accentFor(aura, baseTheme.accent)
-        else -> baseTheme.accent
-    }
+    val accent = if (fromCover) accentFor(aura, theme.accent) else theme.accent
     // The theme's own accent stays exactly as the theme has it (a Custom theme's neon stays neon); only a
     // cover's colour is adjusted to read on the theme's background.
-    val colors = if (accent == baseTheme.accent) baseTheme else baseTheme.withAccent(accent)
+    val colors = if (accent == theme.accent) theme else theme.withAccent(accent)
     val scheme = darkColorScheme(
         primary = colors.accent, background = colors.bg, onBackground = colors.text,
         surface = colors.bg, onSurface = colors.text, surfaceVariant = colors.panelStrong,
@@ -93,38 +83,22 @@ fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
     )
     // Status and navigation bar icons dark on a light theme, light on a dark one.
     val view = androidx.compose.ui.platform.LocalView.current
-    val lightTheme = colors.bg.luminance() > 0.4f
+    val lightTheme = colors.bg.luminance() > 0.5f
     androidx.compose.runtime.SideEffect {
         (view.context as? android.app.Activity)?.window?.let { w ->
             androidx.core.view.WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = lightTheme; isAppearanceLightNavigationBars = lightTheme }
         }
     }
-    // Keying off baseTheme keeps every animateUiColorAsState in lockstep with c every frame,
-    // while state-driven transitions (selecting a tab, toggling shuffle) still animate when baseTheme is stable.
-    CompositionLocalProvider(LocalHiveColors provides colors, com.local.hive.mobile.ui.theme.LocalThemeKey provides baseTheme) {
+    CompositionLocalProvider(
+        LocalHiveColors provides colors,
+        com.local.hive.mobile.ui.theme.LocalThemeKey provides theme,
+        // The accent in play drives the shared recolour: when a cover changes it, every tinted
+        // surface fades to the new colour together, fast (see animateUiColorAsState).
+        com.local.hive.mobile.ui.theme.LocalRecolorKey provides accent,
+    ) {
         MaterialTheme(colorScheme = scheme) { content() }
     }
 }
-
-/** [target] faded in from whatever was showing over [COVER_FADE_MS]; jumps straight there when [fade] is off. */
-@Composable
-private fun rememberCoverFade(target: com.local.hive.mobile.ui.theme.HiveColors, fade: Boolean): com.local.hive.mobile.ui.theme.HiveColors {
-    val from = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(target) }
-    val to = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(target) }
-    val t = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
-    androidx.compose.runtime.LaunchedEffect(target, fade) {
-        if (target == to.value) return@LaunchedEffect
-        // Start from what's on screen now, so a skip mid-fade carries on smoothly.
-        from.value = com.local.hive.mobile.ui.theme.HiveColors.lerp(from.value, to.value, t.value)
-        to.value = target
-        if (!fade) { t.snapTo(1f); return@LaunchedEffect }
-        t.snapTo(0f)
-        t.animateTo(1f, androidx.compose.animation.core.tween(COVER_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    }
-    return if (t.value >= 1f) to.value else com.local.hive.mobile.ui.theme.HiveColors.lerp(from.value, to.value, t.value)
-}
-
-private const val COVER_FADE_MS = 400
 
 // Pages push in from the right edge with One UI's 450 ms open curve while the
 // page beneath drifts a quarter-width left and fades out quickly, so two glass
@@ -265,13 +239,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
 
     CompositionLocalProvider(LocalOpenSettings provides openSettings, LocalStreamNav provides streamNav) { Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(c.bg)) {
-            val themeName by vm.themeName.collectAsStateWithLifecycle()
-            val useThemeAmbient = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART || c.bg.luminance() > 0.4f
-            HiveAmbient(
-                if (useThemeAmbient) c.ambientA else (aura?.primary?.copy(alpha = 0.32f) ?: c.ambientA),
-                if (useThemeAmbient) c.ambientB else (aura?.secondary?.copy(alpha = 0.26f) ?: c.ambientB),
-                Modifier.fillMaxSize(),
-            )
+            HiveAmbient(aura?.primary?.copy(alpha = 0.32f) ?: c.ambientA, aura?.secondary?.copy(alpha = 0.26f) ?: c.ambientB, Modifier.fillMaxSize())
             HiveGlassLayers(
                 Modifier.fillMaxSize(),
                 content = {
@@ -377,7 +345,13 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
                                 AutoPlaylist.TopRated -> vm.topRated
                                 AutoPlaylist.Perfect -> vm.perfectAlbumTracks
                             }
-                            SongsScreen(vm, kind.title, flow, actions, bottomPadding, barActions = {
+                            // Favorites lists liked Apple Music/Spotify songs among the files, newest-favorited together.
+                            val favStreams by vm.streamFavorites.collectAsStateWithLifecycle()
+                            val favAt by vm.favoritedAt.collectAsStateWithLifecycle()
+                            SongsScreen(vm, kind.title, flow, actions, bottomPadding,
+                                streams = if (kind == AutoPlaylist.Favorites) favStreams else emptyList(),
+                                favoritedAt = if (kind == AutoPlaylist.Favorites) favAt else emptyMap(),
+                                barActions = {
                                 // Favorites is the Favorites page's own first square, so it isn't liked; it can have a picture.
                                 FavoriteBarActions(vm, if (kind == AutoPlaylist.Favorites) null else favoritePlaylist("auto:${kind.name}", kind.title, "playlist/${kind.name}"),
                                     if (kind == AutoPlaylist.Favorites) com.local.hive.mobile.data.PlaylistImages.FAVORITES else "auto:${kind.name}")

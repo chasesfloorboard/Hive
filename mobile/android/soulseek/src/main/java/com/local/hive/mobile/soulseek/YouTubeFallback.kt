@@ -99,63 +99,9 @@ object YouTubeFallback {
         if (back.tag?.getFirst(FieldKey.TITLE).orEmpty() != title.trim()) throw IOException("The tags didn't stick in the download")
     }
 
-    /**
-     * Ensures a downloaded Soulseek file has clean basic tags (filling in any missing title, artist,
-     * album, year, or track number from the request) and embeds [cover] as the front cover if the
-     * file came without embedded artwork.
-     */
-    fun cleanAndTagDownload(
-        file: File,
-        title: String,
-        artist: String,
-        album: String,
-        year: String,
-        trackNumber: Int,
-        cover: ByteArray?,
-    ): Boolean = runCatching {
-        val audio = AudioFileIO.read(file)
-        val tag = audio.tagOrCreateAndSetDefault
-        var changed = false
-        fun fillIfBlank(key: FieldKey, value: String) {
-            if (value.isNotBlank() && runCatching { tag.getFirst(key).orEmpty() }.getOrDefault("").isBlank()) {
-                runCatching { tag.setField(key, value.trim()); changed = true }
-            }
-        }
-        fillIfBlank(FieldKey.TITLE, title)
-        fillIfBlank(FieldKey.ARTIST, artist)
-        fillIfBlank(FieldKey.ALBUM, album)
-        fillIfBlank(FieldKey.YEAR, year)
-        if (trackNumber > 0 && runCatching { tag.getFirst(FieldKey.TRACK).orEmpty() }.getOrDefault("").isBlank()) {
-            runCatching { tag.setField(FieldKey.TRACK, trackNumber.toString()); changed = true }
-        }
-        if (cover != null && cover.isNotEmpty()) {
-            val hasCover = file.inputStream().use { com.local.hive.mobile.data.EmbeddedPictures.readTyped(it) }.isNotEmpty() || tag.artworkList.isNotEmpty()
-            if (!hasCover) {
-                val mime = if (cover.size > 3 && cover[0] == 0x89.toByte() && cover[1] == 0x50.toByte()) "image/png" else "image/jpeg"
-                when (tag) {
-                    is org.jaudiotagger.tag.flac.FlacTag -> {
-                        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, it) }
-                        tag.addField(org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture(cover, 3, mime, "", size.outWidth.coerceAtLeast(0), size.outHeight.coerceAtLeast(0), 24, 0))
-                    }
-                    is org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag -> {
-                        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, it) }
-                        val pic = org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture(cover, 3, mime, "", size.outWidth.coerceAtLeast(0), size.outHeight.coerceAtLeast(0), 24, 0)
-                        tag.addField(tag.createField(org.jaudiotagger.tag.vorbiscomment.VorbisCommentFieldKey.METADATA_BLOCK_PICTURE, String(org.jaudiotagger.tag.vorbiscomment.util.Base64Coder.encode(pic.rawContent))))
-                    }
-                    else -> tag.setField(AndroidArtwork().apply {
-                        binaryData = cover
-                        mimeType = mime
-                        pictureType = 3
-                    })
-                }
-                changed = true
-            }
-        }
-        if (changed) audio.commit()
-        changed
-    }.getOrDefault(false)
+    private val http by lazy { OkHttpClient.Builder().connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build() }
 
-    internal fun image(url: String): ByteArray = com.local.hive.mobile.data.backgroundHttp().newCall(Request.Builder().url(url).build()).execute().use { res ->
+    private fun image(url: String): ByteArray = http.newCall(Request.Builder().url(url).build()).execute().use { res ->
         if (!res.isSuccessful) throw IOException("Cover: ${res.code}")
         res.body.bytes().also { if (it.size > 20 * 1024 * 1024) throw IOException("Cover too large") }
     }

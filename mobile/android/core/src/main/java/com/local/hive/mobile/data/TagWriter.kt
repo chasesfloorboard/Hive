@@ -36,10 +36,8 @@ data class TagEdit(
     val lyrics: String? = null,
     /** Love, kept in the file as Hive on the PC keeps it (see [LoveTag]); not one of the PC's tag-editor fields. */
     val loved: Boolean? = null,
-    /** Removes any embedded star rating (POPM, FMPS_Rating, RATING) from the file. */
-    val clearRating: Boolean = false,
 ) {
-    val isEmpty get() = pcTags().isEmpty() && !clearRating
+    val isEmpty get() = pcTags().isEmpty()
 
     /** As Hive on the PC names them. */
     fun pcTags(): Map<String, String> = buildMap {
@@ -130,7 +128,6 @@ object TagWriter {
             if (expectedTitle.isNotBlank() && check.tag?.getFirst(FieldKey.TITLE).orEmpty() != expectedTitle.trim()) throw IOException("The title didn't stick in ${track.fileName}")
             if (expectedAlbum.isNotBlank() && check.tag?.getFirst(FieldKey.ALBUM).orEmpty() != expectedAlbum.trim()) throw IOException("The album didn't stick in ${track.fileName}")
             edit.loved?.let { if (LoveTag.read(check.tag) != it) throw IOException("Love didn't stick in ${track.fileName}") }
-            if (edit.clearRating && LoveTag.hasRating(check.tag)) throw IOException("Rating didn't clear in ${track.fileName}")
             // With All files access, the edited copy is put next to the song and renamed over it in one
             // step: the song is never half written, even if the app is stopped mid-way (an
             // unfinished write went to the PC with song sync, over its good copy).
@@ -182,7 +179,6 @@ object TagWriter {
         set(FieldKey.DISC_NO, e.disc?.takeIf { it.isBlank() || it.trim().toIntOrNull() != null })
         e.lyrics?.let { if (it.isBlank()) runCatching { tag.deleteField(FieldKey.LYRICS) } else tag.setField(FieldKey.LYRICS, it) }
         e.loved?.let { LoveTag.set(tag, it) }
-        if (e.clearRating) LoveTag.clearRating(tag)
     }
 
     /** The song's pictures become exactly these, in order. FLAC and Ogg pictures are built here, as the library's own way needs desktop Java. */

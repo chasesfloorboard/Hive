@@ -247,7 +247,7 @@ fun ShufflingHiveMark(themes: ThemeStore, modifier: Modifier = Modifier) {
         spring(dampingRatio = if (holding) 0.5f else 0.7f, stiffness = 600f), label = "logo",
     )
     val c = Hive.colors
-    fun show(pack: ThemePack) = if (pack.name == ThemeStore.COVER_ART) themes.reset() else themes.apply(pack.css, pack.name)
+    fun show(pack: ThemePack) = if (pack.name == ThemeStore.YOUR_THEME) themes.reset() else themes.apply(pack.css, pack.name)
     Box(
         modifier
             .size(48.dp)

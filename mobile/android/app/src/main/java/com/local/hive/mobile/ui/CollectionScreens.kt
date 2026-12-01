@@ -463,6 +463,11 @@ fun SongsScreen(
     imageKey: String? = null,
     /** What the list's own order is called in the sort menu (Favorites: "Date favorited"). */
     ownOrder: String = "Default order",
+    /** Liked streamed songs (Apple Music/Spotify) to list among the files, each with when it was liked.
+     *  Only Favorites passes these; every other page leaves them empty, so its behaviour is unchanged. */
+    streams: List<Pair<com.local.hive.mobile.data.StreamTrack, Long>> = emptyList(),
+    /** When each file was favorited, so streamed likes sort in among them by date. */
+    favoritedAt: Map<Long, Long> = emptyMap(),
     /** The page's own covers for its picture (a genre's, the same as its square), instead of its first songs'. */
     pictures: List<Any>? = null,
     onBack: () -> Unit,
@@ -477,6 +482,15 @@ fun SongsScreen(
     val tracks by rememberComputed(all, all, q, sortAt) {
         val found = if (q.isEmpty()) all else all.filter { LibrarySort.matches("${it.title} ${it.artist} ${it.album}", q) }
         sorts.getOrNull(sortAt - 1)?.let { sortTracks(found, it) } ?: found
+    }
+    // Favorites also lists liked streamed songs, merged in by the same order. Other pages pass no streams,
+    // so favRows stays null and the list renders exactly as before (plain files).
+    val favRows by rememberComputed<List<com.local.hive.mobile.data.PlaylistRow>?>(null, all, streams, q, sortAt) {
+        if (streams.isEmpty()) null else {
+            val ft = if (q.isEmpty()) all else all.filter { LibrarySort.matches("${it.title} ${it.artist} ${it.album}", q) }
+            val fs = if (q.isEmpty()) streams else streams.filter { (s, _) -> LibrarySort.matches("${s.title} ${s.artist} ${s.album}", q) }
+            favoriteRows(ft, fs, if (sortAt == 0) TrackSort.Added else sorts.getOrNull(sortAt - 1) ?: TrackSort.Title, favoritedAt)
+        }
     }
     val search = rememberPullToReveal(keepShown = query.isNotEmpty())
     // Its songs, or the albums and artists they're from.
@@ -505,10 +519,10 @@ fun SongsScreen(
             if (chosen == null && covers.size >= 4) Box(Modifier.size(200.dp).softShadow(30.dp, HiveShape.art, colors?.primary ?: Color.Black).clip(HiveShape.art)) { CoverMosaic(covers) }
             else Artwork(chosen ?: covers.firstOrNull(), Modifier.size(200.dp), HiveShape.art, Icons.AutoMirrored.Rounded.QueueMusic, glow = colors?.primary, elevation = 30.dp)
             Text(title, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 22.dp))
-            Text(listOf(countOf(all.size, "track"), formatLength(all.sumOf { it.durationMs })).joinToString(" · "), style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 6.dp))
+            Text(listOf(countOf(all.size + streams.size, "track"), formatLength(all.sumOf { it.durationMs } + streams.sumOf { it.first.durationMs })).joinToString(" · "), style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 6.dp))
             Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                ControlButton(HiveIcons.Shuffle, "Shuffle", { vm.shuffle(all) }, size = 46.dp)
-                AccentPlayButton(false, { vm.play(tracks) }, size = 58.dp)
+                ControlButton(HiveIcons.Shuffle, "Shuffle", { favRows?.let { vm.playRows(it, shuffle = true) } ?: vm.shuffle(all) }, size = 46.dp)
+                AccentPlayButton(false, { favRows?.let { vm.playRows(it) } ?: vm.play(tracks) }, size = 58.dp)
             }
         }
         // Hidden until the list is pulled down past its top.
@@ -521,7 +535,7 @@ fun SongsScreen(
         AlbumBackdrop(colors)
         Box(Modifier.fillMaxSize().nestedScroll(search.connection)) {
             if (view == SongsView.Tracks) TrackList(vm, if (searching) tracks + restOrdered else tracks, actions, bottomPadding, if (q.isEmpty()) "Nothing here yet" else "Nothing matches", if (q.isEmpty()) "" else "Nothing in $title matches “${query.trim()}”.",
-                header = { Column { hero() } }, list = list, dimFrom = if (searching) tracks.size else null,
+                header = { Column { hero() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
                 sortHeader = { count, _, _ -> SongsHeader(view, counts, { view = it }, listOf(ownOrder) + sorts.map { it.label }, sortAt, { sortAt = it }, "$count · ${(listOf(ownOrder) + sorts.map { it.label })[sortAt.coerceIn(0, sorts.size)]}") },
                 indexed = sorts.getOrNull(sortAt - 1) == TrackSort.Title)
             else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {

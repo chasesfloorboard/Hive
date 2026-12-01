@@ -216,14 +216,7 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "hive:soulseek")
                 .apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
-        val client = SoulseekClient(settings.username, settings.password, log = ::log, rateLimitBytesPerSec = {
-            // Slows right down while the user is searching or loading pages, then speeds back up.
-            com.local.hive.mobile.data.BandwidthPolicy.effectiveBytesPerSec(
-                com.local.hive.mobile.data.DownloadSpeedMode.Auto,
-                com.local.hive.mobile.data.ForegroundNetwork.isBusy(),
-                com.local.hive.mobile.data.BandwidthPolicy.estimatedDownstreamKbps(applicationContext),
-            )
-        })
+        val client = SoulseekClient(settings.username, settings.password, log = ::log)
         // Cancelled from the list: the connection closes, which stops the song coming in.
         val watcher = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + com.local.hive.mobile.data.CrashLog.handler()).launch {
             downloads.jobs.first { list -> list.firstOrNull { it.id == request.id }?.cancelled == true }
@@ -251,8 +244,6 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 log("\"$query\": ${results.size} peers answered, ${picks.size} folders fit; best: " + picks.take(3).joinToString { "${it.user} ${it.format} ${it.files.size}/${wanted.size} free=${it.freeSlot}" })
                 if (picks.isNotEmpty()) break
             }
-            // Only the few folders we'll actually try keep their peer connections; the rest stop using the link.
-            client.retainPeers(picks.take(6).mapTo(HashSet()) { it.user })
             if (picks.isEmpty() && request.losslessOnly) { finish("Nobody on Soulseek is sharing a lossless copy of ${request.label} right now", request, "failed"); return Result.success() }
             if (picks.isEmpty()) {
                 log("Not on Soulseek: trying YouTube")
@@ -303,7 +294,7 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }
                     log("Got ${file.name} from ${pick.user}")
                     // A song that can't be saved is missed on its own; the rest of the album carries on.
-                    val saved = runCatching { save(part, request, file, settings, trackIndex = i) }
+                    val saved = runCatching { save(part, request, file, settings) }
                     part.delete()
                     if (saved.isFailure) {
                         log("Couldn't save ${file.name}: ${saved.exceptionOrNull()?.message}")
@@ -522,13 +513,10 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun jobFor(r: SoulseekRequest) = DownloadJob(r.id, r.artist, r.album, r.label, r.tracks.map { DownloadSong(it.title) }, message = "Waiting", request = Json.encodeToString(SoulseekRequest.serializer(), r))
 
-    private val coverCache = HashMap<String, ByteArray>()
-
     /** Into Music/<folder>/<artist>/<album>/ on the chosen storage, through MediaStore, where the library (and song sync) find it. */
-    private fun save(part: File, request: SoulseekRequest, file: SharedFile, settings: SoulseekSettings, trackIndex: Int = -1): android.net.Uri =
-        save(part, request, file.name, file.extension, settings, trackIndex)
+    private fun save(part: File, request: SoulseekRequest, file: SharedFile, settings: SoulseekSettings): android.net.Uri = save(part, request, file.name, file.extension, settings)
 
-    private fun save(part: File, request: SoulseekRequest, name: String, extension: String, settings: SoulseekSettings, trackIndex: Int = -1): android.net.Uri {
+    private fun save(part: File, request: SoulseekRequest, name: String, extension: String, settings: SoulseekSettings): android.net.Uri {
         fun safe(s: String) = s.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().trimEnd('.').ifBlank { "Unknown" }.take(80)
         val base = settings.folder.split('/').filter { it.isNotBlank() }.joinToString("/") { safe(it) }
         val folder = listOf("Music", base, safe(request.artist), safe(if (request.kind == "track") "Singles" else request.album)).filter { it.isNotBlank() }.joinToString("/", postfix = "/")
@@ -538,24 +526,6 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (!AudioSecurity.isAuthenticAudio(part, extension)) {
             runCatching { part.delete() }
             throw SoulseekException("Downloaded file $name is not a valid audio container ($extension)")
-        }
-        // Someone else's Loves and POPM/rating tags came along in the file; they aren't the user's, so they go before the library sees it.
-        if (com.local.hive.mobile.data.LoveTag.clearFile(part)) log("Cleared a previous owner's Love/rating tags from $name")
-        val reqTrack = request.tracks.getOrNull(trackIndex)
-        val artUrl = reqTrack?.artworkUrl?.ifBlank { null } ?: request.artworkUrl.ifBlank { null }
-        val coverBytes = if (artUrl != null && artUrl.startsWith("https://")) {
-            coverCache[artUrl] ?: runCatching { YouTubeFallback.image(artUrl) }.getOrNull()?.also { coverCache[artUrl] = it }
-        } else null
-        if (reqTrack != null || coverBytes != null) {
-            YouTubeFallback.cleanAndTagDownload(
-                file = part,
-                title = reqTrack?.title.orEmpty(),
-                artist = reqTrack?.artist?.ifBlank { null } ?: request.artist,
-                album = reqTrack?.album?.ifBlank { null } ?: request.album,
-                year = reqTrack?.year?.ifBlank { null } ?: reqYear?.toString().orEmpty(),
-                trackNumber = reqTrack?.trackNumber ?: 0,
-                cover = coverBytes,
-            )
         }
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, safe(name.substringBeforeLast('.')).take(120) + "." + extension)

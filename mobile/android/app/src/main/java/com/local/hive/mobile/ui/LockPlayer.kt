@@ -1,6 +1,5 @@
 package com.local.hive.mobile.ui
 
-import androidx.compose.ui.graphics.luminance
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.LocalHiveColors
 import com.local.hive.mobile.ui.theme.withAccent
@@ -73,35 +72,31 @@ import kotlin.math.abs
 @Composable
 fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
     val c = Hive.colors
-    val themeName by vm.themeName.collectAsStateWithLifecycle()
-    val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
-    val isLightBg = c.bg.luminance() > 0.4f
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
-    val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
-    val frame = rotatingCover(nowArt, now.trackId)
+    val frame = rotatingCover(now.artworkUri, now.trackId)
     val activeAura = frame.aura ?: aura
-    val animatedPrimary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
-        if (isCoverTheme || isLightBg) c.ambientA else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
-        spec = tween(400),
+    val animatedPrimary by androidx.compose.animation.animateColorAsState(
+        activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA,
+        animationSpec = com.local.hive.mobile.ui.theme.Motion.recolor(),
         label = "lockAmbientA"
     )
-    val animatedSecondary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
-        if (isCoverTheme || isLightBg) c.ambientB else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
-        spec = tween(400),
+    val animatedSecondary by androidx.compose.animation.animateColorAsState(
+        activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB,
+        animationSpec = com.local.hive.mobile.ui.theme.Motion.recolor(),
         label = "lockAmbientB"
     )
-    val animatedAccent by com.local.hive.mobile.ui.theme.animateUiColorAsState(
-        if (isCoverTheme) c.accent else (activeAura?.accent ?: c.accent),
-        spec = tween(400),
+    val animatedAccent by androidx.compose.animation.animateColorAsState(
+        activeAura?.accent ?: c.accent,
+        animationSpec = com.local.hive.mobile.ui.theme.Motion.recolor(),
         label = "lockAccent"
     )
-    val animatedGlow by com.local.hive.mobile.ui.theme.animateUiColorAsState(
-        if (isCoverTheme || isLightBg) c.accentGlow else (activeAura?.primary ?: c.accentGlow),
-        spec = tween(400),
+    val animatedGlow by androidx.compose.animation.animateColorAsState(
+        activeAura?.primary ?: c.accentGlow,
+        animationSpec = com.local.hive.mobile.ui.theme.Motion.recolor(),
         label = "lockGlow"
     )
-    val lockColors = remember(c, isCoverTheme, animatedAccent) { if (isCoverTheme) c else c.withAccent(animatedAccent) }
+    val lockColors = remember(c, animatedAccent) { c.withAccent(animatedAccent) }
 
     CompositionLocalProvider(LocalHiveColors provides lockColors) {
         val clock by produceState(LocalDateTime.now()) { while (true) { value = LocalDateTime.now(); kotlinx.coroutines.delay(1_000) } }
@@ -122,7 +117,7 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
             // Blur a fifth-size copy of the active rotating cover and scale it up: crossfading smoothly!
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Blur a quarter-size copy of the active rotating cover and scale it up from the center to cover edge-to-edge
-                Crossfade(frame.current ?: nowArt, modifier = Modifier.fillMaxSize(), animationSpec = tween(600), label = "lockBackdrop") { artModel ->
+                Crossfade(frame.current ?: now.artworkUri, modifier = Modifier.fillMaxSize(), animationSpec = tween(600), label = "lockBackdrop") { artModel ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         BlurredBackdropArt(artModel, Modifier.fillMaxSize(0.25f).graphicsLayer { scaleX = 4.5f; scaleY = 4.5f; alpha = 0.3f }.blur(24.dp))
                     }
@@ -160,16 +155,17 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
                         )
                     }
                 }
-                TrackMetaTransition(
-                    now = now,
-                    wentBack = { vm.player.wentBack() },
-                    centered = true,
-                    artistColor = c.textDim,
-                    modifier = Modifier.padding(top = 26.dp, start = 8.dp, end = 8.dp),
-                )
+                Crossfade(now.title to now.artist, label = "lockText", modifier = Modifier.padding(top = 26.dp)) { (title, artist) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(title.ifBlank { "Nothing playing" }, style = HiveText.npTitle, color = c.text, maxLines = 1, modifier = Modifier.padding(horizontal = 26.dp), overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        Text(artist, style = HiveText.rowStrong, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
                 // The heart where the player has it: centred under the song.
                 NowHeart(vm, now.mediaId)
-                SeekBar(now, vm.position, onSeek = { vm.player.seekTo(it) })
+                // Drag-only here: the Pixel's fingerprint sensor sits behind this bar on the lock
+                // screen, so a tap-to-seek would change the song's time when unlocking (not wanted).
+                SeekBar(now, vm.position, onSeek = { vm.player.seekTo(it) }, tapToSeek = false)
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(96.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 // As in the player: shuffle and repeat mean nothing to a live station, but keep their places.
                 if (now.isLive) Spacer(Modifier.size(48.dp)) else ShuffleButton(now.shuffle) { vm.player.toggleShuffle() }

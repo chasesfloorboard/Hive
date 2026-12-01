@@ -49,6 +49,4 @@ interface PlaybackUiBridge {
     fun showLockPlayerIfWanted(context: Context, hiveForeground: Boolean)
     /** The screen went off or came on while locked. */
     fun lockScreenChanged()
-    /** An alarm started ringing or firing: immediately step the lock-screen player aside. */
-    fun dismissLockPlayerForAlarm()
 }

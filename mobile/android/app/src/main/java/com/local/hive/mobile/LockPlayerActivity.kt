@@ -51,7 +51,7 @@ class LockPlayerActivity : ComponentActivity() {
                     if (!leaving && !sentAway && !isFinishing) {
                         val r = Runnable {
                             unlockReShowRunnable = null
-                            if (!leaving && !sentAway && !isFinishing && !LockPlayerPolicy.isAlarmActive(this@LockPlayerActivity)) runCatching {
+                            if (!leaving && !sentAway && !isFinishing) runCatching {
                                 startActivity(launchIntent(this@LockPlayerActivity), launchOptions().toBundle())
                                 CarLog.lockPlayer(this@LockPlayerActivity, "stays up after unlock")
                             }
@@ -106,14 +106,6 @@ class LockPlayerActivity : ComponentActivity() {
     /** A call rings or is on: the player steps aside for the phone's call screen and comes back after. */
     private var steppedAside = false
     private val callWatch: Any? = if (android.os.Build.VERSION.SDK_INT >= 31) android.media.AudioManager.OnModeChangedListener { callChanged() } else null
-    /** An alarm or timer starts ringing while the lock player is open: step aside immediately. */
-    private val alarmWatch = object : android.media.AudioManager.AudioPlaybackCallback() {
-        override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>) {
-            val ringing = configs.any { it.audioAttributes.usage == android.media.AudioAttributes.USAGE_ALARM }
-            LockPlayerPolicy.alarmAudioActive = ringing
-            if (ringing) stepAsideForAlarm()
-        }
-    }
 
     private fun callChanged() {
         if (inCall(this)) {
@@ -154,10 +146,8 @@ class LockPlayerActivity : ComponentActivity() {
         activeInstance = this
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = dismissToBack() })
         setContent { HiveThemed(vm) { LockPlayer(vm, onUnlock = ::unlock) } }
-        val am = getSystemService(android.media.AudioManager::class.java)
-        if (android.os.Build.VERSION.SDK_INT >= 31) am
+        if (android.os.Build.VERSION.SDK_INT >= 31) getSystemService(android.media.AudioManager::class.java)
             .addOnModeChangedListener(ContextCompat.getMainExecutor(this), callWatch as android.media.AudioManager.OnModeChangedListener)
-        runCatching { am.registerAudioPlaybackCallback(alarmWatch, mainHandler) }
         CarLog.lockPlayer(this, "opens")
     }
 
@@ -210,29 +200,13 @@ class LockPlayerActivity : ComponentActivity() {
         reassertRunnable = null
         mainHandler.removeCallbacks(idleWatch)
         mainHandler.postDelayed(idleWatch, 1_000)
-        // Never over a call or an active/firing alarm: those screens come first.
+        // Never over a call: the phone's call screen comes first.
         if (inCall(this)) { steppedAside = true; moveTaskToBack(true); return }
-        if (LockPlayerPolicy.isAlarmActive(this)) { stepAsideForAlarm(); return }
     }
 
     override fun onPause() {
         super.onPause()
         resumed = false
-    }
-
-    /** Immediately step aside and finish so a ringing alarm is guaranteed to stay in front. */
-    private fun stepAsideForAlarm() {
-        unlockReShowRunnable?.let { mainHandler.removeCallbacks(it) }
-        unlockReShowRunnable = null
-        reassertRunnable?.let { mainHandler.removeCallbacks(it) }
-        reassertRunnable = null
-        mainHandler.removeCallbacks(idleWatch)
-        if (leaving || isFinishing) return
-        sentAway = true
-        leaving("alarm ringing")
-        dismissToPrevious()
-        if (activeInstance === this) activeInstance = null
-        finishAndRemoveTask()
     }
 
     /**
@@ -241,7 +215,7 @@ class LockPlayerActivity : ComponentActivity() {
      * - If the phone is unlocked, clean up completely.
      * - If stopped within 2s of opening while STILL locked and Display 0 is ON (SystemUI's notification /
      *   AOD-exit wake transition covering the player), schedule AT MOST ONE bounded re-assert without
-     *   FLAG_TURN_SCREEN_ON so a wake loop is impossible. Never re-asserts over a call or an alarm.
+     *   FLAG_TURN_SCREEN_ON so a wake loop is impossible.
      */
     override fun onStop() {
         super.onStop()
@@ -250,12 +224,7 @@ class LockPlayerActivity : ComponentActivity() {
         val awake = LockPlayerPolicy.isDefaultDisplayAwake(this)
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         val isLocked = km.isKeyguardLocked || km.inKeyguardRestrictedInputMode() || km.isDeviceLocked
-        val alarmActive = LockPlayerPolicy.isAlarmActive(this)
-        CarLog.lockPlayer(this, "stopped; isLocked=$isLocked, awake=$awake, dreaming=${LockPlayerPolicy.isDreaming}, alarm=$alarmActive")
-        if (alarmActive) {
-            stepAsideForAlarm()
-            return
-        }
+        CarLog.lockPlayer(this, "stopped; isLocked=$isLocked, awake=$awake, dreaming=${LockPlayerPolicy.isDreaming}")
         if (!awake) {
             reassertRunnable?.let { mainHandler.removeCallbacks(it) }
             reassertRunnable = null
@@ -286,7 +255,6 @@ class LockPlayerActivity : ComponentActivity() {
                 inCall = inCall(this),
                 elapsedSinceOpenMs = elapsed,
                 reassertAttempts = reassertAttempts,
-                alarmActive = false,
             )
         ) {
             reassertAttempts++
@@ -296,10 +264,7 @@ class LockPlayerActivity : ComponentActivity() {
                 val stillOn = LockPlayerPolicy.isDefaultDisplayAwake(this@LockPlayerActivity)
                 val kmNow = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
                 val stillLocked = kmNow.isKeyguardLocked || kmNow.inKeyguardRestrictedInputMode() || kmNow.isDeviceLocked
-                val alarmNow = LockPlayerPolicy.isAlarmActive(this@LockPlayerActivity)
-                if (alarmNow) {
-                    stepAsideForAlarm()
-                } else if (stillOn && stillLocked && !resumed && !leaving && !sentAway && !isFinishing && !inCall(this@LockPlayerActivity)) {
+                if (stillOn && stillLocked && !resumed && !leaving && !sentAway && !isFinishing && !inCall(this@LockPlayerActivity)) {
                     showIfWanted(this@LockPlayerActivity, hiveWasForeground, freshWake = false, bypassCooldown = true)
                 }
             }
@@ -349,11 +314,9 @@ class LockPlayerActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 34 && keyguardUnlock != null) runCatching {
             (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).removeKeyguardLockedStateListener(keyguardUnlock as KeyguardManager.KeyguardLockedStateListener)
         }
-        val am = getSystemService(android.media.AudioManager::class.java)
         if (android.os.Build.VERSION.SDK_INT >= 31) runCatching {
-            am.removeOnModeChangedListener(callWatch as android.media.AudioManager.OnModeChangedListener)
+            getSystemService(android.media.AudioManager::class.java).removeOnModeChangedListener(callWatch as android.media.AudioManager.OnModeChangedListener)
         }
-        runCatching { am.unregisterAudioPlaybackCallback(alarmWatch) }
         super.onDestroy()
     }
 
@@ -387,14 +350,6 @@ class LockPlayerActivity : ComponentActivity() {
                 }
             }
             activeInstance = null
-        }
-
-        /** An alarm started ringing or firing: immediately step the lock-screen player aside. */
-        fun dismissForAlarm() {
-            sentAway = true
-            activeInstance?.let { inst ->
-                inst.mainHandler.post { inst.stepAsideForAlarm() }
-            }
         }
         /** When the screen last went off or came on. */
         @Volatile private var screenChangedAt = 0L
@@ -472,7 +427,6 @@ class LockPlayerActivity : ComponentActivity() {
                 !enabled(context) -> "disabled in settings"
                 !permitted(context) -> "no draw-over-other-apps permission"
                 inCall(context) -> "a call is in progress"
-                LockPlayerPolicy.isAlarmActive(context) -> "an alarm is active"
                 sentAway -> "the user sent it away"
                 !isLocked -> "phone is unlocked"
                 minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap -> "shown a moment ago"
