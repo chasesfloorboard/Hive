@@ -36,12 +36,67 @@ object LockPlayerPolicy {
     /** Short post-wake recheck for the ~25–80 ms window where keyguard locks right after DREAMING_STOPPED. */
     const val POST_WAKE_LOCK_CHECK_DELAY_MS = 150L
 
+    /** Lead window before a scheduled alarm trigger (covers sunrise/pre-wake screens before alarm audio starts). */
+    const val ALARM_PRE_WINDOW_MS = 5_000L
+
+    /** Grace window after a scheduled alarm fires (covers silent/vibrate alarms and delayed audio start). */
+    const val ALARM_POST_WINDOW_MS = 60_000L
+
     /**
      * Tracks Android's AOD / Doze dream state (`ACTION_DREAMING_STARTED` / `ACTION_DREAMING_STOPPED`).
      * On Pixel LTPO displays, entering AOD keeps `Display 0.state == STATE_ON` for ~4 seconds while
      * `policy == DOZE`; tracking dream state distinguishes that sleep transition from an awake screen.
      */
     @Volatile var isDreaming: Boolean = false
+
+    /** True while Android reports active audio playback with `AudioAttributes.USAGE_ALARM`. */
+    @Volatile var alarmAudioActive: Boolean = false
+
+    /** True between a Clock app's ALARM_ALERT broadcast and its ALARM_DONE/DISMISS/SNOOZE broadcast. */
+    @Volatile var alarmAlertBroadcastActive: Boolean = false
+
+    /** Epoch ms of the next scheduled `AlarmManager.nextAlarmClock` trigger (0 if none). */
+    @Volatile var scheduledAlarmTriggerAtMs: Long = 0L
+
+    /** Epoch ms of a scheduled alarm that just reached its trigger time (retained across nextAlarmClock rollover). */
+    @Volatile var recentlyFiredAlarmAtMs: Long = 0L
+
+    /**
+     * Updates the tracked scheduled alarm trigger time. If the previous alarm disappeared or advanced
+     * right as its trigger time arrived, retain it in [recentlyFiredAlarmAtMs] so silent/vibrate alarms
+     * and the pre-audio wake window still yield to the alarm screen. Cancelling an alarm well ahead of
+     * its trigger time does not set [recentlyFiredAlarmAtMs].
+     */
+    fun updateScheduledAlarm(nextTriggerMs: Long, nowMs: Long) {
+        val prev = scheduledAlarmTriggerAtMs
+        if (prev > 0L && nextTriggerMs != prev && nowMs >= prev - ALARM_PRE_WINDOW_MS) {
+            recentlyFiredAlarmAtMs = prev
+        }
+        scheduledAlarmTriggerAtMs = nextTriggerMs
+    }
+
+    /** Clears transient alarm alert / fired-window flags once the alarm is dismissed, snoozed, or phone unlocks. */
+    fun clearFiredAlarmWindow() {
+        alarmAlertBroadcastActive = false
+        recentlyFiredAlarmAtMs = 0L
+    }
+
+    /** True when [nowMs] is inside an alarm's pre-wake or just-fired window. */
+    fun isNearAlarmTrigger(triggerAtMs: Long, nowMs: Long): Boolean =
+        triggerAtMs > 0L && nowMs in (triggerAtMs - ALARM_PRE_WINDOW_MS)..(triggerAtMs + ALARM_POST_WINDOW_MS)
+
+    /** Pure check for whether an alarm is ringing or firing right now and must stay in front of the lock player. */
+    fun isAlarmActive(
+        alarmAudioActive: Boolean,
+        alarmAlertBroadcastActive: Boolean,
+        scheduledAlarmTriggerAtMs: Long,
+        recentlyFiredAlarmAtMs: Long,
+        nowMs: Long,
+    ): Boolean =
+        alarmAudioActive ||
+            alarmAlertBroadcastActive ||
+            isNearAlarmTrigger(scheduledAlarmTriggerAtMs, nowMs) ||
+            isNearAlarmTrigger(recentlyFiredAlarmAtMs, nowMs)
 
     fun classifyDisplayTransition(previousState: Int, currentState: Int): DisplayTransition {
         val wasOn = previousState == STATE_ON
@@ -70,7 +125,8 @@ object LockPlayerPolicy {
     /**
      * Whether LockPlayerActivity should schedule a single bounded re-assert after being pushed behind
      * the lock screen shortly after opening (e.g. when a notification wakes AOD/lock screen and
-     * SystemUI finishes its wake transition ~50–150 ms after Display 0 turns on).
+     * SystemUI finishes its wake transition ~50–150 ms after Display 0 turns on). Never re-asserts
+     * over a phone call or an active/firing alarm.
      */
     fun shouldReassertOnStop(
         isLocked: Boolean,
@@ -80,12 +136,14 @@ object LockPlayerPolicy {
         inCall: Boolean,
         elapsedSinceOpenMs: Long,
         reassertAttempts: Int,
+        alarmActive: Boolean = false,
     ): Boolean =
         isLocked &&
             displayOn &&
             !leaving &&
             !sentAway &&
             !inCall &&
+            !alarmActive &&
             elapsedSinceOpenMs in 0..REASSERT_WINDOW_MS &&
             reassertAttempts < MAX_REASSERT_ATTEMPTS
 
@@ -100,6 +158,34 @@ object LockPlayerPolicy {
         displayOn: Boolean,
         dreaming: Boolean = false,
     ): Boolean = isPlaying && isLocked && displayOn && !dreaming
+
+    /**
+     * Live check for whether an alarm (or timer) is ringing or just triggered on this device.
+     * Combines active `USAGE_ALARM` playback configurations, Clock alert broadcasts, and
+     * `AlarmManager.nextAlarmClock` trigger timing (which also covers silent/vibrate alarms).
+     */
+    fun isAlarmActive(context: Context): Boolean {
+        val nowMs = System.currentTimeMillis()
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val liveAlarmAudio = runCatching {
+            am?.activePlaybackConfigurations?.any {
+                it.audioAttributes.usage == android.media.AudioAttributes.USAGE_ALARM
+            }
+        }.getOrNull()
+        if (liveAlarmAudio != null) alarmAudioActive = liveAlarmAudio
+        val nextTrigger = runCatching {
+            (context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager)
+                ?.nextAlarmClock?.triggerTime ?: 0L
+        }.getOrDefault(0L)
+        updateScheduledAlarm(nextTrigger, nowMs)
+        return isAlarmActive(
+            alarmAudioActive = liveAlarmAudio ?: alarmAudioActive,
+            alarmAlertBroadcastActive = alarmAlertBroadcastActive,
+            scheduledAlarmTriggerAtMs = scheduledAlarmTriggerAtMs,
+            recentlyFiredAlarmAtMs = recentlyFiredAlarmAtMs,
+            nowMs = nowMs,
+        )
+    }
 
     /** Ground truth of whether the phone's own built-in screen (Display 0) is currently ON (not OFF/DOZE). */
     fun isDefaultDisplayOn(context: Context): Boolean {

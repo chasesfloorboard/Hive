@@ -95,11 +95,12 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
     override fun wasRecentlyForeground() = MainActivity.wasRecentlyForeground()
     override fun showLockPlayerIfWanted(context: android.content.Context, hiveForeground: Boolean) = LockPlayerActivity.showIfWanted(context, hiveForeground, freshWake = true)
     override fun lockScreenChanged() = LockPlayerActivity.screenChanged()
+    override fun dismissLockPlayerForAlarm() = LockPlayerActivity.dismissForAlarm()
     /** Coil, with album art read at full quality (see [com.local.hive.mobile.data.AlbumArtFetcher]) and network fetching. */
     override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader = coil3.ImageLoader.Builder(context)
         .components {
             add(com.local.hive.mobile.data.AlbumArtFetcher.Factory(this@HiveAppBase))
-            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory())
+            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { com.local.hive.mobile.data.defaultHttp() }))
         }
         // Room for many full-size covers, so ones already seen come back sharp instead of reloading.
         .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.35).build() }

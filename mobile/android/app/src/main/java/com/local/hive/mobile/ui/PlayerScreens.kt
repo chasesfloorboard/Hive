@@ -1,5 +1,6 @@
 package com.local.hive.mobile.ui
 
+import androidx.compose.ui.graphics.luminance
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.LocalHiveColors
 import com.local.hive.mobile.ui.theme.withAccent
@@ -177,8 +178,9 @@ fun PlayerSheet(
     // The cover follows a sideways swipe on Now Playing; let go far or fast enough and the song changes.
     val swipe = remember { Animatable(0f) }
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
-    val frame = rotatingCover(now.artworkUri, now.trackId)
+    val frame = rotatingCover(nowArt, now.trackId)
     val activeAura = frame.aura ?: aura
     val density = LocalDensity.current
     val progress = remember { Animatable(if (open) 1f else 0f) }
@@ -232,10 +234,10 @@ fun PlayerSheet(
         }
     }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val glass by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.panelStrong.copy(alpha = 0.78f), 0.09f), tween(900), label = "barGlass")
+    val glass by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.panelStrong.copy(alpha = 0.78f), 0.09f), tween(400), label = "barGlass")
     // Frosted like Hive's player bar: what scrolls under the bar is blurred, not just tinted.
     val haze = LocalHiveHaze.current
-    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.border, 0.14f), tween(900), label = "barEdge")
+    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.border, 0.14f), tween(400), label = "barEdge")
 
     LaunchedEffect(open) {
         val spec = settleMs?.let { tween<Float>(it, easing = Motion.Open) } ?: if (open) Motion.open() else Motion.close()
@@ -372,7 +374,7 @@ fun PlayerSheet(
             val r = androidx.compose.ui.geometry.lerp(from, to, eased)
             val animatedGlow by androidx.compose.animation.animateColorAsState(
                 activeAura?.primary ?: c.accentGlow,
-                animationSpec = Motion.recolor(),
+                animationSpec = tween(600),
                 label = "coverGlow"
             )
             Artwork(
@@ -467,9 +469,10 @@ private fun Playbar(vm: MainViewModel, now: NowPlaying, showArt: Boolean, modifi
                     .graphicsLayer { translationX = shift.value; alpha = 1f - (abs(shift.value) / size.width).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val barFrame = rotatingCover(now.artworkUri, now.trackId)
-                Crossfade(now.artworkUri, animationSpec = Motion.swap(), modifier = Modifier.alpha(if (showArt) 1f else 0f), label = "barArt") { art ->
-                    Artwork(if (art == now.artworkUri) barFrame.current else art, Modifier.size(MiniArt), RoundedCornerShape(8.dp), if (now.isLive) Icons.Rounded.Radio else Icons.Rounded.MusicNote, replacing = barFrame.previous)
+                val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
+                val barFrame = rotatingCover(nowArt, now.trackId)
+                Crossfade(nowArt, animationSpec = Motion.swap(), modifier = Modifier.alpha(if (showArt) 1f else 0f), label = "barArt") { art ->
+                    Artwork(if (art == nowArt) barFrame.current else art, Modifier.size(MiniArt), RoundedCornerShape(8.dp), if (now.isLive) Icons.Rounded.Radio else Icons.Rounded.MusicNote, replacing = barFrame.previous)
                 }
                 Crossfade(now.title to now.artist, animationSpec = Motion.swap(), modifier = Modifier.weight(1f), label = "barText") { (title, artist) ->
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -556,23 +559,26 @@ private fun FullPlayerContent(
     onArtPlaced: (Rect) -> Unit,
 ) {
     val c = Hive.colors
+    val themeName by vm.themeName.collectAsStateWithLifecycle()
+    val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
+    val isLightBg = c.bg.luminance() > 0.4f
     val activeAura = frame.aura ?: aura
-    val animatedPrimary by androidx.compose.animation.animateColorAsState(
-        activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA,
-        animationSpec = Motion.recolor(),
+    val animatedPrimary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientA else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
+        spec = tween(400),
         label = "playerAmbientA"
     )
-    val animatedSecondary by androidx.compose.animation.animateColorAsState(
-        activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB,
-        animationSpec = Motion.recolor(),
+    val animatedSecondary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientB else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
+        spec = tween(400),
         label = "playerAmbientB"
     )
-    val animatedAccent by androidx.compose.animation.animateColorAsState(
-        activeAura?.accent ?: c.accent,
-        animationSpec = Motion.recolor(),
+    val animatedAccent by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme) c.accent else (activeAura?.accent ?: c.accent),
+        spec = tween(400),
         label = "playerAccent"
     )
-    val playerColors = remember(c, animatedAccent) { c.withAccent(animatedAccent) }
+    val playerColors = remember(c, isCoverTheme, animatedAccent) { if (isCoverTheme) c else c.withAccent(animatedAccent) }
 
     CompositionLocalProvider(LocalHiveColors provides playerColors) {
         var current by remember { mutableStateOf<Track?>(null) }
@@ -590,19 +596,20 @@ private fun FullPlayerContent(
         LaunchedEffect(now.trackId, now.queueIndex, now.queue.size) {
             current = now.trackId?.let { vm.tracksById(listOf(it)).firstOrNull() }
         }
+        val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
         val nowLoved by vm.nowLoved.collectAsStateWithLifecycle()
         val isLoved = nowLoved == true
 
         // Hold the cover to see it full size and save it; a tap shows the lyrics (below).
         val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
         var viewingCover by remember { mutableStateOf(false) }
-        if (viewingCover) CoverViewer(vm, listOfNotNull(current), now.artworkUri, now.title.ifBlank { now.artist }) { viewingCover = false }
+        if (viewingCover) CoverViewer(vm, listOfNotNull(current), nowArt, now.title.ifBlank { now.artist }) { viewingCover = false }
 
         HiveGlassLayers(Modifier.fillMaxSize(), content = {
             HiveAmbient(animatedPrimary, animatedSecondary, Modifier.fillMaxSize(), intensity = 1.25f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Blur a quarter-size copy of the active rotating cover and scale it up from the center to cover edge-to-edge
-                Crossfade(frame.current ?: now.artworkUri, modifier = Modifier.fillMaxSize(), animationSpec = tween(600), label = "blurredBackdrop") { artModel ->
+                Crossfade(frame.current ?: nowArt, modifier = Modifier.fillMaxSize(), animationSpec = tween(400), label = "blurredBackdrop") { artModel ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         BlurredBackdropArt(artModel, Modifier.fillMaxSize(0.25f).graphicsLayer { scaleX = 4.5f; scaleY = 4.5f; alpha = 0.22f }.blur(24.dp))
                     }
@@ -707,12 +714,12 @@ private fun FullPlayerContent(
                             .onGloballyPositioned { co -> onArtPlaced(Rect(co.localToRoot(Offset.Zero), co.localToRoot(Offset(co.size.width.toFloat(), co.size.height.toFloat())))) }
                             // Swipe the cover to change songs; tap it for the lyrics; hold it to view and save it.
                             .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
-                                .pointerInput(now.isLive) {
+                                .pointerInput(now.isLive, nowArt) {
                                     detectTapGestures(
                                         onTap = { if (!now.isLive) onOpenLyrics() },
                                         // Hold any cover with a picture — including a streaming song's (Apple Music, etc.),
                                         // which reads as "live" but still has art to view and save.
-                                        onLongPress = { if (now.artworkUri != null) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); viewingCover = true } },
+                                        onLongPress = { if (nowArt != null) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); viewingCover = true } },
                                     )
                                 } else Modifier.clickable { onQueueChange(false) }),
                     )
@@ -805,7 +812,7 @@ internal fun TransportButton(icon: ImageVector, label: String, iconSize: Dp, act
     val shown by com.local.hive.mobile.ui.theme.animateUiColorAsState(tint ?: when (active) { null -> c.text; true -> c.accent; false -> c.textDim }, tween(150), label = "tint")
     Box(Modifier.size(56.dp).clip(CircleShape).pressable(onClick, 0.86f), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = shown, modifier = Modifier.size(iconSize))
-        if (active == true) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(4.dp).clip(CircleShape).background(c.accent))
+        if (active == true) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(4.dp).clip(CircleShape).background(shown))
     }
 }
 
@@ -876,9 +883,9 @@ internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlo
     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp).padding(top = 18.dp)) {
         Canvas(
             Modifier.fillMaxWidth().height(28.dp)
-                // Tap-to-seek is off on the lock screen: the Pixel's under-display fingerprint
-                // sensor sits behind this bar, so a press to unlock used to register as a tap and
-                // jump the song's time. Drag-only means a stationary fingerprint press does nothing.
+                // Tap-to-seek is off on the lock screen: the Pixel's under-display fingerprint sensor
+                // sits behind this bar, so a press to unlock used to register as a tap and jump the
+                // song's time. Drag-only means a stationary fingerprint press does nothing.
                 .then(if (tapToSeek) Modifier.pointerInput(now.durationMs) { detectTapGestures { onSeek(((it.x / size.width).coerceIn(0f, 1f) * now.durationMs).toLong()) } } else Modifier)
                 .pointerInput(now.durationMs) {
                     detectHorizontalDragGestures(

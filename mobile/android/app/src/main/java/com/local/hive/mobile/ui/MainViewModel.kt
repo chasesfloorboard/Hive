@@ -138,11 +138,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Installed plugins & per-plugin settings (Visualizer, verified & community plugins). */
     val plugins = app.plugins
 
-    /** Colours of what is playing now, for the aura and the accent. */
+    /** Live cover URI for what is playing now (reconciled with Room so tag edits / rescans never leave a stale cover). */
+    val nowArtworkUri: StateFlow<String?> = combine(
+        nowPlaying.map { it.trackId to it.artworkUri }.distinctUntilChanged(),
+        tracks,
+        app.albumCovers.hidden,
+    ) { (trackId, playerArt), allTracks, hidden ->
+        val track = trackId?.let { id -> allTracks.firstOrNull { it.id == id } }
+        com.local.hive.mobile.data.NowArtworkResolver.resolve(playerArt, track, hidden)
+    }.distinctUntilChanged().state(null)
+
+    /** Colours of what is playing now, for the aura, the accent, and the Cover art theme. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val aura: StateFlow<AuraColors?> = nowPlaying
-        .map { it.artworkUri }
-        .distinctUntilChanged()
+    val aura: StateFlow<AuraColors?> = combine(
+        nowArtworkUri,
+        com.local.hive.mobile.data.AlbumArtFetcher.onlineCoverVersion,
+    ) { uri, _ -> uri }
         .mapLatest { uri -> ArtColors.extract(app, uri?.let(android.net.Uri::parse)) }
         .state(null)
 
@@ -152,7 +163,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val loader = coil3.SingletonImageLoader.get(app)
         val px = app.resources.displayMetrics.widthPixels.coerceIn(480, 1440)
         viewModelScope.launch {
-            nowPlaying.map { s -> listOfNotNull(s.artworkUri, s.nextArtworkUri, s.previousArtworkUri) }
+            combine(
+                nowArtworkUri,
+                nowPlaying.map { s -> listOfNotNull(s.nextArtworkUri, s.previousArtworkUri) }.distinctUntilChanged(),
+            ) { cur, neighbors -> listOfNotNull(cur) + neighbors }
                 .distinctUntilChanged()
                 .collect { uris ->
                     uris.forEach { uri ->
@@ -225,6 +239,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Kept to send to Hive on the PC (a cleared one too, as 0 stars), then synced at once.
         dao.upsertRatings(listOf(com.local.hive.mobile.data.Rating(trackId, stars.coerceAtLeast(0f), System.currentTimeMillis(), pending = true)))
         if (app.linkStore.pairing != null) app.sync.syncNow()
+    }
+    /** On-demand repair: removes star ratings (and embedded POPM/FMPS rating tags) from all songs that aren't liked. */
+    fun clearUnlikedRatings(onDone: (String) -> Unit) = viewModelScope.launch {
+        val (cleared, files) = runCatching { app.loveFiles.clearUnlikedRatings() }.getOrDefault(0 to 0)
+        if (app.linkStore.pairing != null) app.sync.syncNow()
+        val msg = when {
+            cleared == 0 && files == 0 -> "No unliked songs had ratings"
+            files > 0 -> "Cleared ratings on $cleared unliked song(s) ($files file(s) updated)"
+            else -> "Cleared ratings on $cleared unliked song(s)"
+        }
+        onDone(msg)
     }
     // Artist photos from Deezer (keyless, compliant), or the artist's own album covers — both editions.
     suspend fun artistImage(name: String) = app.artistImages.lookup(name)
@@ -839,7 +864,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val themeName = app.themes.name
     val themes get() = app.themes
     val themePacks get() = app.themes.packs
-    fun applyTheme(p: com.local.hive.mobile.ui.theme.ThemePack) = if (p.name == com.local.hive.mobile.ui.theme.ThemeStore.YOUR_THEME) app.themes.reset() else app.themes.apply(p.css, p.name)
+    fun applyTheme(p: com.local.hive.mobile.ui.theme.ThemePack) = if (p.name == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART) app.themes.reset() else app.themes.apply(p.css, p.name)
 
     companion object {
         const val AUTO_PLAYLIST_SIZE = 100

@@ -42,6 +42,23 @@ data class HiveColors(
     val logo: Color = accent,
 ) {
     companion object {
+        /** [a] blended toward [b] by [t] (0 = a, 1 = b): every colour and size, for a theme fading into the next. */
+        fun lerp(a: HiveColors, b: HiveColors, t: Float): HiveColors {
+            val f = t.coerceIn(0f, 1f)
+            if (f <= 0f) return a
+            if (f >= 1f) return b
+            fun c(x: Color, y: Color) = androidx.compose.ui.graphics.lerp(x, y, f)
+            return HiveColors(
+                bg = c(a.bg, b.bg), panel = c(a.panel, b.panel), panelStrong = c(a.panelStrong, b.panelStrong),
+                border = c(a.border, b.border), text = c(a.text, b.text), textDim = c(a.textDim, b.textDim),
+                textDimmer = c(a.textDimmer, b.textDimmer), accent = c(a.accent, b.accent),
+                accentSoft = c(a.accentSoft, b.accentSoft), accentGlow = c(a.accentGlow, b.accentGlow),
+                ambientA = c(a.ambientA, b.ambientA), ambientB = c(a.ambientB, b.ambientB),
+                radius = androidx.compose.ui.unit.lerp(a.radius, b.radius, f), blur = androidx.compose.ui.unit.lerp(a.blur, b.blur, f),
+                logo = c(a.logo, b.logo),
+            )
+        }
+
         /** Hive's built-in look (app/renderer/styles.css :root). */
         val Default = HiveColors(
             bg = Color(0xFF0A0A0D),
@@ -223,18 +240,19 @@ data class ThemePack(val name: String, val css: String) {
     }
 }
 
-/** The active theme: the CSS Hive applies on the PC, bundled or synced. */
+/** The active theme: Cover art (live from the playing cover), a built-in theme, or a saved/custom one. */
 class ThemeStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("hive-theme", Context.MODE_PRIVATE)
+    private fun normalizeName(raw: String?): String = when {
+        raw.isNullOrBlank() || raw.equals(LEGACY_YOUR_THEME, ignoreCase = true) -> COVER_ART
+        else -> raw
+    }
     private val _colors = MutableStateFlow(load())
     val colors: StateFlow<HiveColors> = _colors.asStateFlow()
-    private val _name = MutableStateFlow(prefs.getString("name", null) ?: YOUR_THEME)
+    private val _name = MutableStateFlow(normalizeName(prefs.getString("name", null)))
     val name: StateFlow<String> = _name.asStateFlow()
 
-    val css: String get() = prefs.getString("css", null) ?: yourHiveCss()
-
-    /** The theme Hive on the PC shows (as last synced), else Hive's default. */
-    private fun yourHiveCss() = prefs.getString("pc.current", null) ?: bundledCss()
+    val css: String get() = prefs.getString("css", null) ?: bundledCss()
 
     private val pcFile = java.io.File(context.filesDir, "pc-themes.json")
     private val themeJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
@@ -242,13 +260,12 @@ class ThemeStore(private val context: Context) {
         themeJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(com.local.hive.mobile.link.PcTheme.serializer()), pcFile.readText())
     }.getOrDefault(emptyList())
     /**
-     * The phone's own colourful set (see [ThemeMaker.SUITE]) rather than every
-     * theme in Hive's themes folder on the PC, most of which are the same near
-     * black with another accent. Your Hive theme leads; Custom closes the list.
+     * The phone's own colourful set (see [ThemeMaker.SUITE]): Cover art leads
+     * (theming the whole player from each playing song's artwork); Custom closes the list.
      */
     @Suppress("UNUSED_PARAMETER")
     private fun packsFrom(pc: List<com.local.hive.mobile.link.PcTheme>): List<ThemePack> =
-        listOf(ThemePack(YOUR_THEME, yourHiveCss())) + ThemeMaker.SUITE.map(ThemeMaker::pack) + _saved.value + customPack()
+        listOf(ThemePack(COVER_ART, bundledCss())) + ThemeMaker.SUITE.map(ThemeMaker::pack) + _saved.value + customPack()
 
     // ---- Saved themes: the user's own, kept by name (from Custom's colours, or imported) ----
 
@@ -269,7 +286,11 @@ class ThemeStore(private val context: Context) {
     }
 
     /** A name no built-in theme has: "Sunflower" is Hive's, so the user's becomes "Sunflower 2". */
-    private fun reserved(name: String) = name.equals(YOUR_THEME, true) || name.equals(CUSTOM, true) || ThemeMaker.SUITE.any { ThemeMaker.pack(it).name.equals(name, true) }
+    private fun reserved(name: String) =
+        name.equals(COVER_ART, true) ||
+            name.equals(LEGACY_YOUR_THEME, true) ||
+            name.equals(CUSTOM, true) ||
+            ThemeMaker.SUITE.any { ThemeMaker.pack(it).name.equals(name, true) }
 
     /**
      * Keeps [css] as a theme called [name] and shows it. Saving under a name already saved replaces
@@ -293,7 +314,7 @@ class ThemeStore(private val context: Context) {
         if (_name.value == old) { _name.value = n; prefs.edit { putString("name", n) } }
     }
 
-    /** Deletes a saved theme; when it was showing, Hive goes back to your Hive theme. */
+    /** Deletes a saved theme; when it was showing, Hive goes back to Cover art. */
     fun deleteTheme(name: String) {
         storeSaved(_saved.value.filterNot { it.name == name })
         if (_name.value == name) reset()
@@ -321,18 +342,13 @@ class ThemeStore(private val context: Context) {
         apply(customPack().css, CUSTOM)
     }
 
-    /** "Your Hive theme" (the one from Hive on the PC), the phone's theme set, then Custom. */
+    /** "Cover art" (live from the playing cover), the phone's theme set, saved themes, then Custom. */
     private val _packs = MutableStateFlow(emptyList<ThemePack>())
     val packs: StateFlow<List<ThemePack>> get() { if (_packs.value.isEmpty()) _packs.value = packsFrom(loadPc()); return _packs.asStateFlow() }
 
+    @Suppress("UNUSED_PARAMETER")
     fun setPcThemes(themes: List<com.local.hive.mobile.link.PcTheme>, current: com.local.hive.mobile.link.PcTheme? = null) {
         runCatching { pcFile.writeText(themeJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(com.local.hive.mobile.link.PcTheme.serializer()), themes)) }
-        // Your Hive theme is the one Hive shows now; while it's the phone's theme, the phone follows a change.
-        val css = current?.css?.takeIf { it.contains("--") }
-        if (css != null && css != prefs.getString("pc.current", null)) {
-            prefs.edit { putString("pc.current", css) }
-            if (_name.value == YOUR_THEME) _colors.value = load()
-        }
         _packs.value = packsFrom(themes)
     }
 
@@ -344,29 +360,43 @@ class ThemeStore(private val context: Context) {
     // Switching themes leaves the Accent choice (Theme or Cover) as the user set it.
     fun apply(css: String, name: String = "Custom") = show(css, name)
 
-    fun reset() = show(null, YOUR_THEME)
+    fun reset() = show(null, COVER_ART)
 
     /** What shows now, to come back to (a theme previewed from the logo and let go). */
     fun restorer(): () -> Unit { val css = prefs.getString("css", null); val name = _name.value; return { show(css, name) } }
 
     /** The themes the logo shuffles through: the phone's own (as in Settings → Theme), never the one showing. */
     fun shufflePool(): List<ThemePack> =
-        packs.value.filter { it.name != _name.value && it.css != css }.distinctBy { it.css }
+        packs.value.filter { it.name != _name.value }.distinctBy { it.name }
 
-    /** Shows a theme (null css: Your Hive theme) without touching the Accent choice. */
+    /** Shows a theme (null css: Cover art) without touching the Accent choice. */
     private fun show(css: String?, name: String) {
-        prefs.edit { if (css == null) { remove("css"); remove("name") } else { putString("css", css); putString("name", name) } }
+        val resolved = normalizeName(name)
+        prefs.edit {
+            if (css == null || resolved == COVER_ART) {
+                remove("css")
+                remove("name")
+            } else {
+                putString("css", css)
+                putString("name", resolved)
+            }
+        }
         _colors.value = load()
-        _name.value = name
+        _name.value = resolved
     }
 
     // ---- Scheduled theme ----
+    private fun normalizeScheduleTheme(raw: String?, fallback: String): String = when {
+        raw.isNullOrBlank() -> fallback
+        raw.equals(LEGACY_YOUR_THEME, ignoreCase = true) -> COVER_ART
+        else -> raw
+    }
     private val _schedule = MutableStateFlow(ThemeSchedule(
         enabled = prefs.getBoolean("sched.enabled", false),
         dayStart = prefs.getString("sched.day", null) ?: ThemeSchedule().dayStart,
         nightStart = prefs.getString("sched.night", null) ?: ThemeSchedule().nightStart,
-        dayTheme = prefs.getString("sched.dayTheme", null) ?: ThemeSchedule().dayTheme,
-        nightTheme = prefs.getString("sched.nightTheme", null) ?: ThemeSchedule().nightTheme,
+        dayTheme = normalizeScheduleTheme(prefs.getString("sched.dayTheme", null), ThemeSchedule().dayTheme),
+        nightTheme = normalizeScheduleTheme(prefs.getString("sched.nightTheme", null), ThemeSchedule().nightTheme),
     ))
     val schedule: StateFlow<ThemeSchedule> = _schedule.asStateFlow()
 
@@ -388,7 +418,7 @@ class ThemeStore(private val context: Context) {
         val key = "$period@${s.lastSwitch(now)}"
         if (prefs.getString("sched.applied", null) == key) return
         val pack = s.themeFor(period, packs.value, _name.value) ?: return
-        val switch = { if (pack.name == YOUR_THEME) show(null, YOUR_THEME) else show(pack.css, pack.name) }
+        val switch = { if (pack.name == COVER_ART) show(null, COVER_ART) else show(pack.css, pack.name) }
         presenter?.invoke(switch) ?: switch()
         prefs.edit { putString("sched.applied", key) }
     }
@@ -401,7 +431,11 @@ class ThemeStore(private val context: Context) {
         while (true) { runCatching { checkSchedule() }; kotlinx.coroutines.delay(30_000) }
     }
 
-    companion object { const val YOUR_THEME = "Your Hive theme"; const val CUSTOM = "Custom" }
+    companion object {
+        const val COVER_ART = "Cover art"
+        const val CUSTOM = "Custom"
+        private const val LEGACY_YOUR_THEME = "Your Hive theme"
+    }
 
     private fun load() = HiveColors.fromCss(css)
     private fun bundledCss() = runCatching { context.assets.open("default-theme.css").bufferedReader().readText() }.getOrDefault("")
@@ -416,20 +450,10 @@ val LocalHiveColors = staticCompositionLocalOf { HiveColors.Default }
 val LocalThemeKey = staticCompositionLocalOf<Any?> { null }
 
 /**
- * The accent in play (the theme's, or the one the playing cover lends it). It changes on every skip
- * when "accent from cover" is on. [animateUiColorAsState] keys off it so a recolour moves every tinted
- * surface together, on one shared fast spec ([Motion.recolor]), instead of each fading at its own speed.
- */
-val LocalRecolorKey = staticCompositionLocalOf<Any?> { null }
-
-/**
- * Like animateColorAsState, but it knows which kind of colour change this is:
- *  - Theme switch ([LocalThemeKey] changed): the colour jumps straight to the new theme's, in the same
- *    frame as everything else, so no part changes theme before another.
- *  - Accent/cover recolour ([LocalRecolorKey] changed): every colour fades on ONE shared fast spec
- *    ([Motion.recolor]), so the whole app lands the new accent at the same moment — not each element
- *    on its own 150/180/600/900 ms curve, which read as a slow, staggered recolour.
- *  - Anything else (a tab selected, a row playing): fades on the caller's [spec], as before.
+ * Like animateColorAsState, except that when the theme changes the colour jumps straight to the new
+ * theme's, in the same frame as everything else, instead of fading at its own speed (which made some
+ * parts change theme before others). Within one theme it fades as usual: a tab selected, a row playing,
+ * a cover's colour.
  */
 @androidx.compose.runtime.Composable
 fun animateUiColorAsState(
@@ -437,22 +461,14 @@ fun animateUiColorAsState(
     spec: androidx.compose.animation.core.AnimationSpec<androidx.compose.ui.graphics.Color>,
     label: String = "",
 ): androidx.compose.runtime.State<androidx.compose.ui.graphics.Color> {
-    val themeKey = LocalThemeKey.current
-    val recolorKey = LocalRecolorKey.current
+    val key = LocalThemeKey.current
     val anim = androidx.compose.runtime.remember {
         androidx.compose.animation.core.Animatable(target, (androidx.compose.ui.graphics.Color.VectorConverter)(target.colorSpace), label = label)
     }
-    val seen = androidx.compose.runtime.remember { arrayOf<Any?>(themeKey, recolorKey) }
-    val themeChanged = seen[0] != themeKey
-    androidx.compose.runtime.LaunchedEffect(target, themeKey, recolorKey) {
-        when {
-            // Theme switch: land everywhere in one frame.
-            seen[0] != themeKey -> { seen[0] = themeKey; seen[1] = recolorKey; anim.snapTo(target) }
-            // Accent/cover recolour: one shared fast spec, so all colours move together.
-            seen[1] != recolorKey -> { seen[1] = recolorKey; anim.animateTo(target, Motion.recolor()) }
-            // A local state change (selection, playing row): the caller's own spec.
-            else -> anim.animateTo(target, spec)
-        }
+    val seen = androidx.compose.runtime.remember { arrayOf(key) }
+    val themeChanged = seen[0] != key
+    androidx.compose.runtime.LaunchedEffect(target, key) {
+        if (seen[0] != key) { seen[0] = key; anim.snapTo(target) } else anim.animateTo(target, spec)
     }
     return if (themeChanged) androidx.compose.runtime.rememberUpdatedState(target) else anim.asState()
 }
