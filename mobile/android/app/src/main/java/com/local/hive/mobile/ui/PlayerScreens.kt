@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -872,10 +873,11 @@ internal fun RepeatButton(mode: Int, onClick: () -> Unit) = when (mode) {
 
 /** Hive's seek row: the control track, accent progress, a thumb that grows under the finger, tabular times. */
 @Composable
-internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlow<Long>, onSeek: (Long) -> Unit, tapToSeek: Boolean = true) {
+internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlow<Long>, onSeek: (Long) -> Unit, tapToSeek: Boolean = true, holdToSeek: Boolean = false) {
     val c = Hive.colors
     if (now.isLive) { LiveBar(now); return }
     val positionMs by position.collectAsStateWithLifecycle()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var scrub by remember { mutableStateOf<Float?>(null) }
     val fraction = (scrub ?: if (now.durationMs > 0) positionMs.toFloat() / now.durationMs else 0f).coerceIn(0f, 1f)
     val thumb by animateDpAsState(if (scrub != null) 18.dp else 12.dp, spring(stiffness = 700f), label = "thumb")
@@ -887,12 +889,29 @@ internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlo
                 // sits behind this bar, so a press to unlock used to register as a tap and jump the
                 // song's time. Drag-only means a stationary fingerprint press does nothing.
                 .then(if (tapToSeek) Modifier.pointerInput(now.durationMs) { detectTapGestures { onSeek(((it.x / size.width).coerceIn(0f, 1f) * now.durationMs).toLong()) } } else Modifier)
-                .pointerInput(now.durationMs) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { scrub = (it.x / size.width).coerceIn(0f, 1f) },
-                        onDragEnd = { scrub?.let { onSeek((it * now.durationMs).toLong()) }; scrub = null },
-                        onDragCancel = { scrub = null },
-                    ) { change, _ -> scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                .pointerInput(now.durationMs, holdToSeek) {
+                    if (holdToSeek) {
+                        // Lock screen: the Pixel's under-display fingerprint sensor sits behind this
+                        // bar. Arm scrubbing only after a deliberate long press, with a haptic bump to
+                        // say "unlocked", and only commit a seek if the finger actually moved — so even
+                        // resting a finger on the sensor to unlock can never jump the song's time.
+                        var dragged = false
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                dragged = false
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                scrub = (it.x / size.width).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = { if (dragged) scrub?.let { onSeek((it * now.durationMs).toLong()) }; scrub = null },
+                            onDragCancel = { scrub = null },
+                        ) { change, _ -> dragged = true; scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                    } else {
+                        detectHorizontalDragGestures(
+                            onDragStart = { scrub = (it.x / size.width).coerceIn(0f, 1f) },
+                            onDragEnd = { scrub?.let { onSeek((it * now.durationMs).toLong()) }; scrub = null },
+                            onDragCancel = { scrub = null },
+                        ) { change, _ -> scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                    }
                 },
         ) {
             val h = track.toPx()

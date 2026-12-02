@@ -169,9 +169,10 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
                 )
                 // The heart where the player has it: centred under the song.
                 NowHeart(vm, now.mediaId)
-                // Drag-only here: the Pixel's fingerprint sensor sits behind this bar on the lock
-                // screen, so a tap-to-seek would change the song's time when unlocking (not wanted).
-                SeekBar(now, vm.position, onSeek = { vm.player.seekTo(it) }, tapToSeek = false)
+                // Hold-to-scrub here: the Pixel's fingerprint sensor sits behind this bar on the lock
+                // screen. Tap-to-seek is off, and dragging must be armed by a long press (a haptic bump
+                // confirms it), so unlocking with a fingerprint can never change the song's time.
+                SeekBar(now, vm.position, onSeek = { vm.player.seekTo(it) }, tapToSeek = false, holdToSeek = true)
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(96.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 // As in the player: shuffle and repeat mean nothing to a live station, but keep their places.
                 if (now.isLive) Spacer(Modifier.size(48.dp)) else ShuffleButton(now.shuffle) { vm.player.toggleShuffle() }
