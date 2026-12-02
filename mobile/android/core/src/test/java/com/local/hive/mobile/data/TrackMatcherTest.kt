@@ -118,8 +118,22 @@ class TrackMatcherTest {
         assertTrue(hasCleanKeywords("All Eyes on Me (Clean Version)"))
         assertTrue(hasCleanKeywords("All Eyes on Me (Radio Edit)"))
         assertTrue(hasCleanKeywords("All Eyes on Me [Censored]"))
+        // The iTunes/Qobuz label that used to slip through (a clean copy downloaded in its place).
+        assertTrue(hasCleanKeywords("Wheatus - Teenage Dirtbag (Clean Album Version)"))
+        assertTrue(hasCleanKeywords("Teenage Dirtbag (clean album version)"))
+        assertTrue(hasCleanKeywords("Teenage Dirtbag (Radio Version)"))
         assertTrue(!hasCleanKeywords("All Eyes on Me"))
         assertTrue(!hasCleanKeywords("Clean Bandit"))
+        assertTrue(!hasCleanKeywords("Teenage Dirtbag"))
+
+        // The explicit cut, so the picker can prefer it. The (Album Version) tag alone is not explicit.
+        assertTrue(hasExplicitKeywords("Teenage Dirtbag (Explicit)"))
+        assertTrue(hasExplicitKeywords("Teenage Dirtbag (Explicit Album Version)"))
+        assertTrue(hasExplicitKeywords("03 - Teenage Dirtbag [E]"))
+        assertTrue(hasExplicitKeywords("Wheatus - Teenage Dirtbag - Explicit Content"))
+        assertTrue(!hasExplicitKeywords("Teenage Dirtbag"))
+        assertTrue(!hasExplicitKeywords("Teenage Dirtbag (Album Version)"))
+        assertTrue(!hasExplicitKeywords("Teenage Dirtbag (Clean Album Version)"))
 
         // When standard/explicit is wanted, clean candidate is a mismatch
         assertTrue(isCleanMismatch("All Eyes on Me", "All Eyes on Me (Clean)"))

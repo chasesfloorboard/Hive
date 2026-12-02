@@ -2,6 +2,7 @@ package com.local.hive.mobile.soulseek
 
 import com.local.hive.mobile.data.hasCleanKeywords
 import com.local.hive.mobile.data.hasDerivativeKeywords
+import com.local.hive.mobile.data.hasExplicitKeywords
 import com.local.hive.mobile.data.isCleanMismatch
 import com.local.hive.mobile.data.isDerivativeMismatch
 import java.text.Normalizer
@@ -63,10 +64,14 @@ object AlbumPicker {
                 val coverage = matched.size.toDouble() / wanted.size
                 if (single && matched.isEmpty()) continue
                 if (!single && (coverage < 0.75 || matched.size < minOf(wanted.size, 2))) continue
+                // Prefer the explicit cut: a release tagged (Explicit)/[E] is nudged above an unmarked one
+                // (clean copies are already turned away above, as the user's rule requires).
+                val explicit = hasExplicitKeywords(albumLeaf) || hasExplicitKeywords(key.first.replace('\\', ' ')) || matched.values.any { hasExplicitKeywords(it.name) }
                 val score = coverage * 100 + formatScore(key.second, quality) +
                     (if (r.freeSlot) 25 else 0) + (ln(1.0 + r.speed / 1024.0) * 1.2).coerceAtMost(12.0) - (r.queue.coerceAtMost(50) / 5.0) -
                     // A whole discography shared as one folder is slower to sift and often mislabelled.
-                    (if (!single && files.size > wanted.size * 3) 10 else 0)
+                    (if (!single && files.size > wanted.size * 3) 10 else 0) +
+                    (if (explicit) 8 else 0)
                 picks += Pick(r.user, key.first, matched, score, r.freeSlot, key.second)
             }
         }
@@ -102,7 +107,7 @@ object AlbumPicker {
                 (wantedClean || !hasCleanKeywords(files[j].name)) &&
                 names[j].isNotEmpty() &&
                 (names[j] == t || names[j].contains(t) || (t.contains(names[j]) && names[j].length >= 4))
-            }.minByOrNull { j -> (if (names[j] == t) 0 else 1000) + abs(names[j].length - t.length) + (if (w.durationMs > 0 && files[j].lengthSec > 0) abs(w.durationMs / 1000 - files[j].lengthSec).toInt() else 0) }
+            }.minByOrNull { j -> (if (names[j] == t) 0 else 1000) + abs(names[j].length - t.length) + (if (w.durationMs > 0 && files[j].lengthSec > 0) abs(w.durationMs / 1000 - files[j].lengthSec).toInt() else 0) - (if (hasExplicitKeywords(files[j].name)) 1 else 0) }
             if (best != null) { used[best] = true; out[i] = files[best] }
         }
         if (out.size < wanted.size && files.size == wanted.size && wanted.all { it.durationMs > 0 }) {
@@ -110,7 +115,9 @@ object AlbumPicker {
             if (ordered.indices.all { i ->
                 ordered[i].lengthSec > 0 && abs(wanted[i].durationMs / 1000.0 - ordered[i].lengthSec) <= 2.0 &&
                 !isDerivativeMismatch(wanted[i].title, ordered[i].name, wantedAllowed = wantedDerivative) &&
-                (wantedDerivative || !hasDerivativeKeywords(ordered[i].folder.substringAfterLast('\\')) || hasDerivativeKeywords(wanted[i].title))
+                (wantedDerivative || !hasDerivativeKeywords(ordered[i].folder.substringAfterLast('\\')) || hasDerivativeKeywords(wanted[i].title)) &&
+                // ...and never fall back onto a clean cut (the title match above already turns them away).
+                (wantedClean || !hasCleanKeywords(ordered[i].name))
             }) return wanted.indices.associateWith { ordered[it] }
         }
         return out

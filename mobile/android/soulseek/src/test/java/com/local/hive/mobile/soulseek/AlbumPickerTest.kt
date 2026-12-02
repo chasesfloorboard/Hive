@@ -143,4 +143,36 @@ class AlbumPickerTest {
         assertEquals(1, picks.size)
         assertEquals("explicitPeer", picks.first().user)
     }
+
+    @Test fun neverDownloadsACleanSingleAndPrefersTheExplicitCut() {
+        val wanted = listOf(WantedTrack("Teenage Dirtbag", 241_000))
+        val cleanAlbumVersion = SearchResult("cleanPeer", 1, listOf(
+            // The iTunes/Qobuz "(Clean Album Version)" label that used to slip past the picker.
+            SharedFile("VA\\Now Classic Rock\\09 - Wheatus - Teenage Dirtbag (Clean Album Version).mp3", 1, 320, 241),
+        ), freeSlot = true, speed = 10_000_000, queue = 0)
+        val explicit = SearchResult("explicitPeer", 1, listOf(
+            SharedFile("music\\Wheatus\\Wheatus (2000)\\01 - Teenage Dirtbag (Explicit).mp3", 1, 320, 241),
+        ), freeSlot = true, speed = 1_000_000, queue = 0)
+        val unmarked = SearchResult("plainPeer", 1, listOf(
+            SharedFile("music\\Wheatus\\Wheatus\\03 - Teenage Dirtbag.mp3", 1, 320, 241),
+        ), freeSlot = true, speed = 1_000_000, queue = 0)
+
+        val picks = AlbumPicker.candidates("Wheatus", wanted, listOf(cleanAlbumVersion, unmarked, explicit), Quality.Mp3, album = "Wheatus")
+        assertTrue("a clean (album version) cut is never offered", picks.none { it.user == "cleanPeer" })
+        assertEquals("explicitPeer", picks.first().user)
+        assertTrue("the ordinary rip is still a candidate", picks.any { it.user == "plainPeer" })
+
+        // Only a clean copy exists -> nothing is offered.
+        assertTrue(AlbumPicker.candidates("Wheatus", wanted, listOf(cleanAlbumVersion), Quality.Mp3, album = "Wheatus").isEmpty())
+    }
+
+    @Test fun withinOneFolderTheExplicitFileWinsOverTheClean() {
+        val wanted = listOf(WantedTrack("Teenage Dirtbag", 241_000))
+        val both = SearchResult("both", 1, listOf(
+            SharedFile("music\\Wheatus\\Wheatus\\01 - Teenage Dirtbag (Clean).mp3", 1, 320, 241),
+            SharedFile("music\\Wheatus\\Wheatus\\01 - Teenage Dirtbag (Explicit).mp3", 1, 320, 241),
+        ), freeSlot = true, speed = 1_000_000, queue = 0)
+        val pick = AlbumPicker.candidates("Wheatus", wanted, listOf(both), Quality.Mp3).single()
+        assertTrue("the matched file is the explicit one", pick.files[0]!!.name.contains("Explicit"))
+    }
 }

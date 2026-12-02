@@ -31,13 +31,22 @@ fun firstArtist(artist: String) = artist.split(Regex(",|&| x | and | feat\\.? | 
 val DERIVATIVE_REGEX = Regex("""\b(?:instrumentals?|inst|acapellas?|a\s+cappellas?|acappellas?|karaoke|slowed(?:\s*(?:\+|and)\s*reverb)?|sped\s+up|speed\s+up|nightcore|chopped\s+and\s+screwed|screwed\s+and\s+chopped)\b""", RegexOption.IGNORE_CASE)
 
 val CLEAN_REGEX = Regex(
-    """(?:[(\[](?:clean(?:\s*(?:version|edit))?|radio\s*edit|censored)[)\]]|-\s*(?:clean(?:\s*(?:version|edit))?|radio\s*edit|censored)\b|\b(?:clean\s+(?:version|edit)|radio\s+edit|censored\s+(?:version|edit))\b)""",
+    """(?:[(\[]\s*(?:clean(?:\s+(?:album\s+)?(?:version|edit))?|radio\s*(?:edit|version|mix)|censored(?:\s+(?:version|edit))?)\s*[)\]]|-\s*(?:clean(?:\s+(?:album\s+)?(?:version|edit))?|radio\s*edit|censored)\b|\b(?:clean\s+(?:album\s+)?(?:version|edit)|radio\s+(?:edit|version)|censored\s+(?:version|edit))\b)""",
+    RegexOption.IGNORE_CASE
+)
+
+// The uncensored cut: "(Explicit)", "(Explicit Album Version)", Apple's "[E]", "- Explicit Content".
+val EXPLICIT_REGEX = Regex(
+    """(?:[(\[]\s*(?:explicit(?:\s+(?:album\s+)?version)?|uncensored|e)\s*[)\]]|-\s*explicit\b|\b(?:explicit(?:\s+(?:content|(?:album\s+)?version))?|uncensored)\b)""",
     RegexOption.IGNORE_CASE
 )
 
 fun hasDerivativeKeywords(text: String): Boolean = DERIVATIVE_REGEX.containsMatchIn(text)
 
 fun hasCleanKeywords(text: String): Boolean = CLEAN_REGEX.containsMatchIn(text)
+
+/** The uncensored cut, as a (Clean) copy's opposite -- preferred, never required. */
+fun hasExplicitKeywords(text: String): Boolean = EXPLICIT_REGEX.containsMatchIn(text)
 
 /** True when one side is an instrumental/acapella/derivative and the other is not. */
 fun isDerivativeMismatch(wanted: String, candidate: String, wantedAllowed: Boolean = false): Boolean {
