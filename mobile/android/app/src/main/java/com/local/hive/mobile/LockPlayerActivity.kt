@@ -203,7 +203,6 @@ class LockPlayerActivity : ComponentActivity() {
         super.onResume()
         setShowWhenLocked(true)
         resumed = true
-        cancelWarmFallback()  // we're on screen — the warm restore landed; no cold-start fallback needed
         resumedAt = System.currentTimeMillis()
         touchedAt = resumedAt
         sentAway = false
@@ -260,19 +259,7 @@ class LockPlayerActivity : ComponentActivity() {
         if (!awake) {
             reassertRunnable?.let { mainHandler.removeCallbacks(it) }
             reassertRunnable = null
-            if (isLocked) {
-                // Warm-keep: the screen slept while locked with the player up. Finishing here forces a
-                // cold start on the next wake — the system draws the keyguard instantly and wins the
-                // race, so you see the lock screen for the ~second it takes a fresh activity to create,
-                // compose and draw. Instead, stay alive but stopped (no CPU, no wake lock, recomposition
-                // paused) so the OS can restore this already-composed window the instant the screen
-                // wakes. showIfWanted() arms a cold-start fallback in case Android 16 refuses the
-                // background bring-forward, so the worst case is exactly the old always-cold behaviour.
-                reassertAttempts = 0
-                CarLog.lockPlayer(this, "screen slept while locked; kept warm for an instant next wake")
-                return
-            }
-            // Unlocked when the screen went off: finish cleanly so next wake starts completely fresh.
+            // Screen went to sleep: finish cleanly so next wake starts completely fresh
             if (activeInstance === this) activeInstance = null
             finishAndRemoveTask()
             return
@@ -395,11 +382,11 @@ class LockPlayerActivity : ComponentActivity() {
                 inst.reassertRunnable = null
                 inst.unlockReShowRunnable?.let { inst.mainHandler.removeCallbacks(it) }
                 inst.unlockReShowRunnable = null
-                // Warm-keep: a parked (stopped-while-locked) instance is left ALIVE so the next wake can
-                // restore its window instantly (see onStop). Only drop one that is already finishing;
-                // onStop decides park-vs-finish for the rest.
-                if (inst.isFinishing) activeInstance = null
+                if (!resumed && !inst.isFinishing) {
+                    inst.finishAndRemoveTask()
+                }
             }
+            activeInstance = null
         }
 
         /** An alarm started ringing or firing: immediately step the lock-screen player aside. */
@@ -494,59 +481,9 @@ class LockPlayerActivity : ComponentActivity() {
             if (blocked != null) { CarLog.lockPlayer(context, "not shown: $blocked"); return }
             lastShowAttemptAt = System.currentTimeMillis()
             hiveWasForeground = hiveForeground
-            // Warm-keep: a parked instance is alive from before the screen slept. Nudge it forward
-            // (the OS restores its already-drawn window instantly when it allows the bring-forward) and
-            // arm a fallback that cold-starts a fresh one if Android 16 refuses — so the worst case
-            // matches the old always-cold behaviour instead of "shows once then never again".
-            val parked = activeInstance
-            if (parked != null && !parked.isFinishing && !resumed) {
-                runCatching { context.startActivity(warmRestoreIntent(context), launchOptions().toBundle()) }
-                scheduleWarmFallback(context)
-                CarLog.lockPlayer(context, "nudged parked instance forward; cold-start fallback armed")
-                return
-            }
             val open = launchIntent(context)
             val direct = runCatching { context.startActivity(open, launchOptions().toBundle()) }
             CarLog.lockPlayer(context, "startActivity ${if (direct.isSuccess) "sent" else "refused: ${direct.exceptionOrNull()?.message}"}")
-        }
-
-        /** Grace for the OS to restore a parked window on wake before we fall back to a cold start. */
-        private const val WARM_RESTORE_GRACE_MS = 220L
-        private val warmHandler = android.os.Handler(android.os.Looper.getMainLooper())
-        @Volatile private var warmFallbackRunnable: Runnable? = null
-
-        /** Bring an existing parked instance to the front WITHOUT clearing its task (keeps it warm). */
-        private fun warmRestoreIntent(context: Context): Intent =
-            Intent(context, LockPlayerActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-
-        private fun cancelWarmFallback() {
-            warmFallbackRunnable?.let { warmHandler.removeCallbacks(it) }
-            warmFallbackRunnable = null
-        }
-
-        /**
-         * After nudging a parked instance forward, give the OS a brief grace to restore its window
-         * (instant, no cold start). If it hasn't resumed by then — Android 16 refused the background
-         * bring-forward — finish the parked instance and cold-start a fresh one, exactly as before.
-         */
-        private fun scheduleWarmFallback(context: Context) {
-            cancelWarmFallback()
-            val app = context.applicationContext
-            val r = Runnable {
-                warmFallbackRunnable = null
-                if (resumed) return@Runnable  // the OS restored the parked window — instant, nothing to do
-                val km = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                val locked = km?.isKeyguardLocked == true || km?.inKeyguardRestrictedInputMode() == true || km?.isDeviceLocked == true
-                if (sentAway || !locked || !LockPlayerPolicy.isDefaultDisplayAwake(app) || inCall(app) || LockPlayerPolicy.isAlarmActive(app)) return@Runnable
-                CarLog.lockPlayer(app, "warm restore didn't land; cold-starting fresh")
-                activeInstance?.let { if (!it.isFinishing) it.finishAndRemoveTask() }
-                activeInstance = null
-                // activeInstance now null + not resumed -> launchIntent adds CLEAR_TASK -> fresh cold start.
-                runCatching { app.startActivity(launchIntent(app), launchOptions().toBundle()) }
-            }
-            warmFallbackRunnable = r
-            warmHandler.postDelayed(r, WARM_RESTORE_GRACE_MS)
         }
 
     }
