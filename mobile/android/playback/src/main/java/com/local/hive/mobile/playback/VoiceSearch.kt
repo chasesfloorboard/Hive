@@ -2,6 +2,7 @@ package com.local.hive.mobile.playback
 
 import com.local.hive.mobile.data.Track
 import com.local.hive.mobile.data.TrackMatcher
+import com.local.hive.mobile.data.WantedSong
 import kotlin.random.Random
 
 /**
@@ -100,4 +101,30 @@ object VoiceSearch {
     }
 
     private fun List<Track>.inAlbumOrder() = sortedWith(compareBy({ it.discNumber }, { it.trackNumber }, { it.title.lowercase() }))
+
+    /**
+     * A spoken request the phone's library didn't have: the song to stream from YouTube Music
+     * instead (Hive always streams audio from YouTube), or null when the words name nothing specific
+     * to stream. [query] is the spoken words; [hint] is what the assistant said they name.
+     *
+     * The title/artist come from the assistant's hints when it gave them, else from "<song> by
+     * <artist>", else the whole cleaned phrase as the title. YouTube Music matches the song as it
+     * plays; a single song that then plays grows its own Auto DJ queue, so this is enough to start.
+     */
+    fun streamFallback(query: String, hint: Hint = Hint()): WantedSong? {
+        val n = TrackMatcher::normalize
+        val titleHint = hint.title.trim()
+        val artistHint = hint.artist.trim()
+        val (title, artist) = when {
+            titleHint.isNotEmpty() -> titleHint to artistHint
+            else -> {
+                val words = clean(query)
+                bySplit.split(words, 2).takeIf { it.size == 2 }?.let { (what, who) -> what.trim() to who.trim() }
+                    ?: (words to artistHint)
+            }
+        }
+        if (title.isBlank()) return null
+        val key = "ytmq:" + n(listOf(artist, title).filter { it.isNotBlank() }.joinToString(" "))
+        return WantedSong(key, title, artist, hint.album.trim(), 0)
+    }
 }

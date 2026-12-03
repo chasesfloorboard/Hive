@@ -101,12 +101,18 @@ class MainActivity : ComponentActivity() {
             ?: extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM)?.takeIf { it.isNotBlank() }
             .orEmpty()
         app.scope.launch {
-            val tracks = com.local.hive.mobile.playback.LibraryBrowser(app, app.database.dao()).voice(query, intent.extras)
+            val browser = com.local.hive.mobile.playback.LibraryBrowser(app, app.database.dao(), app.youTubeMusic)
+            val tracks = browser.voice(query, intent.extras)
+            // Not on the phone: stream it from YouTube Music (Hive always streams audio from YouTube).
+            val streamed = if (tracks.isEmpty()) browser.streamFallback(query, intent.extras) else null
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (tracks.isNotEmpty()) app.player.play(tracks)
-                else {
-                    val cleanQuery = com.local.hive.mobile.playback.VoiceSearch.clean(query).ifBlank { query }
-                    android.widget.Toast.makeText(app, "Nothing on this phone matches “$cleanQuery”", android.widget.Toast.LENGTH_LONG).show()
+                when {
+                    tracks.isNotEmpty() -> app.player.play(tracks)
+                    streamed != null -> app.player.playMedia(listOf(streamed))
+                    else -> {
+                        val cleanQuery = com.local.hive.mobile.playback.VoiceSearch.clean(query).ifBlank { query }
+                        android.widget.Toast.makeText(app, "Couldn't find “$cleanQuery” to play", android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }

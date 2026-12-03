@@ -601,7 +601,7 @@ class PlaybackService : MediaLibraryService() {
         // Pick up where the last session left off, paused, unless something was queued meanwhile.
         scope.launch { ensureRestored(player) }
         val open = bridge.sessionActivityIntent(this)
-        libraryBrowser = LibraryBrowser(this, app.dao)
+        libraryBrowser = LibraryBrowser(this, app.dao, app.youTubeMusic)
         fun <T> future(block: suspend () -> T): ListenableFuture<T> = SettableFuture.create<T>().also { f ->
             scope.launch { runCatching { withContext(Dispatchers.IO) { block() } }.fold({ f.set(it) }, { f.setException(it) }) }
         }
