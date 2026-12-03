@@ -424,6 +424,9 @@ fun CoverCard(
     modifier: Modifier,
     fallback: ImageVector = Icons.Rounded.LibraryMusic,
     artModifier: Modifier = Modifier,
+    /** The art's shape (width / height). 1f is a square cover; a ripped service card (e.g. Apple's
+     *  "Essentials") keeps its own wider/taller shape instead of being forced into a square. */
+    aspect: Float = 1f,
     picked: Boolean = false,
     /** A "perfect" album (every track loved): shows the loved-album badge in the corner. */
     perfect: Boolean = false,
@@ -436,7 +439,7 @@ fun CoverCard(
     val c = Hive.colors
     Column(modifier.pressable(onClick = onClick, onLongClick = onLongClick)) {
         Box {
-            Artwork(art, artModifier.fillMaxWidth().aspectRatio(1f), HiveShape.art, fallback, elevation = 14.dp)
+            Artwork(art, artModifier.fillMaxWidth().aspectRatio(if (aspect.isFinite() && aspect > 0f) aspect else 1f), HiveShape.art, fallback, elevation = 14.dp)
             if (perfect && !picked) PerfectBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
             if (picked) {
                 Box(Modifier.matchParentSize().clip(HiveShape.art).background(c.accentSoft.copy(alpha = 0.32f)))
@@ -479,7 +482,7 @@ val Track.isYouTubeDownload: Boolean get() = folder.trim('/').equals("Music/Hive
 // (mobile) / its Clean no-op, so Soulseek is absent from the Play build.
 
 /** A small cover card for a service's playlist/album in the Browse tab (shared by both editions). */
-data class ServiceCard(val name: String, val subtitle: String, val artwork: String, val url: String)
+data class ServiceCard(val name: String, val subtitle: String, val artwork: String, val url: String, val aspect: Float = 1f)
 
 /** A–Z index for long lists: touch or drag along it to jump. */
 @Composable

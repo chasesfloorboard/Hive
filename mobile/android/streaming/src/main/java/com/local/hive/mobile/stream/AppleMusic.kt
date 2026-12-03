@@ -17,7 +17,7 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /** A playlist or album on Apple Music. */
-data class AmCard(val kind: String, val id: String, val name: String, val curator: String, val artwork: String, val url: String)
+data class AmCard(val kind: String, val id: String, val name: String, val curator: String, val artwork: String, val url: String, val aspect: Float = 1f)
 
 /** A song on Apple Music; [previewUrl] is its 30-second preview, when Apple has one. */
 data class AmSong(
@@ -186,12 +186,40 @@ class AppleMusic(private val http: OkHttpClient = defaultHttp()) {
             return page?.obj?.get("data")?.obj?.get("sections")?.arr.orEmpty().mapNotNull { it.obj }
         }
 
-        /** Apple artwork URLs are templates: .../{w}x{h}bb.{f} */
+        /** The artwork object that actually carries the url (Apple nests it under "dictionary" on some items). */
+        private fun artworkObj(artwork: JsonElement?): JsonObject? {
+            val top = artwork?.obj ?: return null
+            val dict = top["dictionary"]?.obj
+            return when {
+                dict?.str("url") != null -> dict
+                top.str("url") != null -> top
+                else -> null
+            }
+        }
+
+        /**
+         * Apple artwork URLs are templates: .../{w}x{h}bb.{f}. Requested with [size] as the longer side
+         * and the art's own shape kept — Apple's editorial cards (e.g. an "Essentials" playlist) aren't
+         * always square, and forcing {w}x{h} to size×size letterboxed them. 1:1 art is unchanged.
+         */
         private fun artworkUrl(artwork: JsonElement?, size: Int): String {
-            val a = artwork?.obj ?: return ""
-            val url = a["dictionary"]?.obj?.str("url") ?: a.str("url") ?: return ""
+            val a = artworkObj(artwork) ?: return ""
+            val url = a.str("url") ?: return ""
             if (!url.startsWith("https://")) return ""
-            return url.replace("{w}", "$size").replace("{h}", "$size").replace("{f}", "jpg").replace("{c}", "bb")
+            val w = a.str("width")?.toDoubleOrNull()
+            val h = a.str("height")?.toDoubleOrNull()
+            val (rw, rh) = if (w != null && h != null && w > 0 && h > 0) {
+                if (w >= h) size to Math.round(size * h / w).toInt() else Math.round(size * w / h).toInt() to size
+            } else size to size
+            return url.replace("{w}", "$rw").replace("{h}", "$rh").replace("{f}", "jpg").replace("{c}", "bb")
+        }
+
+        /** The shape of [artwork] as width / height (1f when square or unknown), so a card can match it. */
+        private fun artworkAspect(artwork: JsonElement?): Float {
+            val a = artworkObj(artwork) ?: return 1f
+            val w = a.str("width")?.toDoubleOrNull() ?: return 1f
+            val h = a.str("height")?.toDoubleOrNull() ?: return 1f
+            return if (w > 0 && h > 0) (w / h).toFloat() else 1f
         }
 
         private fun linkTitles(links: JsonElement?): List<String> = links?.arr.orEmpty().mapNotNull { it.obj?.str("title")?.trim()?.ifBlank { null } }
@@ -203,7 +231,7 @@ class AppleMusic(private val http: OkHttpClient = defaultHttp()) {
             if (id.isEmpty() || kind !in setOf("playlist", "album")) return null
             val name = linkTitles(item["titleLinks"]).firstOrNull() ?: item.str("title") ?: item.str("headline").orEmpty()
             val curator = linkTitles(item["subtitleLinks"]).joinToString(", ").ifBlank { item.str("subtitle").orEmpty() }
-            return AmCard(kind, id, name, curator, artworkUrl(item["artwork"], 1000), cd.str("url").orEmpty())
+            return AmCard(kind, id, name, curator, artworkUrl(item["artwork"], 1000), cd.str("url").orEmpty(), artworkAspect(item["artwork"]))
         }
 
         private fun song(item: JsonObject, requireSongKind: Boolean): AmSong? {

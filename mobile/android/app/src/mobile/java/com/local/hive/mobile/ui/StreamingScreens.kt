@@ -236,14 +236,14 @@ private fun Failed(message: String, onRetry: () -> Unit) {
 @Composable
 private fun CardShelf(cards: List<ServiceCard>, onOpen: (String) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(cards, key = { it.url }) { card -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(150.dp), Icons.AutoMirrored.Rounded.QueueMusic) { onOpen(card.url) } }
+        items(cards, key = { it.url }) { card -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(150.dp), Icons.AutoMirrored.Rounded.QueueMusic, aspect = card.aspect) { onOpen(card.url) } }
     }
 }
 
 /** A playlist or album card from any service. */
 // ServiceCard moved to Components.kt (common) — both editions' Browse tab use it.
 
-private fun AmCard.card() = ServiceCard(name, curator, artwork, url.ifBlank { "https://music.apple.com/us/$kind/x/$id" })
+private fun AmCard.card() = ServiceCard(name, curator, artwork, url.ifBlank { "https://music.apple.com/us/$kind/x/$id" }, aspect)
 private fun SpCard.card() = ServiceCard(name, subtitle, artwork, url)
 
 
@@ -844,7 +844,7 @@ fun SpotifyScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, onOp
 private fun CardGrid(cards: List<ServiceCard>, onOpen: (String) -> Unit) {
     Column {
         cards.chunked(2).forEach { row ->
-            CoverRow(row) { card, m -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, m, Icons.AutoMirrored.Rounded.QueueMusic) { onOpen(card.url) } }
+            CoverRow(row) { card, m -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, m, Icons.AutoMirrored.Rounded.QueueMusic, aspect = card.aspect) { onOpen(card.url) } }
         }
     }
 }
@@ -881,7 +881,7 @@ fun OnlineSearchResults(vm: MainViewModel, query: String, showAlbums: Boolean, o
             fun key(artist: String, title: String) = com.local.hive.mobile.link.StreamLoves.key(artist, title)
             // Apple's subtitles start with what the item is ("Album · Artist"): the artist is what's wanted.
             fun artistOf(curator: String) = curator.replace(Regex("""^(Album|Single|EP|Playlist|Song|Music Video|Compilation)\s*·\s*"""), "")
-            val albums = (a?.albums.orEmpty().map { ServiceCard(it.name, listOf(artistOf(it.curator), "Apple Music").filter(String::isNotBlank).joinToString(" · "), it.artwork, it.url.ifBlank { "https://music.apple.com/us/${it.kind}/x/${it.id}" }) to key(artistOf(it.curator), it.name) } +
+            val albums = (a?.albums.orEmpty().map { ServiceCard(it.name, listOf(artistOf(it.curator), "Apple Music").filter(String::isNotBlank).joinToString(" · "), it.artwork, it.url.ifBlank { "https://music.apple.com/us/${it.kind}/x/${it.id}" }, it.aspect) to key(artistOf(it.curator), it.name) } +
                 s?.albums.orEmpty().map { ServiceCard(it.name, listOf(it.subtitle, "Spotify").filter(String::isNotBlank).joinToString(" · "), it.artwork, if ("open.spotify.com" in it.url) it.url else "spotify:" + it.url) to key(it.subtitle, it.name) })
                 .distinctBy { it.second }.map { it.first }
             val songs = (appleSongs.map { it.toStream() } + s?.songs.orEmpty().take(25).map { it.toStream() }).distinctBy { key(it.artist, it.title) }
