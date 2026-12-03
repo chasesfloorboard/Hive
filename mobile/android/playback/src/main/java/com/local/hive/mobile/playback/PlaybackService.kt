@@ -502,9 +502,11 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             private var retried: String? = null
 
-            // A full song that fails tries again: through the PC, then YouTube Music
-            // directly (once with a fresh link). Never a 30-second preview: a song that still
-            // won't play is skipped.
+            // A full song that fails tries again: through the PC, then YouTube Music directly (once
+            // with a fresh link). Never a 30-second preview. Whatever happens, the player never stays
+            // wedged on a song it can't play: a broken song with a next skips, and a broken song with
+            // nothing after it is dropped (see PlaybackRecovery) so the scrubber, play button and car
+            // all recover instead of freezing on it.
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val item = player.currentMediaItem ?: return
                 val uri = item.localConfiguration?.uri ?: return
@@ -516,18 +518,26 @@ class PlaybackService : MediaLibraryService() {
                     player.play()
                 }
                 val ytm = com.local.hive.mobile.data.wantedFrom(uri)
-                if (ytm != null && retried != item.mediaId) {
-                    retried = item.mediaId
-                    app.youTubeMusic.invalidate(ytm.key)
-                    return retry(uri)
-                }
                 val fromPc = app.sync.isPcStream(uri) == true || uri.path == "/api/stream/song"
-                if (fromPc && app.youTubeMusic.enabled.value) {
-                    val m = item.mediaMetadata
-                    val song = com.local.hive.mobile.data.WantedSong(item.mediaId, m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.albumTitle?.toString().orEmpty(), m.durationMs ?: 0)
-                    return retry(android.net.Uri.parse(com.local.hive.mobile.data.ytmUriFor(song)))
+                when (PlaybackRecovery.decide(
+                    isYtm = ytm != null,
+                    isPcStream = fromPc,
+                    ytmEnabled = app.youTubeMusic.enabled.value,
+                    retriedYtm = retried == item.mediaId,
+                    hasNext = player.hasNextMediaItem(),
+                )) {
+                    PlaybackRecovery.Action.RetryFreshYtm -> { retried = item.mediaId; app.youTubeMusic.invalidate(ytm!!.key); retry(uri) }
+                    PlaybackRecovery.Action.RetryViaYtm -> {
+                        val m = item.mediaMetadata
+                        val song = com.local.hive.mobile.data.WantedSong(item.mediaId, m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.albumTitle?.toString().orEmpty(), m.durationMs ?: 0)
+                        retry(android.net.Uri.parse(com.local.hive.mobile.data.ytmUriFor(song)))
+                    }
+                    PlaybackRecovery.Action.SkipToNext -> { player.seekToNextMediaItem(); player.prepare(); player.play() }
+                    PlaybackRecovery.Action.DropBroken -> {
+                        val i = player.currentMediaItemIndex
+                        if (player.mediaItemCount <= 1) player.clearMediaItems() else player.removeMediaItem(i)
+                    }
                 }
-                if (ytm != null && player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare(); player.play() }
             }
             override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) { genre.value = mediaMetadata.genre?.toString().orEmpty() }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { replayGainTags.value = ReplayGain.tagsOf(tracks); queueTick.value++ }
