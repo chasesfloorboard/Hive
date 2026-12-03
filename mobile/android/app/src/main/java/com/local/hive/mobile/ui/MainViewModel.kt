@@ -489,13 +489,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val fullSongs = combine(app.sync.streams, app.youTubeMusic.enabled) { pc, yt -> pc?.songs == true || yt }.state(false)
 
     /** A streamed song plays in full through the PC when it can, else from YouTube Music (never a preview). */
-    private fun streamUri(s: StreamTrack): String? = when {
-        // A library song of Hive's own, kept in a copied playlist, streams as itself.
-        s.key.startsWith("pc:") -> app.pcLibrary.trackUrl(s.key.removePrefix("pc:"))
-        pcStreams.value?.songs == true -> pcStreams.value!!.songUrl(s)
-        app.youTubeMusic.enabled.value -> com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(s.key, s.title, s.artist, s.album, s.durationMs))
-        else -> null
-    }
+    private fun streamUri(s: StreamTrack): String? =
+        when (com.local.hive.mobile.data.streamAudioSource(s.key, app.youTubeMusic.enabled.value, pcStreams.value?.songs == true)) {
+            // A library song of Hive's own, kept in a copied playlist, streams as itself from the PC.
+            com.local.hive.mobile.data.StreamAudioSource.PcTrack -> app.pcLibrary.trackUrl(s.key.removePrefix("pc:"))
+            // Apple Music / Spotify results in Browse stream their audio from YouTube Music too, even with
+            // the PC on — Hive only ever uses Apple/Spotify for playlist data, never for audio.
+            com.local.hive.mobile.data.StreamAudioSource.YouTubeMusic -> com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(s.key, s.title, s.artist, s.album, s.durationMs))
+            com.local.hive.mobile.data.StreamAudioSource.PcResolve -> pcStreams.value!!.songUrl(s)
+            com.local.hive.mobile.data.StreamAudioSource.None -> null
+        }
     private var matchIndex: Triple<List<Track>, TrackMatcher.Index, Map<String, Track>>? = null
 
     /** The library song a streamed song is, when the phone has it. */
