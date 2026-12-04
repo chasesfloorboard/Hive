@@ -41,9 +41,20 @@ val EXPLICIT_REGEX = Regex(
     RegexOption.IGNORE_CASE
 )
 
+// A "greatest hits", best-of, various-artists or chart compilation. A song that has a proper album of
+// its own is NOT taken from one of these ("a song keeps its release"): the download picker uses a
+// compilation folder only as a last resort, when no proper release of the song is being shared.
+val COMPILATION_REGEX = Regex(
+    """(?:\bgreatest\s+hits\b|\b(?:the\s+)?(?:very\s+)?best\s+of\b|\bb-?sides\b|\brarities\b|\banthology\b|\bcompilations?\b|\bvarious\s+artists\b|\bvarious\b|\bv\.\s*a\.|\bva\b|\bessentials?\b|\bcollection\b|\bnow\s+that'?s\s+what\s+i\s+call\b|\bnumber\s+ones?\b|\bno\.?\s*1'?s\b|#\s*1'?s|\bhits\b)""",
+    RegexOption.IGNORE_CASE
+)
+
 fun hasDerivativeKeywords(text: String): Boolean = DERIVATIVE_REGEX.containsMatchIn(text)
 
 fun hasCleanKeywords(text: String): Boolean = CLEAN_REGEX.containsMatchIn(text)
+
+/** A greatest-hits / best-of / various-artists / chart compilation (not a proper album release). */
+fun hasCompilationKeywords(text: String): Boolean = COMPILATION_REGEX.containsMatchIn(text)
 
 /** The uncensored cut, as a (Clean) copy's opposite -- preferred, never required. */
 fun hasExplicitKeywords(text: String): Boolean = EXPLICIT_REGEX.containsMatchIn(text)

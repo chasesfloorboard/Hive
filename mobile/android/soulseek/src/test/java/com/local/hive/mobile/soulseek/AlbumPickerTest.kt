@@ -166,6 +166,55 @@ class AlbumPickerTest {
         assertTrue(AlbumPicker.candidates("Wheatus", wanted, listOf(cleanAlbumVersion), Quality.Mp3, album = "Wheatus").isEmpty())
     }
 
+    @Test fun aSingleSongComesFromItsOwnAlbumNotACompilation() {
+        // The reported bug: downloading a song off its album pulled it from a '90s compilation instead,
+        // because a fast free-slot FLAC on the comp outranked the real album. The song keeps its release.
+        val wanted = listOf(WantedTrack("Africa", 295_000))
+        val comp = SearchResult("compPeer", 1, listOf(
+            SharedFile("VA\\Various Artists - Greatest 80s Hits\\14 - Toto - Africa.flac", 10_000_000, 900, 295, bitDepth = 16),
+        ), freeSlot = true, speed = 9_000_000, queue = 0)
+        val realAlbum = SearchResult("albumPeer", 1, listOf(
+            SharedFile("music\\Toto\\Toto IV\\10 - Africa.mp3", 10_000_000, 320, 295),
+        ), freeSlot = false, speed = 40_000, queue = 20)
+        val picks = AlbumPicker.candidates("Toto", wanted, listOf(comp, realAlbum), album = "Toto IV")
+        assertEquals("albumPeer", picks.first().user)
+        assertTrue("a compilation is not offered when the song's own album is available", picks.none { it.user == "compPeer" })
+    }
+
+    @Test fun aCompilationIsTheLastResortWhenNoProperAlbumHasTheSong() {
+        val wanted = listOf(WantedTrack("Africa", 295_000))
+        val comp = SearchResult("compPeer", 1, listOf(
+            SharedFile("VA\\Various Artists - Greatest 80s Hits\\14 - Toto - Africa.flac", 10_000_000, 900, 295, bitDepth = 16),
+        ), freeSlot = true, speed = 9_000_000, queue = 0)
+        val picks = AlbumPicker.candidates("Toto", wanted, listOf(comp), album = "Toto IV")
+        assertEquals(1, picks.size)
+        assertEquals("compPeer", picks.first().user)
+    }
+
+    @Test fun theSongsOwnAlbumBeatsADifferentStudioAlbumToo() {
+        // A song that appears on two studio releases still comes from the one the user picked it off.
+        val wanted = listOf(WantedTrack("Africa", 295_000))
+        val other = SearchResult("otherAlbum", 1, listOf(
+            SharedFile("music\\Toto\\Past to Present\\03 - Africa.flac", 10_000_000, 900, 295, bitDepth = 16),
+        ), freeSlot = true, speed = 9_000_000, queue = 0)
+        val own = SearchResult("ownAlbum", 1, listOf(
+            SharedFile("music\\Toto\\Toto IV\\10 - Africa.mp3", 10_000_000, 320, 295),
+        ), freeSlot = false, speed = 40_000, queue = 20)
+        assertEquals("ownAlbum", AlbumPicker.candidates("Toto", wanted, listOf(other, own), album = "Toto IV").first().user)
+    }
+
+    @Test fun downloadingACompilationAlbumItselfStillPicksIt() {
+        // When the user is genuinely after a compilation, its folder is not turned away.
+        val wanted = listOf(WantedTrack("Africa", 295_000), WantedTrack("Take On Me", 225_000))
+        val comp = SearchResult("compPeer", 1, listOf(
+            SharedFile("VA\\Greatest 80s Hits\\14 - Toto - Africa.flac", 10_000_000, 900, 295, bitDepth = 16),
+            SharedFile("VA\\Greatest 80s Hits\\02 - a-ha - Take On Me.flac", 10_000_000, 900, 225, bitDepth = 16),
+        ), freeSlot = true, speed = 9_000_000, queue = 0)
+        val picks = AlbumPicker.candidates("Various Artists", wanted, listOf(comp), album = "Greatest 80s Hits")
+        assertEquals(1, picks.size)
+        assertEquals("compPeer", picks.first().user)
+    }
+
     @Test fun withinOneFolderTheExplicitFileWinsOverTheClean() {
         val wanted = listOf(WantedTrack("Teenage Dirtbag", 241_000))
         val both = SearchResult("both", 1, listOf(
