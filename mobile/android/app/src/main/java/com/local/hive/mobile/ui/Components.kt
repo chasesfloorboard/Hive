@@ -484,15 +484,14 @@ fun CoverShelf(
     if (cards.isEmpty()) return
     if (shelfIsWide(cards)) {
         val pager = rememberPagerState(pageCount = { cards.size })
-        // The current banner sits inset from the edges with the next one peeking a clear ~20dp — a thin
-        // sliver reads as a glitch and makes the banner look full-width (so its left caption looks
-        // off-centre); a real peek reads as "there's another card", the way Apple Music shows them.
-        val sideInset = edgePadding + 14.dp
+        // One banner at a time, nothing of the next one showing — clean, like Apple Music's desktop hero
+        // shelves. The page spacing equals the side margin so the neighbour sits exactly off-screen
+        // (peek = contentPadding − pageSpacing = 0); it only slides in as you swipe.
         Column(modifier.fillMaxWidth()) {
             HorizontalPager(
                 state = pager,
-                contentPadding = PaddingValues(horizontal = sideInset),
-                pageSpacing = 10.dp,
+                contentPadding = PaddingValues(horizontal = edgePadding),
+                pageSpacing = edgePadding,
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxWidth(),
             ) { i ->
