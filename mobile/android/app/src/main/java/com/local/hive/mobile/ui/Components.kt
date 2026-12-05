@@ -484,18 +484,24 @@ fun CoverShelf(
     if (cards.isEmpty()) return
     if (shelfIsWide(cards)) {
         val pager = rememberPagerState(pageCount = { cards.size })
+        // The current banner sits inset from the edges with the next one peeking a clear ~20dp — a thin
+        // sliver reads as a glitch and makes the banner look full-width (so its left caption looks
+        // off-centre); a real peek reads as "there's another card", the way Apple Music shows them.
+        val sideInset = edgePadding + 14.dp
         Column(modifier.fillMaxWidth()) {
             HorizontalPager(
                 state = pager,
-                contentPadding = PaddingValues(horizontal = edgePadding),
-                pageSpacing = 12.dp,
+                contentPadding = PaddingValues(horizontal = sideInset),
+                pageSpacing = 10.dp,
                 beyondViewportPageCount = 1,
                 modifier = Modifier.fillMaxWidth(),
             ) { i ->
                 val card = cards[i]
                 CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.fillMaxWidth(), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
             }
-            if (cards.size > 1) PageDots(pager.currentPage, cards.size, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
+            // A handful of banners get page dots; a long chart row (10, 20…) leans on the peek instead of a
+            // centred "1 / 20" counter, which read as misaligned under the left-aligned caption.
+            if (cards.size in 2..8) PageDots(pager.currentPage, cards.size, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
         }
     } else {
         LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -506,19 +512,16 @@ fun CoverShelf(
     }
 }
 
-/** Which banner of a wide [CoverShelf] is showing: a row of dots, or "n / total" past a handful. */
+/** Which banner of a wide [CoverShelf] is showing, as a small row of dots (only for a handful of banners;
+ *  a long chart row shows none and leans on the peeking neighbour instead). */
 @Composable
 private fun PageDots(current: Int, count: Int, modifier: Modifier = Modifier) {
     val c = Hive.colors
-    if (count <= 8) {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(count) { i ->
-                val on = i == current
-                Box(Modifier.size(if (on) 7.dp else 6.dp).clip(CircleShape).background(if (on) c.accent else c.textDim.copy(alpha = 0.35f)))
-            }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(count) { i ->
+            val on = i == current
+            Box(Modifier.size(if (on) 7.dp else 6.dp).clip(CircleShape).background(if (on) c.accent else c.textDim.copy(alpha = 0.35f)))
         }
-    } else {
-        Text("${current + 1} / $count", style = HiveText.cardSub, color = c.textDim, modifier = modifier)
     }
 }
 
