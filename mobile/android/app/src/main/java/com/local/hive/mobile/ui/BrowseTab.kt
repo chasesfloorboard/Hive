@@ -24,9 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,7 +32,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -131,10 +128,9 @@ internal fun BrowseTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
         if (popular.isNotEmpty()) {
             item { Text("Popular playlists", style = HiveText.year, color = Hive.colors.text, modifier = Modifier.padding(start = 2.dp, top = 4.dp)) }
             item {
-                LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(popular, key = { it.first.url }) { (card, route) ->
-                        CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(136.dp), Icons.AutoMirrored.Rounded.QueueMusic, aspect = card.aspect, minTitleLines = 2) { nav.open(route) }
-                    }
+                // The column already insets 16dp, so this shelf pads 0; wide banners page, square tiles scroll.
+                CoverShelf(popular.map { it.first }, cardWidth = 136.dp, edgePadding = 0.dp, minTitleLines = 2) { card ->
+                    popular.firstOrNull { it.first.url == card.url }?.let { nav.open(it.second) }
                 }
             }
             item { Text("Explore", style = HiveText.year, color = Hive.colors.text, modifier = Modifier.padding(start = 2.dp, top = 8.dp)) }

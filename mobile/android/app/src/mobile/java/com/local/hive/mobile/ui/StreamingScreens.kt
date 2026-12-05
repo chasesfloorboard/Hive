@@ -235,9 +235,8 @@ private fun Failed(message: String, onRetry: () -> Unit) {
 
 @Composable
 private fun CardShelf(cards: List<ServiceCard>, onOpen: (String) -> Unit) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(cards, key = { it.url }) { card -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(150.dp), Icons.AutoMirrored.Rounded.QueueMusic, aspect = card.aspect) { onOpen(card.url) } }
-    }
+    // Square covers scroll as tiles; wide editorial banners fill the bar and page one at a time (CoverShelf).
+    CoverShelf(cards, cardWidth = 150.dp) { onOpen(it.url) }
 }
 
 /** A playlist or album card from any service. */

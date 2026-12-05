@@ -25,6 +25,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -451,6 +456,69 @@ fun CoverCard(
         }
         Text(title, style = HiveText.cardTitle, color = c.text, maxLines = 2, minLines = minTitleLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
         if (subtitle.isNotBlank()) Text(subtitle, style = HiveText.cardSub, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * A shelf is "wide" when most of its cards' art is landscape (Apple's editorial banners and chart art),
+ * rather than the square covers of albums and playlists. Pure, so the choice is unit-tested.
+ */
+fun shelfIsWide(cards: List<ServiceCard>): Boolean =
+    cards.isNotEmpty() && cards.count { it.aspect.isFinite() && it.aspect > 1.2f } * 2 >= cards.size
+
+/**
+ * A row of service cards. Square covers (albums, playlists) scroll as a row of tiles. Wide editorial art
+ * (Apple's hero banners and chart art) instead fills the whole bar one banner at a time, swiped from one
+ * to the next with the neighbour peeking — the way Apple Music shows them.
+ */
+@Composable
+fun CoverShelf(
+    cards: List<ServiceCard>,
+    modifier: Modifier = Modifier,
+    cardWidth: Dp = 150.dp,
+    edgePadding: Dp = 16.dp,
+    minTitleLines: Int = 1,
+    fallback: ImageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+    onOpen: (ServiceCard) -> Unit,
+) {
+    if (cards.isEmpty()) return
+    if (shelfIsWide(cards)) {
+        val pager = rememberPagerState(pageCount = { cards.size })
+        Column(modifier.fillMaxWidth()) {
+            HorizontalPager(
+                state = pager,
+                contentPadding = PaddingValues(horizontal = edgePadding),
+                pageSpacing = 12.dp,
+                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxWidth(),
+            ) { i ->
+                val card = cards[i]
+                CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.fillMaxWidth(), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+            }
+            if (cards.size > 1) PageDots(pager.currentPage, cards.size, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
+        }
+    } else {
+        LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(cards, key = { it.url }) { card ->
+                CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(cardWidth), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+            }
+        }
+    }
+}
+
+/** Which banner of a wide [CoverShelf] is showing: a row of dots, or "n / total" past a handful. */
+@Composable
+private fun PageDots(current: Int, count: Int, modifier: Modifier = Modifier) {
+    val c = Hive.colors
+    if (count <= 8) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(count) { i ->
+                val on = i == current
+                Box(Modifier.size(if (on) 7.dp else 6.dp).clip(CircleShape).background(if (on) c.accent else c.textDim.copy(alpha = 0.35f)))
+            }
+        }
+    } else {
+        Text("${current + 1} / $count", style = HiveText.cardSub, color = c.textDim, modifier = modifier)
     }
 }
 
