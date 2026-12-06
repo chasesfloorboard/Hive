@@ -552,9 +552,13 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 title = reqTrack?.title.orEmpty(),
                 artist = reqTrack?.artist?.ifBlank { null } ?: request.artist,
                 album = reqTrack?.album?.ifBlank { null } ?: request.album,
+                albumArtist = request.artist,
                 year = reqTrack?.year?.ifBlank { null } ?: reqYear?.toString().orEmpty(),
                 trackNumber = reqTrack?.trackNumber ?: 0,
                 cover = coverBytes,
+                // The user picked this album off Apple Music / Spotify and the recording is duration-matched:
+                // its release tags + cover are authoritative, overwriting whatever the uploader had tagged.
+                authoritative = true,
             )
         }
         val values = ContentValues().apply {

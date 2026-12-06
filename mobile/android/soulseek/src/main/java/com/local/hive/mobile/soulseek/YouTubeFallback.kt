@@ -112,25 +112,22 @@ object YouTubeFallback {
         year: String,
         trackNumber: Int,
         cover: ByteArray?,
+        albumArtist: String = "",
+        authoritative: Boolean = false,
     ): Boolean = runCatching {
         val audio = AudioFileIO.read(file)
         val tag = audio.tagOrCreateAndSetDefault
         var changed = false
-        fun fillIfBlank(key: FieldKey, value: String) {
-            if (value.isNotBlank() && runCatching { tag.getFirst(key).orEmpty() }.getOrDefault("").isBlank()) {
-                runCatching { tag.setField(key, value.trim()); changed = true }
-            }
-        }
-        fillIfBlank(FieldKey.TITLE, title)
-        fillIfBlank(FieldKey.ARTIST, artist)
-        fillIfBlank(FieldKey.ALBUM, album)
-        fillIfBlank(FieldKey.YEAR, year)
-        if (trackNumber > 0 && runCatching { tag.getFirst(FieldKey.TRACK).orEmpty() }.getOrDefault("").isBlank()) {
-            runCatching { tag.setField(FieldKey.TRACK, trackNumber.toString()); changed = true }
-        }
+        // What this download should be tagged with: the user's chosen release wins over a stranger's tags
+        // when authoritative (see DownloadTagging); the song's own title/artist stay as the file has them.
+        val keys = listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.ALBUM_ARTIST, FieldKey.YEAR, FieldKey.TRACK)
+        val current = keys.associateWith { runCatching { tag.getFirst(it).orEmpty() }.getOrDefault("") }
+        val plan = DownloadTagging.plan(current, DownloadTagging.Pick(title, artist, album, albumArtist, year, trackNumber), authoritative)
+        for ((key, value) in plan) runCatching { tag.setField(key, value); changed = true }
         if (cover != null && cover.isNotEmpty()) {
             val hasCover = file.inputStream().use { com.local.hive.mobile.data.EmbeddedPictures.readTyped(it) }.isNotEmpty() || tag.artworkList.isNotEmpty()
-            if (!hasCover) {
+            if (DownloadTagging.shouldWriteCover(hasCover, haveNewCover = true, authoritative = authoritative)) {
+                if (hasCover) runCatching { tag.deleteArtworkField() }
                 val mime = if (cover.size > 3 && cover[0] == 0x89.toByte() && cover[1] == 0x50.toByte()) "image/png" else "image/jpeg"
                 when (tag) {
                     is org.jaudiotagger.tag.flac.FlacTag -> {
