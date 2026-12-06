@@ -55,4 +55,16 @@ class CoverShelfTest {
     @Test fun fourSquaresFillOneBar() {
         assertEquals(4, WIDE_TILES_PER_ROW)
     }
+
+    // The Featured hero carousel steps forward and loops back to the first banner after the last.
+    @Test fun theHeroCarouselAdvancesThenLoopsToTheStart() {
+        assertEquals(1, nextBanner(current = 0, count = 3))
+        assertEquals(2, nextBanner(current = 1, count = 3))
+        assertEquals(0, nextBanner(current = 2, count = 3)) // last → back to the beginning
+    }
+
+    @Test fun aLoneBannerNeverRotates() {
+        assertEquals(0, nextBanner(current = 0, count = 1))
+        assertEquals(0, nextBanner(current = 0, count = 0))
+    }
 }

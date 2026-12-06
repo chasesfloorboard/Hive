@@ -75,7 +75,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.gestures.scrollBy
@@ -470,6 +472,13 @@ fun shelfIsWide(cards: List<ServiceCard>): Boolean =
  *  one bar"). */
 const val WIDE_TILES_PER_ROW = 4
 
+/** How long each Featured hero banner stays up before the carousel advances to the next. */
+const val HERO_ROTATE_MS = 5_000L
+
+/** The next banner the Featured hero auto-advances to, wrapping back to the first after the last. Pure, so
+ *  the loop-around is unit-tested. */
+fun nextBanner(current: Int, count: Int): Int = if (count <= 1) current else (current + 1) % count
+
 /** The three ways a shelf lays out. Pure, so [shelfLayout] is unit-tested. */
 enum class ShelfLayout {
     /** The Featured hero: one wide banner at a time, swiped. Only the single hero shelf gets this. */
@@ -513,6 +522,14 @@ fun CoverShelf(
     when (shelfLayout(cards, hero)) {
         ShelfLayout.HERO_BANNER -> {
             val pager = rememberPagerState(pageCount = { cards.size })
+            // The carousel advances itself every HERO_ROTATE_MS, looping back to the first after the last —
+            // but it waits out any swipe in progress so it never fights the reader's own finger.
+            if (cards.size > 1) LaunchedEffect(pager, cards.size) {
+                while (true) {
+                    delay(HERO_ROTATE_MS)
+                    if (!pager.isScrollInProgress) pager.animateScrollToPage(nextBanner(pager.currentPage, cards.size))
+                }
+            }
             // One banner at a time, nothing of the next one showing — clean, like Apple Music's desktop hero
             // shelves. The page spacing equals the side margin so the neighbour sits exactly off-screen
             // (peek = contentPadding − pageSpacing = 0); it only slides in as you swipe.
