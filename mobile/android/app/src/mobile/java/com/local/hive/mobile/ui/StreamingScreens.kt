@@ -147,7 +147,7 @@ fun AppleMusicScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, o
                     is Load.Failed -> item { Failed(b.message) { attempt++ } }
                     is Load.Ready -> b.value.forEach { shelf ->
                         item(key = "h" + shelf.title) { YearHeading(shelf.title.ifBlank { "More" }) }
-                        if (shelf.cards.isNotEmpty()) item(key = "c" + shelf.title) { CardShelf(shelf.cards.map { it.card() }, onOpen) }
+                        if (shelf.cards.isNotEmpty()) item(key = "c" + shelf.title) { CardShelf(shelf.cards.map { it.card() }, onOpen, hero = shelf.hero) }
                         else item(key = "s" + shelf.title) { SongShelf(vm, shelf.songs.take(10)) }
                     }
                     }
@@ -234,9 +234,10 @@ private fun Failed(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun CardShelf(cards: List<ServiceCard>, onOpen: (String) -> Unit) {
-    // Square covers scroll as tiles; wide editorial banners fill the bar and page one at a time (CoverShelf).
-    CoverShelf(cards, cardWidth = 150.dp) { onOpen(it.url) }
+private fun CardShelf(cards: List<ServiceCard>, onOpen: (String) -> Unit, hero: Boolean = false) {
+    // Square covers scroll as tiles; the Featured hero fills the bar and pages one banner at a time, while
+    // other wide shelves (charts) become square tiles, 4 across (CoverShelf/shelfLayout).
+    CoverShelf(cards, cardWidth = 150.dp, hero = hero) { onOpen(it.url) }
 }
 
 /** A playlist or album card from any service. */

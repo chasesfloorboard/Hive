@@ -1,12 +1,13 @@
 package com.local.hive.mobile.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The wide-vs-square choice behind [CoverShelf]: square covers scroll, wide editorial art paginates. */
 class CoverShelfTest {
-    private fun cards(vararg aspects: Float) = aspects.map { ServiceCard("n", "s", "art", "u", it) }
+    private fun cards(vararg aspects: Float) = aspects.mapIndexed { i, a -> ServiceCard("n", "s", "art", "u$i", a) }
 
     @Test fun squareCoversStayATileRow() {
         assertFalse(shelfIsWide(cards(1f, 1f, 1f, 1f, 1f)))
@@ -33,5 +34,25 @@ class CoverShelfTest {
     @Test fun aBrokenAspectNeverCountsAsWide() {
         assertFalse(shelfIsWide(cards(Float.NaN, Float.NaN, Float.NaN)))
         assertFalse(shelfIsWide(cards(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)))
+    }
+
+    // shelfLayout: only the Featured hero is a full-width swipe banner; other wide shelves become square tiles.
+    @Test fun onlyTheHeroShelfIsABanner() {
+        assertEquals(ShelfLayout.HERO_BANNER, shelfLayout(cards(1.6f, 1.6f, 1.6f), hero = true))
+    }
+
+    @Test fun aWideChartShelfBecomesSquareTilesNotABanner() {
+        // "The Top Songs of 2026": wide chart art, but not the hero → square tiles, 4 across (the user's fix).
+        assertEquals(ShelfLayout.WIDE_TILES, shelfLayout(cards(1.6f, 1.6f, 1.6f), hero = false))
+    }
+
+    @Test fun albumsAndPlaylistsKeepTheirSquareCovers() {
+        assertEquals(ShelfLayout.COVER_TILES, shelfLayout(cards(1f, 1f, 1f), hero = false))
+        // Even if flagged hero, square art has no banner to show — it stays cover tiles.
+        assertEquals(ShelfLayout.COVER_TILES, shelfLayout(cards(1f, 1f, 1f), hero = true))
+    }
+
+    @Test fun fourSquaresFillOneBar() {
+        assertEquals(4, WIDE_TILES_PER_ROW)
     }
 }

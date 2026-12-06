@@ -466,10 +466,37 @@ fun CoverCard(
 fun shelfIsWide(cards: List<ServiceCard>): Boolean =
     cards.isNotEmpty() && cards.count { it.aspect.isFinite() && it.aspect > 1.2f } * 2 >= cards.size
 
+/** How many square tiles a wide shelf shows across the bar's width (the user's "4 squares in the spot of
+ *  one bar"). */
+const val WIDE_TILES_PER_ROW = 4
+
+/** The three ways a shelf lays out. Pure, so [shelfLayout] is unit-tested. */
+enum class ShelfLayout {
+    /** The Featured hero: one wide banner at a time, swiped. Only the single hero shelf gets this. */
+    HERO_BANNER,
+    /** Wide chart/editorial art that ISN'T the hero: its art centre-cropped into square tiles, [WIDE_TILES_PER_ROW]
+     *  across — so a whole row of charts is browsable at once, not one big bar you swipe. */
+    WIDE_TILES,
+    /** Albums and playlists: their own square covers scroll as a row of tiles. */
+    COVER_TILES,
+}
+
 /**
- * A row of service cards. Square covers (albums, playlists) scroll as a row of tiles. Wide editorial art
- * (Apple's hero banners and chart art) instead fills the whole bar one banner at a time, swiped from one
- * to the next with the neighbour peeking — the way Apple Music shows them.
+ * Which layout a shelf uses. The full-width swipe banner is reserved for the one [hero] shelf (Apple's
+ * "Featured" flowcase); every other wide shelf (charts, editorial rows) becomes a row of square tiles
+ * instead of a bar you page through one card at a time.
+ */
+fun shelfLayout(cards: List<ServiceCard>, hero: Boolean): ShelfLayout = when {
+    hero && shelfIsWide(cards) -> ShelfLayout.HERO_BANNER
+    shelfIsWide(cards) -> ShelfLayout.WIDE_TILES
+    else -> ShelfLayout.COVER_TILES
+}
+
+/**
+ * A row of service cards. The Featured [hero] shelf fills the whole bar one banner at a time, swiped from
+ * one to the next — the way Apple Music shows its hero. Every other shelf is a scrolling row of square
+ * tiles: albums and playlists keep their own square covers; wide chart/editorial art is centre-cropped
+ * into squares, [WIDE_TILES_PER_ROW] across the bar.
  */
 @Composable
 fun CoverShelf(
@@ -478,35 +505,65 @@ fun CoverShelf(
     cardWidth: Dp = 150.dp,
     edgePadding: Dp = 16.dp,
     minTitleLines: Int = 1,
+    hero: Boolean = false,
     fallback: ImageVector = Icons.AutoMirrored.Rounded.QueueMusic,
     onOpen: (ServiceCard) -> Unit,
 ) {
     if (cards.isEmpty()) return
-    if (shelfIsWide(cards)) {
-        val pager = rememberPagerState(pageCount = { cards.size })
-        // One banner at a time, nothing of the next one showing — clean, like Apple Music's desktop hero
-        // shelves. The page spacing equals the side margin so the neighbour sits exactly off-screen
-        // (peek = contentPadding − pageSpacing = 0); it only slides in as you swipe.
-        Column(modifier.fillMaxWidth()) {
-            HorizontalPager(
-                state = pager,
-                contentPadding = PaddingValues(horizontal = edgePadding),
-                pageSpacing = edgePadding,
-                beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxWidth(),
-            ) { i ->
-                val card = cards[i]
-                CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.fillMaxWidth(), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+    when (shelfLayout(cards, hero)) {
+        ShelfLayout.HERO_BANNER -> {
+            val pager = rememberPagerState(pageCount = { cards.size })
+            // One banner at a time, nothing of the next one showing — clean, like Apple Music's desktop hero
+            // shelves. The page spacing equals the side margin so the neighbour sits exactly off-screen
+            // (peek = contentPadding − pageSpacing = 0); it only slides in as you swipe.
+            Column(modifier.fillMaxWidth()) {
+                HorizontalPager(
+                    state = pager,
+                    contentPadding = PaddingValues(horizontal = edgePadding),
+                    pageSpacing = edgePadding,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { i ->
+                    val card = cards[i]
+                    CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.fillMaxWidth(), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+                }
+                // A handful of banners get page dots; a long chart row (10, 20…) leans on the peek instead of a
+                // centred "1 / 20" counter, which read as misaligned under the left-aligned caption.
+                if (cards.size in 2..8) PageDots(pager.currentPage, cards.size, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
             }
-            // A handful of banners get page dots; a long chart row (10, 20…) leans on the peek instead of a
-            // centred "1 / 20" counter, which read as misaligned under the left-aligned caption.
-            if (cards.size in 2..8) PageDots(pager.currentPage, cards.size, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
         }
-    } else {
-        LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(cards, key = { it.url }) { card ->
-                CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(cardWidth), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+        ShelfLayout.WIDE_TILES -> {
+            // Wide art, cropped to squares, WIDE_TILES_PER_ROW across the bar — a row of browsable tiles in
+            // the space one banner used to fill. The tile width is derived from the bar's real width so the
+            // count holds on any screen.
+            val gap = 14.dp
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+                val tile = (maxWidth - edgePadding * 2 - gap * (WIDE_TILES_PER_ROW - 1)) / WIDE_TILES_PER_ROW
+                CoverTileRow(cards, tile, edgePadding, gap, minTitleLines, fallback, squareCrop = true, onOpen = onOpen)
             }
+        }
+        ShelfLayout.COVER_TILES ->
+            CoverTileRow(cards, cardWidth, edgePadding, 14.dp, minTitleLines, fallback, squareCrop = false, modifier = modifier, onOpen = onOpen)
+    }
+}
+
+/** The scrolling tile row shared by [ShelfLayout.WIDE_TILES] and [ShelfLayout.COVER_TILES]. When [squareCrop]
+ *  the art is forced to a square (wide chart art centre-cropped); otherwise each cover keeps its own shape. */
+@Composable
+private fun CoverTileRow(
+    cards: List<ServiceCard>,
+    cardWidth: Dp,
+    edgePadding: Dp,
+    gap: Dp,
+    minTitleLines: Int,
+    fallback: ImageVector,
+    squareCrop: Boolean,
+    modifier: Modifier = Modifier,
+    onOpen: (ServiceCard) -> Unit,
+) {
+    LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(gap)) {
+        items(cards, key = { it.url }) { card ->
+            CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(cardWidth), fallback, aspect = if (squareCrop) 1f else card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
         }
     }
 }

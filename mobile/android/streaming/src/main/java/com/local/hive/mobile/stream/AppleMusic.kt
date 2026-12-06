@@ -34,7 +34,7 @@ data class AmSong(
 )
 
 /** A Browse shelf: either cards (playlists, albums) or songs. */
-data class AmShelf(val title: String, val cards: List<AmCard> = emptyList(), val songs: List<AmSong> = emptyList())
+data class AmShelf(val title: String, val cards: List<AmCard> = emptyList(), val songs: List<AmSong> = emptyList(), val hero: Boolean = false)
 
 data class AmCollection(
     val kind: String,
@@ -301,13 +301,16 @@ class AppleMusic(private val http: OkHttpClient = defaultHttp()) {
         }
 
         fun parseBrowse(html: String): List<AmShelf> = sections(html).mapNotNull { section ->
+            // The flowcase is Apple's hero shelf — the only one shown as a full-width swipe banner; every
+            // other wide shelf (charts, editorial rows) becomes a row of square tiles in the UI.
+            val isHero = section.str("itemKind") == "flowcaseLockup"
             val title = section["header"]?.obj?.get("item")?.obj?.get("titleLink")?.obj?.str("title")
-                ?: if (section.str("itemKind") == "flowcaseLockup") "Featured" else ""
+                ?: if (isHero) "Featured" else ""
             val items = section["items"]?.arr.orEmpty().mapNotNull { it.obj }
             if (section.str("itemKind") == "trackLockup") {
                 items.mapNotNull { song(it, requireSongKind = true) }.take(20).takeIf { it.isNotEmpty() }?.let { AmShelf(title, songs = it) }
             } else {
-                items.mapNotNull(::card).filter { it.name.isNotBlank() }.distinctBy { it.id }.take(20).takeIf { it.isNotEmpty() }?.let { AmShelf(title, cards = it) }
+                items.mapNotNull(::card).filter { it.name.isNotBlank() }.distinctBy { it.id }.take(20).takeIf { it.isNotEmpty() }?.let { AmShelf(title, cards = it, hero = isHero) }
             }
         }
 
