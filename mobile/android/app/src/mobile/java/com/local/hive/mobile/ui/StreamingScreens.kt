@@ -290,8 +290,11 @@ private fun ServiceSongRow(vm: MainViewModel, s: StreamTrack, local: Track?, now
             val go = LocalStreamNav.current
             HiveMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { dismiss(); vm.playNextStreams(listOf(s)) }
             HiveMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { dismiss(); vm.addToQueueStreams(listOf(s)) }
-            // A streaming song (search, Browse) can open its album's page too — resolved through the service.
+            // A streaming song (search, Browse) can open its album's and artist's pages too — resolved
+            // through the service (Apple Music opens the artist's Apple page; others fall back to that
+            // artist's songs on the phone).
             if (s.album.isNotBlank()) HiveMenuItem("Go to album", Icons.Rounded.Album) { dismiss(); go.album(s) }
+            if (s.artist.isNotBlank()) HiveMenuItem("Go to artist", Icons.Rounded.Person) { dismiss(); go.artist(s) }
             val liked = loved[com.local.hive.mobile.link.StreamLoves.key(s.artist, s.title)]?.loved == true
             if (local == null) HiveMenuItem(if (liked) "Remove from Favorites" else "Add to Favorites", if (liked) Icons.Rounded.FavoriteBorder else Icons.Rounded.Favorite) { dismiss(); vm.setStreamLiked(s, !liked) }
             if (local == null) HiveMenuItem("Download", Icons.Rounded.Download) {
@@ -496,7 +499,14 @@ private fun ServiceCollectionScreen(
                                 orElse = col.artwork.replace(Regex("""/\d+x\d+bb\.jpg$"""), "/600x600bb.jpg").takeIf { it != col.artwork })
                             if (viewing) CoverViewer(vm, emptyList(), col.artwork, col.name) { viewing = false }
                             Text(col.name, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 22.dp))
-                            if (col.curator.isNotBlank()) Text(col.curator, style = HiveText.rowStrong, color = c.accent, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                            if (col.curator.isNotBlank()) {
+                                // The artist's name opens their Apple Music artist page (via the first track).
+                                val go = LocalStreamNav.current
+                                val firstSong = col.songs.firstOrNull()
+                                val openArtist = col.source == "Apple Music" && firstSong != null
+                                Text(col.curator, style = HiveText.rowStrong, color = c.accent, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 6.dp).then(if (openArtist) Modifier.clickable { go.artist(firstSong!!) } else Modifier))
+                            }
                             // The service shows as a small emblem (not a text label), with the release year
                             // leading where the service gives one, then the song count, length and how many
                             // are already in the library. Clutter (import/download/share) moves to the ⋯ menu.
