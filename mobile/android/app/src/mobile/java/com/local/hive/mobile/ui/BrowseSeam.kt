@@ -30,8 +30,12 @@ fun rememberBrowsePopular(): List<Pair<ServiceCard, String>> {
     val svm = rememberStreamingVm()
     val popular by produceState(emptyList<Pair<ServiceCard, String>>()) {
         val sp = runCatching { svm.spotify.picks() }.getOrDefault(emptyList()).map { ServiceCard(it.name, it.subtitle.ifBlank { "Spotify" }, it.artwork, it.url) to "spotify/c?url=${android.net.Uri.encode(it.url)}" }
-        val am = runCatching { svm.appleMusic.browse() }.getOrDefault(emptyList()).flatMap { it.cards }.filter { it.kind == "playlist" }
-            .map { val url = it.url.ifBlank { "https://music.apple.com/us/playlist/x/${it.id}" }; ServiceCard(it.name, it.curator.ifBlank { "Apple Music" }, it.artwork, url) to "apple/c?url=${android.net.Uri.encode(url)}" }
+        // Only playlists with a proper square cover — a wide chart/editorial banner (e.g. "Top Songs of
+        // 2026") would be cropped mid-title into a square tile and look broken next to the clean covers.
+        // Those stay on the Apple Music screen, where wide art is shown properly.
+        val am = runCatching { svm.appleMusic.browse() }.getOrDefault(emptyList()).flatMap { it.cards }
+            .filter { it.kind == "playlist" && isSquareCover(it.aspect) }
+            .map { val url = it.url.ifBlank { "https://music.apple.com/us/playlist/x/${it.id}" }; ServiceCard(it.name, it.curator.ifBlank { "Apple Music" }, it.artwork, url, it.aspect) to "apple/c?url=${android.net.Uri.encode(url)}" }
         value = (0 until maxOf(sp.size, am.size)).flatMap { i -> listOfNotNull(sp.getOrNull(i), am.getOrNull(i)) }.distinctBy { it.first.url }.take(16)
     }
     return popular

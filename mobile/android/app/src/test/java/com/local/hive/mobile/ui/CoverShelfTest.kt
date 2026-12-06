@@ -67,4 +67,16 @@ class CoverShelfTest {
         assertEquals(0, nextBanner(current = 0, count = 1))
         assertEquals(0, nextBanner(current = 0, count = 0))
     }
+
+    // The "Popular playlists" home row keeps only square covers; wide chart art is dropped there.
+    @Test fun squareCoversAreKeptForThePopularRow() {
+        assertTrue(isSquareCover(1f))
+        assertTrue(isSquareCover(1.2f))        // at the cutoff, still a cover
+        assertTrue(isSquareCover(Float.NaN))   // unknown shape is treated as a cover, not dropped
+    }
+
+    @Test fun wideChartArtIsNotASquareCover() {
+        assertFalse(isSquareCover(1.7f))       // Apple's wide "Top Songs of 2026" banner
+        assertFalse(isSquareCover(2.0f))
+    }
 }

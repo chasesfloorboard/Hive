@@ -468,6 +468,11 @@ fun CoverCard(
 fun shelfIsWide(cards: List<ServiceCard>): Boolean =
     cards.isNotEmpty() && cards.count { it.aspect.isFinite() && it.aspect > 1.2f } * 2 >= cards.size
 
+/** A proper square cover, not a wide editorial/chart banner — same 1.2 cutoff as [shelfIsWide]. The
+ *  "Popular playlists" home row keeps only these, so its tiles stay uniform (a wide chart's art would
+ *  otherwise be cropped mid-title into a square). */
+fun isSquareCover(aspect: Float): Boolean = !(aspect.isFinite() && aspect > 1.2f)
+
 /** How many square tiles a wide shelf shows across the bar's width (the user's "4 squares in the spot of
  *  one bar"). */
 const val WIDE_TILES_PER_ROW = 4
