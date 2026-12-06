@@ -472,11 +472,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Where "Go to artist" takes a streamed song: the artist's songs on the phone, or null when there are none. */
+    /** Where "Go to artist" takes a streamed song: the service's own artist page (Apple Music or Spotify),
+     *  else that artist's songs on the phone, or null when there are none. */
     suspend fun streamArtistRoute(s: StreamTrack): String? {
-        // A song playing from Apple Music goes to that artist's Apple Music page. (Spotify has no artist
-        // screen yet, so a Spotify song falls through to the artist's own songs on the phone, if any.)
+        // A song playing from a service goes to that service's own artist page.
         if (s.key.startsWith("am:")) app.streamingGateway.appleArtistOf(s.key.removePrefix("am:"))?.let { return "apple/a?url=" + android.net.Uri.encode(it) }
+        if (s.key.startsWith("sp:")) app.streamingGateway.spotifyArtistOf(s.key.removePrefix("sp:"))?.let { return "spotify/a?url=" + android.net.Uri.encode(it) }
         val name = s.artist.split(", ", " & ", " feat. ", " ft. ").first().trim()
         val artists = dao.artists().first()
         val hit = artists.firstOrNull { it.artist.equals(s.artist, true) } ?: artists.firstOrNull { it.artist.equals(name, true) } ?: return null

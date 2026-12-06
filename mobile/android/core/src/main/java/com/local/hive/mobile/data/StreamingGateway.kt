@@ -12,6 +12,9 @@ package com.local.hive.mobile.data
 interface StreamingGateway {
     /** The Spotify album-page URL for a `sp:` song key (without the prefix), or null. */
     suspend fun spotifyAlbumOf(spTrackId: String): String?
+    /** The Spotify artist-page URL for a `sp:` song key (without the prefix), or null. Defaulted so editions
+     *  without :streaming (Hive Clean) answer null and need no override. */
+    suspend fun spotifyArtistOf(spTrackId: String): String? = null
     /** Album-cover URLs for bare Spotify song keys (id → cover url); empty when unavailable. */
     suspend fun spotifyCovers(spTrackIds: List<String>): Map<String, String>
     /** The Apple Music album-page URL for an `am:` Apple song id (without the prefix), or null. Defaulted so

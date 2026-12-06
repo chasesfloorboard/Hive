@@ -36,6 +36,14 @@ data class SpCollection(val kind: String, val id: String, val name: String, val 
 }
 
 /**
+ * A Spotify artist page, account-less: name, picture and top tracks (the most Spotify's public embed shares —
+ * it carries no album list or related artists without signing in). The Apple equivalent of [AmArtist].
+ */
+data class SpArtist(val id: String, val name: String, val artwork: String, val songs: List<SpSong>) {
+    val url get() = "https://open.spotify.com/artist/$id"
+}
+
+/**
  * Spotify without an account: the public embed pages Spotify serves for any
  * shared playlist, album or song (names, artists, lengths and 30-second
  * previews), and oEmbed for covers. Hive plays library matches in full and
@@ -90,6 +98,25 @@ class Spotify(private val http: OkHttpClient = com.local.hive.mobile.data.defaul
         return "https://open.spotify.com/album/$id".also { albumCache[trackId] = it }
     }
 
+    /** An artist by their open.spotify.com link: name, picture and top tracks (with covers and previews filled in). */
+    suspend fun artist(url: String): SpArtist {
+        val id = artistId(url) ?: throw IOException("Enter an open.spotify.com artist link.")
+        val found = parseArtist(get("https://open.spotify.com/embed/artist/$id"), id) ?: throw IOException("Spotify did not share this artist publicly.")
+        // The artist embed's top tracks arrive without their album covers; fill them from each track's own link.
+        val covers = covers(found.songs.filter { it.artwork.isBlank() }.map { it.id })
+        return if (covers.isEmpty()) found else found.copy(songs = found.songs.map { s -> covers[s.id]?.let { s.copy(artwork = it) } ?: s })
+    }
+
+    private val artistCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The artist-page link of a Spotify song, read from the song's public page (no sign-in), or null. */
+    suspend fun artistOf(trackId: String): String? {
+        artistCache[trackId]?.let { return it }
+        val html = runCatching { get("https://open.spotify.com/track/$trackId") }.getOrNull() ?: return null
+        val id = artistLink.find(html)?.groupValues?.get(1) ?: return null
+        return "https://open.spotify.com/artist/$id".also { artistCache[trackId] = it }
+    }
+
     private val coverCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val coverLookups = kotlinx.coroutines.sync.Semaphore(8)
 
@@ -126,9 +153,15 @@ class Spotify(private val http: OkHttpClient = com.local.hive.mobile.data.defaul
         /** Per-track cover lookup cap, so one stalled request can't make a whole playlist hang. */
         private const val COVER_LOOKUP_MS = 5000L
         private val albumLink = Regex("""open\.spotify\.com/album/([A-Za-z0-9]{22})""")
+        private val artistLink = Regex("""open\.spotify\.com/artist/([A-Za-z0-9]{22})""")
+        private val artistUri = Regex("""^spotify:artist:([A-Za-z0-9]{10,})$""")
         private val nextData =Regex("""<script id="__NEXT_DATA__" type="application/json">([\s\S]*?)</script>""")
         private val webLink = Regex("""^https://open\.spotify\.com/(?:intl-[a-z-]+/)?(playlist|album|track)/([A-Za-z0-9]{10,})""", RegexOption.IGNORE_CASE)
+        private val artistWebLink = Regex("""^https://open\.spotify\.com/(?:intl-[a-z-]+/)?artist/([A-Za-z0-9]{10,})""", RegexOption.IGNORE_CASE)
         private val uriLink = Regex("""^spotify:(playlist|album|track):([A-Za-z0-9]{10,})$""")
+
+        /** The artist id from an open.spotify.com/artist link or a spotify:artist URI. */
+        fun artistId(text: String): String? = text.trim().let { t -> artistWebLink.find(t)?.groupValues?.get(1) ?: artistUri.find(t)?.groupValues?.get(1) }
 
         // Spotify's own playlists that stay put; covers and names come from oEmbed.
         // Spotify now gates some editorial playlists' track lists behind a login, so they show a card
@@ -173,6 +206,28 @@ class Spotify(private val http: OkHttpClient = com.local.hive.mobile.data.defaul
             }
             if (name.isBlank() && songs.isEmpty()) return null
             return SpCollection(kind, id, name, owner, cover, songs)
+        }
+
+        /** The artist's embed page (open.spotify.com/embed/artist/{id}): name, picture and top tracks. */
+        fun parseArtist(html: String, id: String): SpArtist? {
+            val data = nextData.find(html)?.groupValues?.get(1)?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } ?: return null
+            val entity = data.path("props", "pageProps", "state", "data", "entity") as? JsonObject ?: return null
+            if (entity.str("type") != "artist") return null
+            val name = entity.str("name") ?: entity.str("title").orEmpty()
+            val image = largest(biggestImage(entity))
+            val songs = (entity["trackList"] as? JsonArray).orEmpty().mapNotNull { e ->
+                val t = e as? JsonObject ?: return@mapNotNull null
+                val trackId = t.str("uri")?.substringAfterLast(':') ?: return@mapNotNull null
+                SpSong(
+                    id = trackId, title = t.str("title").orEmpty(),
+                    // Spotify separates artists with ", " and a no-break space.
+                    artist = t.str("subtitle").orEmpty().replace(' ', ' '),
+                    album = "", durationMs = t.long("duration"), artwork = "",
+                    previewUrl = (t["audioPreview"] as? JsonObject)?.str("url").orEmpty(),
+                )
+            }
+            if (name.isBlank() && songs.isEmpty()) return null
+            return SpArtist(id, name, image, songs)
         }
 
         /** Spotify's 300 px album and playlist images as their 640 px versions. */

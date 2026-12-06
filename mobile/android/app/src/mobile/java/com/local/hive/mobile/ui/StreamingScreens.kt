@@ -224,6 +224,44 @@ fun AppleArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack:
 
 
 
+/** A Spotify artist: their picture and name, Play and Shuffle, and top tracks. Spotify's public embed shares
+ *  no album list or related artists without signing in, so the page stops at top tracks. */
+@Composable
+fun SpotifyArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit) {
+    val svm = rememberStreamingVm()
+    val c = Hive.colors
+    var attempt by remember { mutableStateOf(0) }
+    val page by androidx.compose.runtime.produceState<Load<com.local.hive.mobile.stream.SpArtist>>(Load.Loading, url, attempt) {
+        value = runCatching { svm.spotify.artist(url) }.fold({ Load.Ready(it) }, { Load.Failed(it.friendly("Spotify")) })
+    }
+    vm.tracks.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        PageBar("", 0f, onBack)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+            when (val p = page) {
+                Load.Loading -> item { Busy("Loading the artist…") }
+                is Load.Failed -> item { Failed(p.message) { attempt++ } }
+                is Load.Ready -> {
+                    val a = p.value
+                    val songs = a.songs.map { it.toStream() }
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Artwork(a.artwork.ifBlank { null }, Modifier.fillMaxWidth(0.6f).aspectRatio(1f), CircleShape, Icons.Rounded.Person, elevation = 26.dp)
+                            Text(a.name, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp))
+                            Text("Artist", style = HiveText.small, color = c.textDim)
+                            if (songs.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PillButton("Play", HiveIcons.Play, accent = true, modifier = Modifier.weight(1f)) { vm.playStreams(songs) }
+                                PillButton("Shuffle", HiveIcons.Shuffle, accent = false, modifier = Modifier.weight(1f)) { vm.playStreams(songs.shuffled()) }
+                            }
+                        }
+                    }
+                    if (songs.isNotEmpty()) { item { YearHeading("Top songs") }; item { StreamSongRows(vm, songs) } }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Failed(message: String, onRetry: () -> Unit) {
     val c = Hive.colors
@@ -250,14 +288,20 @@ private fun SpCard.card() = ServiceCard(name, subtitle, artwork, url)
 @Composable
 private fun SongShelf(vm: MainViewModel, songs: List<AmSong>) {
     val svm = rememberStreamingVm()
-    val now by vm.nowPlaying.collectAsStateWithLifecycle()
-    val library by vm.tracks.collectAsStateWithLifecycle()
     var list by remember(songs) { mutableStateOf(songs.map { it.toStream() }) }
     LaunchedEffect(songs) { list = runCatching { svm.appleMusic.withPreviews(songs) }.getOrDefault(songs).map { it.toStream() } }
-    val matches = remember(list, library) { list.map { vm.localMatch(it) } }
-    PickableList(streams = list)
+    StreamSongRows(vm, list)
+}
+
+/** A panel of streamed-song rows (Apple Music or Spotify): each with its "In library"/"Preview" badge and ⋯ menu. */
+@Composable
+private fun StreamSongRows(vm: MainViewModel, songs: List<StreamTrack>) {
+    val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val library by vm.tracks.collectAsStateWithLifecycle()
+    val matches = remember(songs, library) { songs.map { vm.localMatch(it) } }
+    PickableList(streams = songs)
     Column(Modifier.padding(horizontal = 8.dp).hiveGlass(HiveShape.panel).padding(vertical = 6.dp)) {
-        list.forEachIndexed { i, s -> ServiceSongRow(vm, s, matches[i], now.mediaId, now.isPlaying, null) { vm.playStreams(list, i) } }
+        songs.forEachIndexed { i, s -> ServiceSongRow(vm, s, matches[i], now.mediaId, now.isPlaying, null) { vm.playStreams(songs, i) } }
     }
 }
 
@@ -500,10 +544,11 @@ private fun ServiceCollectionScreen(
                             if (viewing) CoverViewer(vm, emptyList(), col.artwork, col.name) { viewing = false }
                             Text(col.name, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 22.dp))
                             if (col.curator.isNotBlank()) {
-                                // The artist's name opens their Apple Music artist page (via the first track).
+                                // On an album, the artist's name opens their Apple Music / Spotify artist page
+                                // (via the first track). A playlist's "curator" isn't an artist, so it's plain text.
                                 val go = LocalStreamNav.current
                                 val firstSong = col.songs.firstOrNull()
-                                val openArtist = col.source == "Apple Music" && firstSong != null
+                                val openArtist = album && firstSong != null && col.source in setOf("Apple Music", "Spotify")
                                 Text(col.curator, style = HiveText.rowStrong, color = c.accent, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 6.dp).then(if (openArtist) Modifier.clickable { go.artist(firstSong!!) } else Modifier))
                             }

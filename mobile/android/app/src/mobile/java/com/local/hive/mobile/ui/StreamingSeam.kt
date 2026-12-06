@@ -40,6 +40,9 @@ internal fun NavGraphBuilder.streamingRoutes(
     page("spotify") {
         SpotifyScreen(vm, bottomPadding, onBack = { nav.popBackStack() }, onOpenSettings = onOpenSettings) { url -> nav.navigate("spotify/c?url=${enc(url)}") }
     }
+    page("spotify/a?url={url}") { entry ->
+        SpotifyArtistScreen(vm, entry.arguments?.getString("url").orEmpty(), bottomPadding, onBack = { nav.popBackStack() })
+    }
     page("spotify/c?url={url}") { entry ->
         SpotifyCollectionScreen(
             vm, entry.arguments?.getString("url").orEmpty(), bottomPadding, onBack = { nav.popBackStack() },
