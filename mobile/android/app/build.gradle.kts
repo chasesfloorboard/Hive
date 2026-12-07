@@ -13,8 +13,8 @@ android {
         applicationId = "com.local.hive.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 293
-        versionName = "3.0.127"
+        versionCode = 294
+        versionName = "3.0.128"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

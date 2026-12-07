@@ -45,6 +45,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,13 +117,20 @@ fun LyricsScreen(vm: MainViewModel, onClose: () -> Unit) {
  * unit-tested rather than left to a Compose effect.
  */
 object LyricsAutoScroll {
+    /** How long after the reader's last hand-scroll before the view follows the highlighted line again. */
+    const val RESUME_AFTER_MS = 4_000L
+
     /**
-     * Whether the view should follow the current line. It follows until the reader scrolls the lyrics
-     * by hand ([userScrolled]); from then on it stays where they left it, so reading is never yanked
-     * back. Following resumes when the lyrics are reopened (a fresh view) or the song changes — both
-     * clear [userScrolled].
+     * Whether the view may follow the highlighted line now. It follows until the reader scrolls the
+     * lyrics by hand, then steps aside and resumes [RESUME_AFTER_MS] after their last hand-scroll — so a
+     * glance ahead isn't permanent, yet reading is never yanked back while they're still scrolling. A
+     * fresh view or a song change sets [lastScrollMs] to 0, so following takes over at once.
      */
-    fun follows(userScrolled: Boolean): Boolean = !userScrolled
+    fun follows(nowMs: Long, lastScrollMs: Long): Boolean = msUntilResume(nowMs, lastScrollMs) <= 0L
+
+    /** Milliseconds until following may resume: 0 when it already may (no hand-scroll yet, or the grace has passed). */
+    fun msUntilResume(nowMs: Long, lastScrollMs: Long): Long =
+        if (lastScrollMs == 0L) 0L else (lastScrollMs + RESUME_AFTER_MS - nowMs).coerceAtLeast(0L)
 }
 
 /**
@@ -160,23 +169,30 @@ fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {
     val list = rememberLazyListState()
     val density = LocalDensity.current
     val lead = if (compact) 90.dp else 220.dp
-    // The view follows the current line until the reader scrolls the lyrics by hand; from then on it
-    // stays put so reading is never yanked back. Reopening the lyrics (a fresh view) or a new song
-    // clears this and following takes over again.
-    var userScrolled by remember { mutableStateOf(false) }
+    // The view follows the highlighted line until the reader scrolls the lyrics by hand; it then steps
+    // aside and resumes a few seconds after their last hand-scroll, so a glance ahead isn't permanent yet
+    // reading is never yanked back mid-scroll. A fresh view or a song change (lastScrollMs = 0) follows at once.
+    var lastScrollMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(list) {
-        // Only a finger on the list emits a DragInteraction — our own animateScrollToItem never does —
-        // so this fires exactly when the reader starts moving the lyrics themselves.
-        list.interactionSource.interactions.collect { i -> if (i is DragInteraction.Start) userScrolled = true }
+        // Only a finger on the list emits a DragInteraction — our own animateScrollToItem never does — so
+        // these fire exactly when the reader moves the lyrics themselves. Each one restarts the grace.
+        list.interactionSource.interactions.collect { i ->
+            if (i is DragInteraction.Start || i is DragInteraction.Stop || i is DragInteraction.Cancel)
+                lastScrollMs = System.currentTimeMillis()
+        }
     }
     // A new song starts at the top and follows along again, instead of staying stuck at the previous song's
     // final line until its first lyric happens to light up.
     LaunchedEffect(now.mediaId) {
-        userScrolled = false
+        lastScrollMs = 0L
         list.scrollToItem(0)
     }
-    LaunchedEffect(active, userScrolled) {
-        if (!LyricsAutoScroll.follows(userScrolled)) return@LaunchedEffect
+    LaunchedEffect(active, lastScrollMs) {
+        // Wait out any hand-scroll grace, then hold off until the reader's own scroll/fling has fully
+        // settled — never yank the page mid-gesture — before following the highlighted line.
+        val remaining = LyricsAutoScroll.msUntilResume(System.currentTimeMillis(), lastScrollMs)
+        if (remaining > 0) delay(remaining)
+        if (list.isScrollInProgress) snapshotFlow { list.isScrollInProgress }.first { !it }
         // Keep the current line a third of the way down; before the first line (a song's intro) sit at the top.
         if (active >= 0) list.animateScrollToItem(active, scrollOffset = -with(density) { lead.roundToPx() })
         else list.scrollToItem(0)
