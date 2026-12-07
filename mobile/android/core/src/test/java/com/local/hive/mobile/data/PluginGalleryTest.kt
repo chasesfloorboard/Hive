@@ -98,4 +98,28 @@ class PluginGalleryTest {
         val raw = """{"plugins":[{"id":"empty.js","name":"Empty","apiVersion":2,"js":"   "}]}"""
         assertTrue(PluginGallery.parse(raw, verified = false).isEmpty())
     }
+
+    @Test
+    fun bundledStoreIncludesTheDeepCutsGame() {
+        // The catalog shipped in core assets must parse, and the Deep Cuts game must come
+        // through as a verified built-in with exactly the permissions it needs.
+        val asset = sequenceOf(
+            "src/main/assets/plugin-store.json",
+            "mobile/android/core/src/main/assets/plugin-store.json",
+            "core/src/main/assets/plugin-store.json",
+        ).map { java.io.File(it) }.firstOrNull { it.exists() }
+        assertNotNull("bundled plugin-store.json not found from ${java.io.File(".").absolutePath}", asset)
+
+        val plugins = PluginGallery.parse(asset!!.readText(), verified = true)
+        val game = plugins.firstOrNull { it.id == "hive.deep-cuts" }
+        assertNotNull("Deep Cuts must be in the bundled store", game)
+        assertTrue("built-in so it seeds enabled by default", game!!.builtin)
+        assertTrue(game.verified)
+        assertEquals(2, game.apiVersion)
+        assertEquals(setOf("library.read", "ui.view", "settings"), game.permissions.toSet())
+        assertTrue("a ui.view game needs real JS", game.js.isNotBlank())
+        assertTrue("declares its settings", game.settings.map { it.id }.containsAll(listOf("prompts", "minAnswers", "assistAfter")))
+        // The visualizer is still there too.
+        assertTrue(plugins.any { it.id == PluginGallery.MONSTERCAT_ID })
+    }
 }

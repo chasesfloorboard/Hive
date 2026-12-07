@@ -67,7 +67,7 @@ import java.io.ByteArrayOutputStream
  * - Zero network access (`blockNetworkLoads = true`, `shouldInterceptRequest` refuses all URLs, strict CSP).
  * - Zero file/content URI access (`allowFileAccess = false`, `allowContentAccess = false`).
  * - Permission checks enforced for every `Hive.*` capability (`player.read`, `player.control`,
- *   `spectrum.read`, `settings`, `ui.view`).
+ *   `spectrum.read`, `library.read`, `settings`, `ui.view`).
  */
 @Composable
 fun PluginHostScreen(
@@ -82,6 +82,7 @@ fun PluginHostScreen(
     val installed by vm.plugins.installed.collectAsStateWithLifecycle()
     val entry = installed.firstOrNull { it.plugin.id == pluginId }
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val libraryTracks by vm.tracks.collectAsStateWithLifecycle()
 
     if (entry == null) {
         Box(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding()) {
@@ -151,6 +152,18 @@ fun PluginHostScreen(
             """window.__hiveDeliver && window.__hiveDeliver('playback', {"state":{"track":$trackPart,"position":$posSec,"duration":$durSec,"paused":$paused}});""",
             null,
         )
+    }
+
+    // Deliver the library (metadata + play counts) to a plugin that declared `library.read`.
+    // Only text metadata and a per-song play count cross into the sandbox — never paths or ids.
+    LaunchedEffect(webViewRef, pageReady, libraryTracks) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady || "library.read" !in plugin.permissions) return@LaunchedEffect
+        val json = withContext(Dispatchers.IO) {
+            val plays = runCatching { vm.allPlayCounts() }.getOrDefault(emptyMap())
+            com.local.hive.mobile.data.PluginLibrary.tracksJson(libraryTracks, plays)
+        }
+        wv.evaluateJavascript("window.__hiveDeliver && window.__hiveDeliver('library', $json);", null)
     }
 
     // Push settings updates into the sandboxed WebView.
@@ -395,6 +408,7 @@ $safeCss
   let currentTrack = $initialTrackJson;
   let currentState = { track: currentTrack, position: 0, duration: currentTrack ? (Number(currentTrack.duration) || 0) : 0, paused: $initialPaused };
   let latestSpectrum = [];
+  let libraryTracks = [];
   let currentSettings = $initialSettings;
   const eventListeners = new Map();
   const spectrumListeners = new Set();
@@ -415,10 +429,14 @@ $safeCss
       next: () => { need('player.control'); window.HiveNative && window.HiveNative.control('next'); },
       previous: () => { need('player.control'); window.HiveNative && window.HiveNative.control('previous'); }
     },
+    library: {
+      getTracks: () => { need('library.read'); return libraryTracks.map(t => Object.assign({}, t)); }
+    },
     events: {
       on: (name, fn) => {
         if (name === 'track-change' || name === 'playback') need('player.read');
         if (name === 'spectrum') need('spectrum.read');
+        if (name === 'library') need('library.read');
         if (!eventListeners.has(name)) eventListeners.set(name, new Set());
         eventListeners.get(name).add(fn);
         return () => eventListeners.get(name)?.delete(fn);
@@ -482,6 +500,10 @@ $safeCss
     } else if (type === 'settings') {
       currentSettings = payload || {};
       settingsListeners.forEach(fn => { try { fn(currentSettings); } catch {} });
+    } else if (type === 'library') {
+      libraryTracks = Array.isArray(payload) ? payload : [];
+      const set = eventListeners.get('library');
+      if (set) set.forEach(fn => { try { fn(libraryTracks); } catch {} });
     }
   };
 

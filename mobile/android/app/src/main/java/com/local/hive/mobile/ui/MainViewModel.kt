@@ -231,6 +231,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var searchIndex: Pair<List<Track>, List<String>>? = null
     suspend fun playStats(trackId: Long) = dao.playStats(trackId)
 
+    /** Every song's play count, keyed by track id — for plugins granted `library.read`. */
+    suspend fun allPlayCounts(): Map<Long, Int> = dao.playCounts().associate { it.trackId to it.plays }
+
     // ---- ratings ----
     val ratings: StateFlow<Map<Long, Float>> = dao.ratings().map { list -> list.associate { it.trackId to it.stars } }.state(emptyMap())
     val topRated = dao.ratedAtLeast(4f).state(emptyList())
