@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import coil3.request.allowHardware
 import com.local.hive.mobile.data.PluginStore
 import com.local.hive.mobile.playback.NowPlaying
@@ -53,6 +54,7 @@ import com.local.hive.mobile.ui.theme.Hive
 import com.local.hive.mobile.ui.theme.HiveText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -115,21 +117,7 @@ fun PluginHostScreen(
             coverDataUri = null
             return@LaunchedEffect
         }
-        coverDataUri = withContext(Dispatchers.IO) {
-            runCatching {
-                val res = coil3.SingletonImageLoader.get(context).execute(
-                    coil3.request.ImageRequest.Builder(context)
-                        .data(uri)
-                        .size(320)
-                        .allowHardware(false)
-                        .build()
-                )
-                val bm = (res.image as? coil3.BitmapImage)?.bitmap ?: return@runCatching null
-                val out = ByteArrayOutputStream()
-                bm.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            }.getOrNull()
-        }
+        coverDataUri = loadCoverDataUri(context, uri, 320)
     }
 
     // Push track updates into the sandboxed WebView once the HTML runtime finishes loading.
@@ -264,6 +252,7 @@ private fun createSandboxedWebView(
 ): WebView {
     val perms = entry.plugin.permissions.toSet()
     return WebView(context).apply {
+        val web = this
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(bgArgb)
         settings.apply {
@@ -335,11 +324,52 @@ private fun createSandboxedWebView(
                     }
                 }
             }
+
+            // Resolve a cover image for a library album/artist, as a data URI, and deliver it back
+            // keyed by [token]. Part of `library.read` — it's the user's own album art, loaded locally.
+            @JavascriptInterface
+            fun requestCover(token: String, album: String, artist: String) {
+                if ("library.read" !in perms) return
+                val tk = token.take(40)
+                val a = album.trim()
+                val ar = artist.trim()
+                vm.viewModelScope.launch {
+                    val lib = vm.tracks.value
+                    val match = lib.firstOrNull {
+                        it.albumId > 0 && it.album.equals(a, true) &&
+                            (it.displayAlbumArtist.equals(ar, true) || it.artist.equals(ar, true))
+                    }
+                        ?: lib.firstOrNull { it.albumId > 0 && it.artist.equals(ar, true) }
+                        ?: lib.firstOrNull { it.albumId > 0 && it.album.equals(a, true) }
+                    val url = match?.let { loadCoverDataUri(context, it.artworkUri, 320) }
+                    val urlJson = if (url != null) jsonQuote(url) else "null"
+                    web.post {
+                        web.evaluateJavascript(
+                            "window.__hiveDeliver && window.__hiveDeliver('cover', {\"token\":${jsonQuote(tk)},\"url\":$urlJson});",
+                            null,
+                        )
+                    }
+                }
+            }
         }, "HiveNative")
     }
 }
 
 private fun colorHex(color: Color): String = String.format("#%06X", color.toArgb() and 0xFFFFFF)
+
+/** Loads an image (by content/file Uri) into a compact base64 JPEG data URI, off the main thread. */
+private suspend fun loadCoverDataUri(context: android.content.Context, data: Any, size: Int): String? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val res = coil3.SingletonImageLoader.get(context).execute(
+                coil3.request.ImageRequest.Builder(context).data(data).size(size).allowHardware(false).build()
+            )
+            val bm = (res.image as? coil3.BitmapImage)?.bitmap ?: return@runCatching null
+            val out = ByteArrayOutputStream()
+            bm.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+    }
 
 private fun jsonQuote(s: String): String = Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(s))
 
@@ -409,6 +439,8 @@ $safeCss
   let currentState = { track: currentTrack, position: 0, duration: currentTrack ? (Number(currentTrack.duration) || 0) : 0, paused: $initialPaused };
   let latestSpectrum = [];
   let libraryTracks = [];
+  let coverSeq = 0;
+  const coverWaiters = {};
   let currentSettings = $initialSettings;
   const eventListeners = new Map();
   const spectrumListeners = new Set();
@@ -430,7 +462,17 @@ $safeCss
       previous: () => { need('player.control'); window.HiveNative && window.HiveNative.control('previous'); }
     },
     library: {
-      getTracks: () => { need('library.read'); return libraryTracks.map(t => Object.assign({}, t)); }
+      getTracks: () => { need('library.read'); return libraryTracks.map(t => Object.assign({}, t)); },
+      coverFor: (album, artist) => {
+        need('library.read');
+        return new Promise(resolve => {
+          const tk = 'c' + (coverSeq++);
+          coverWaiters[tk] = resolve;
+          try { window.HiveNative && window.HiveNative.requestCover(tk, String(album || ''), String(artist || '')); }
+          catch (e) { delete coverWaiters[tk]; resolve(null); return; }
+          setTimeout(() => { if (coverWaiters[tk]) { delete coverWaiters[tk]; resolve(null); } }, 5000);
+        });
+      }
     },
     events: {
       on: (name, fn) => {
@@ -504,6 +546,9 @@ $safeCss
       libraryTracks = Array.isArray(payload) ? payload : [];
       const set = eventListeners.get('library');
       if (set) set.forEach(fn => { try { fn(libraryTracks); } catch {} });
+    } else if (type === 'cover') {
+      const w = payload && coverWaiters[payload.token];
+      if (w) { delete coverWaiters[payload.token]; try { w(payload.url || null); } catch {} }
     }
   };
 
