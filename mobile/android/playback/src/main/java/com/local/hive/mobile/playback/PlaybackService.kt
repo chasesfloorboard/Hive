@@ -89,6 +89,8 @@ class PlaybackService : MediaLibraryService() {
     private var lastPlayingAt = 0L
     /** Set as a controller replaces the queue, so the new queue's shuffle starts from its first song. */
     private var newQueue = false
+    /** Stops a burst of self-abandoning songs (errors, or near-instant ends) racing through the queue. */
+    private val skipGuard = RapidSkipGuard()
 
     private fun shuffleFromCurrent(player: ExoPlayer) {
         val count = player.mediaItemCount
@@ -520,13 +522,25 @@ class PlaybackService : MediaLibraryService() {
                 }
                 val ytm = com.local.hive.mobile.data.wantedFrom(uri)
                 val fromPc = app.sync.isPcStream(uri) == true || uri.path == "/api/stream/song"
-                when (PlaybackRecovery.decide(
+                val action = PlaybackRecovery.decide(
                     isYtm = ytm != null,
                     isPcStream = fromPc,
                     ytmEnabled = app.youTubeMusic.enabled.value,
                     retriedYtm = retried == item.mediaId,
                     hasNext = player.hasNextMediaItem(),
-                )) {
+                )
+                // Persisted so a recurring "keeps skipping after an update" burst names its own cause in car-log.txt.
+                CarLog.note(this@PlaybackService, "playback", "error ${error.errorCodeName} on \"${item.mediaMetadata.title}\" (${uri.scheme}) at ${position}ms -> $action")
+                // A storm of failures one after another: stop on this song rather than tear through the queue.
+                if ((action == PlaybackRecovery.Action.SkipToNext || action == PlaybackRecovery.Action.DropBroken) &&
+                    skipGuard.recordSkip(System.currentTimeMillis())
+                ) {
+                    CarLog.note(this@PlaybackService, "playback", "rapid-skip guard tripped — pausing on \"${item.mediaMetadata.title}\"")
+                    skipGuard.reset()
+                    player.pause()
+                    return
+                }
+                when (action) {
                     PlaybackRecovery.Action.RetryFreshYtm -> { retried = item.mediaId; app.youTubeMusic.invalidate(ytm!!.key); retry(uri) }
                     PlaybackRecovery.Action.RetryViaYtm -> {
                         val m = item.mediaMetadata
@@ -580,10 +594,31 @@ class PlaybackService : MediaLibraryService() {
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) memory.saveCursor(player)
             }
         })
+        // Runaway-skip guard, auto-advance side: errors are counted in onPlayerError; here we catch tracks
+        // that END almost as soon as they start (reason AUTO with a tiny dwell) and stop the storm too.
+        player.addListener(object : Player.Listener {
+            private var lastChangeAt = System.currentTimeMillis()
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val now = System.currentTimeMillis()
+                val dwell = now - lastChangeAt
+                lastChangeAt = now
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && dwell < 2_000L) {
+                    CarLog.note(this@PlaybackService, "playback", "auto-advanced after only ${dwell}ms on \"${mediaItem?.mediaMetadata?.title}\"")
+                    if (skipGuard.recordSkip(now)) {
+                        CarLog.note(this@PlaybackService, "playback", "rapid-skip guard tripped on auto-advance — pausing")
+                        skipGuard.reset()
+                        player.pause()
+                    }
+                } else if (dwell >= 2_000L) skipGuard.reset()
+            }
+        })
         scope.launch {
             while (isActive) {
                 delay(5_000)
-                if (player.isPlaying) { memory.saveCursor(player); lastPodcast?.let { savePodcast(player, it) } }
+                if (player.isPlaying) {
+                    memory.saveCursor(player); lastPodcast?.let { savePodcast(player, it) }
+                    if (player.currentPosition > 3_000) skipGuard.reset() // a song genuinely playing clears the run
+                }
             }
         }
         // The curve follows the settings, and for "Auto-Select by Genre" the playing song's genre.
