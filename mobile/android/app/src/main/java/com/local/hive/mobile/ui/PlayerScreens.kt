@@ -71,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -140,6 +141,7 @@ import dev.chrisbanes.haze.hazeEffect
 import com.local.hive.mobile.ui.theme.LocalHiveHaze
 import com.local.hive.mobile.ui.theme.mix
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.conflate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.lerp as lerpDp
@@ -190,6 +192,22 @@ fun PlayerSheet(
     var dragStart by remember { mutableFloatStateOf(0f) }
     var settleMs by remember { mutableStateOf<Int?>(null) }
     var artTarget by remember { mutableStateOf<Rect?>(null) }
+    // True only while a finger is dragging the cover sideways — so the pan and the peeking neighbour
+    // covers answer the drag, not the button-skip slide that also animates [swipe].
+    var coverDragging by remember { mutableStateOf(false) }
+    // The drag pans the audio left/right; release recentres it. Sent only when it moves enough to matter,
+    // so a fast drag doesn't flood the session with commands.
+    LaunchedEffect(Unit) {
+        var lastSent = Float.NaN
+        snapshotFlow { if (coverDragging) CoverSwipe.balance(swipe.value, artTarget?.width ?: 0f) else 0f }
+            .conflate()
+            .collect { target ->
+                if (lastSent.isNaN() || abs(target - lastSent) > 0.02f || (target == 0f && lastSent != 0f)) {
+                    lastSent = target
+                    vm.player.setBalance(target)
+                }
+            }
+    }
     // A song changed by the buttons (or anything but a swipe) slides its cover in from the side it
     // comes from, as a swipe does; a swipe already animates itself, so it's left alone.
     val screenPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
@@ -330,6 +348,7 @@ fun PlayerSheet(
                         onOpenArtist = onOpenArtist,
                         onToast = onToast,
                         onArtPlaced = { artTarget = it },
+                        onCoverDrag = { coverDragging = it },
                     )
                 }
                 if (p < 0.3f) {
@@ -378,6 +397,29 @@ fun PlayerSheet(
                 animationSpec = tween(600),
                 label = "coverGlow"
             )
+            // While a finger drags the cover, the neighbour songs peek in from the side it's heading
+            // toward: the next song from the right, the previous from the left, each one cover-width
+            // out so they sit flush off-screen at rest and slide in with the drag.
+            if (coverDragging) {
+                val gap = with(density) { 16.dp.toPx() }
+                val peekCorner = RoundedCornerShape(lerpDp(8.dp, 18.dp, eased))
+                @Composable fun Peek(uri: String?, slot: Int) {
+                    if (uri == null) return
+                    Artwork(
+                        uri,
+                        Modifier
+                            .offset { IntOffset((r.left + swipe.value * p + slot * (r.width + gap)).roundToInt(), r.top.roundToInt()) }
+                            .requiredSize(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+                            .graphicsLayer { alpha = (abs(swipe.value) / (r.width * 0.5f)).coerceIn(0f, 1f) },
+                        peekCorner,
+                        if (now.isLive) Icons.Rounded.Radio else Icons.Rounded.MusicNote,
+                        elevation = lerpDp(0.dp, 24.dp, eased),
+                        highQuality = true,
+                    )
+                }
+                Peek(now.nextArtworkUri, 1)      // to the right of the cover: revealed by a left drag
+                Peek(now.previousArtworkUri, -1) // to the left: revealed by a right drag
+            }
             Artwork(
                 frame.current,
                 Modifier
@@ -496,15 +538,17 @@ private fun Playbar(vm: MainViewModel, now: NowPlaying, showArt: Boolean, modifi
  * flick) and comes back in from the other side with the new song, or springs
  * back.
  */
-internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coroutines.CoroutineScope, onNext: () -> Unit, onPrevious: () -> Unit): Modifier = composed {
+internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coroutines.CoroutineScope, onNext: () -> Unit, onPrevious: () -> Unit, onActive: (Boolean) -> Unit = {}): Modifier = composed {
     val next by rememberUpdatedState(onNext)
     val previous by rememberUpdatedState(onPrevious)
+    val active by rememberUpdatedState(onActive)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     pointerInput(Unit) {
         val tracker = VelocityTracker()
         detectHorizontalDragGestures(
-            onDragStart = { tracker.resetTracking(); scope.launch { shift.stop() } },
+            onDragStart = { tracker.resetTracking(); active(true); scope.launch { shift.stop() } },
             onDragEnd = {
+                active(false)
                 val v = tracker.calculateVelocity().x
                 val w = size.width.toFloat()
                 val go = when {
@@ -521,7 +565,7 @@ internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coro
                     shift.animateTo(0f, tween(Motion.SWAP_MS, easing = Motion.Open))
                 }
             },
-            onDragCancel = { scope.launch { shift.animateTo(0f) } },
+            onDragCancel = { active(false); scope.launch { shift.animateTo(0f) } },
         ) { change, dx ->
             change.consume()
             tracker.addPosition(change.uptimeMillis, change.position)
@@ -558,6 +602,7 @@ private fun FullPlayerContent(
     onOpenSettings: () -> Unit = {},
     onToast: (String) -> Unit,
     onArtPlaced: (Rect) -> Unit,
+    onCoverDrag: (Boolean) -> Unit = {},
 ) {
     val c = Hive.colors
     val themeName by vm.themeName.collectAsStateWithLifecycle()
@@ -714,7 +759,7 @@ private fun FullPlayerContent(
                             .size(size)
                             .onGloballyPositioned { co -> onArtPlaced(Rect(co.localToRoot(Offset.Zero), co.localToRoot(Offset(co.size.width.toFloat(), co.size.height.toFloat())))) }
                             // Swipe the cover to change songs; tap it for the lyrics; hold it to view and save it.
-                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
+                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() }, onActive = onCoverDrag)
                                 .pointerInput(now.isLive, nowArt) {
                                     detectTapGestures(
                                         onTap = { if (!now.isLive) onOpenLyrics() },

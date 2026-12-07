@@ -210,6 +210,17 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
     fun wentBack(): Boolean = System.currentTimeMillis() - lastSkipBackAt < 4_000
     private var lastSkipBackAt = 0L
 
+    /**
+     * Stereo balance for the sideways Now Playing cover drag: -1 (left) .. 0 (centre) .. 1 (right).
+     * Fire-and-forget each drag frame; never queued (an un-connected player has nothing to pan), and
+     * dropped unless the session still offers the command, so only Hive's own UI can pan.
+     */
+    fun setBalance(value: Float) {
+        val c = controller ?: return
+        if (c.isSessionCommandAvailable(HIVE_BALANCE))
+            c.sendCustomCommand(HIVE_BALANCE, android.os.Bundle().apply { putFloat("value", value.coerceIn(-1f, 1f)) })
+    }
+
     /** Moves through the playing song by [deltaMs] (holding Previous or Next). */
     fun seekBy(deltaMs: Long) = withController { c ->
         val end = c.duration.takeIf { it > 0 } ?: return@withController

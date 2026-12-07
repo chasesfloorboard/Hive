@@ -165,7 +165,8 @@ class PlaybackService : MediaLibraryService() {
         // sink gets its own cap instance; the equaliser then configures at the capped rate.
         fun renderers(processor: EqualiserProcessor) = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor())).build()
+                // BalanceProcessor sits last so the stereo pan from a cover swipe doesn't skew the visualiser's reading.
+                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor(), BalanceProcessor())).build()
         }
         val musicAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         // Plays once a second is buffered (not ExoPlayer's 2.5): streamed songs start sooner, files are instant anyway.
@@ -677,7 +678,8 @@ class PlaybackService : MediaLibraryService() {
                         // HIVE_PLAY_NEXT rewrites the queue and stays strictly restricted to Hive's own UI.
                         .apply {
                             if (SessionCommandPolicy.canLove(session, controller, this@PlaybackService.packageName)) add(CMD_LOVE)
-                            if (SessionCommandPolicy.canMutateQueue(controller.packageName, this@PlaybackService.packageName)) add(HIVE_PLAY_NEXT)
+                            // HIVE_BALANCE (cover-swipe stereo pan) is Hive's own UI only, like the queue commands.
+                            if (SessionCommandPolicy.canMutateQueue(controller.packageName, this@PlaybackService.packageName)) { add(HIVE_PLAY_NEXT); add(HIVE_BALANCE) }
                         }
                         .build())
                     .build()
@@ -702,6 +704,11 @@ class PlaybackService : MediaLibraryService() {
                     HIVE_PLAY_NEXT.customAction -> {
                         if (!ownUi) return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
                         placeNext(player, args.getInt("count"), args.getString("first").orEmpty())
+                    }
+                    // A sideways drag on the Now Playing cover pans the audio; 0 recentres on release.
+                    HIVE_BALANCE.customAction -> {
+                        if (!ownUi) return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
+                        BalanceProcessor.balance = args.getFloat("value", 0f)
                     }
                     CMD_REPEAT.customAction -> player.repeatMode = when (player.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
                 }
@@ -1143,6 +1150,9 @@ val HIVE_SKIP = androidx.media3.session.SessionCommand("hive.skip", android.os.B
 
 /** Songs just added at the end of the queue to play next (see PlaybackService.placeNext). */
 val HIVE_PLAY_NEXT = androidx.media3.session.SessionCommand("hive.playNext", android.os.Bundle.EMPTY)
+
+/** Stereo balance for the Now Playing cover swipe: a float "value" in [-1, 1] (see PlayerConnection.setBalance). */
+val HIVE_BALANCE = androidx.media3.session.SessionCommand("hive.balance", android.os.Bundle.EMPTY)
 
 /** The playing song's notification channel (no icon badge). */
 const val PLAYBACK_CHANNEL = "hive-playback"
