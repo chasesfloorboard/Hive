@@ -115,16 +115,13 @@ fun LyricsScreen(vm: MainViewModel, onClose: () -> Unit) {
  * unit-tested rather than left to a Compose effect.
  */
 object LyricsAutoScroll {
-    /** How long after the reader lifts their finger before auto-scroll takes over again. */
-    const val GRACE_MS = 5_000L
-
-    /** The instant auto-scroll may resume. A finger on the lyrics ([dragging]) holds it off entirely; lifting
-     *  off starts the [GRACE_MS] countdown from [releasedAtMs]. */
-    fun pausedUntil(dragging: Boolean, releasedAtMs: Long): Long =
-        if (dragging) Long.MAX_VALUE else releasedAtMs + GRACE_MS
-
-    /** Whether the view should follow the current line now, given the pause set by [pausedUntil]. */
-    fun shouldFollow(nowMs: Long, pausedUntilMs: Long): Boolean = nowMs >= pausedUntilMs
+    /**
+     * Whether the view should follow the current line. It follows until the reader scrolls the lyrics
+     * by hand ([userScrolled]); from then on it stays where they left it, so reading is never yanked
+     * back. Following resumes when the lyrics are reopened (a fresh view) or the song changes — both
+     * clear [userScrolled].
+     */
+    fun follows(userScrolled: Boolean): Boolean = !userScrolled
 }
 
 /**
@@ -163,25 +160,23 @@ fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {
     val list = rememberLazyListState()
     val density = LocalDensity.current
     val lead = if (compact) 90.dp else 220.dp
-    // While the reader drags the lyrics by hand, auto-scroll steps aside and only resumes a short grace
-    // period after they let go — so following the current line never yanks the page back as they read.
-    var autoScrollPausedUntil by remember { mutableLongStateOf(0L) }
+    // The view follows the current line until the reader scrolls the lyrics by hand; from then on it
+    // stays put so reading is never yanked back. Reopening the lyrics (a fresh view) or a new song
+    // clears this and following takes over again.
+    var userScrolled by remember { mutableStateOf(false) }
     LaunchedEffect(list) {
-        list.interactionSource.interactions.collect { i ->
-            when (i) {
-                is DragInteraction.Start -> autoScrollPausedUntil = LyricsAutoScroll.pausedUntil(dragging = true, releasedAtMs = 0L)
-                is DragInteraction.Stop, is DragInteraction.Cancel -> autoScrollPausedUntil = LyricsAutoScroll.pausedUntil(dragging = false, releasedAtMs = System.currentTimeMillis())
-            }
-        }
+        // Only a finger on the list emits a DragInteraction — our own animateScrollToItem never does —
+        // so this fires exactly when the reader starts moving the lyrics themselves.
+        list.interactionSource.interactions.collect { i -> if (i is DragInteraction.Start) userScrolled = true }
     }
     // A new song starts at the top and follows along again, instead of staying stuck at the previous song's
     // final line until its first lyric happens to light up.
     LaunchedEffect(now.mediaId) {
-        autoScrollPausedUntil = 0L
+        userScrolled = false
         list.scrollToItem(0)
     }
-    LaunchedEffect(active) {
-        if (!LyricsAutoScroll.shouldFollow(System.currentTimeMillis(), autoScrollPausedUntil)) return@LaunchedEffect
+    LaunchedEffect(active, userScrolled) {
+        if (!LyricsAutoScroll.follows(userScrolled)) return@LaunchedEffect
         // Keep the current line a third of the way down; before the first line (a song's intro) sit at the top.
         if (active >= 0) list.animateScrollToItem(active, scrollOffset = -with(density) { lead.roundToPx() })
         else list.scrollToItem(0)
