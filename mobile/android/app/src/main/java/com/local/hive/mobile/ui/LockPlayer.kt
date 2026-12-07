@@ -151,7 +151,7 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
                             frame.current,
                             Modifier.fillMaxWidth(0.95f).aspectRatio(1f)
                                 .graphicsLayer { alpha = coverShown }
-                                .songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
+                                .songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() }, onPan = { vm.player.setBalance(it) })
                                 .pointerInput(Unit) { detectTapGestures { showLyrics = true } }
                                 .graphicsLayer { translationX = swipe.value; alpha = 1f - (abs(swipe.value) / size.width).coerceIn(0f, 0.9f) },
                             HiveShape.art, Icons.Rounded.MusicNote, glow = animatedGlow, elevation = 34.dp * (coverShown * coverShown * coverShown),

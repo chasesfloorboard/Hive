@@ -71,7 +71,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -141,7 +140,6 @@ import dev.chrisbanes.haze.hazeEffect
 import com.local.hive.mobile.ui.theme.LocalHiveHaze
 import com.local.hive.mobile.ui.theme.mix
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.conflate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.lerp as lerpDp
@@ -195,19 +193,6 @@ fun PlayerSheet(
     // True only while a finger is dragging the cover sideways — so the pan and the peeking neighbour
     // covers answer the drag, not the button-skip slide that also animates [swipe].
     var coverDragging by remember { mutableStateOf(false) }
-    // The drag pans the audio left/right; release recentres it. Sent only when it moves enough to matter,
-    // so a fast drag doesn't flood the session with commands.
-    LaunchedEffect(Unit) {
-        var lastSent = Float.NaN
-        snapshotFlow { if (coverDragging) CoverSwipe.balance(swipe.value, artTarget?.width ?: 0f) else 0f }
-            .conflate()
-            .collect { target ->
-                if (lastSent.isNaN() || abs(target - lastSent) > 0.02f || (target == 0f && lastSent != 0f)) {
-                    lastSent = target
-                    vm.player.setBalance(target)
-                }
-            }
-    }
     // A song changed by the buttons (or anything but a swipe) slides its cover in from the side it
     // comes from, as a swipe does; a swipe already animates itself, so it's left alone.
     val screenPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
@@ -538,22 +523,27 @@ private fun Playbar(vm: MainViewModel, now: NowPlaying, showArt: Boolean, modifi
  * flick) and comes back in from the other side with the new song, or springs
  * back.
  */
-internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coroutines.CoroutineScope, onNext: () -> Unit, onPrevious: () -> Unit, onActive: (Boolean) -> Unit = {}): Modifier = composed {
+internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coroutines.CoroutineScope, onNext: () -> Unit, onPrevious: () -> Unit, onActive: (Boolean) -> Unit = {}, onPan: (Float) -> Unit = {}): Modifier = composed {
     val next by rememberUpdatedState(onNext)
     val previous by rememberUpdatedState(onPrevious)
     val active by rememberUpdatedState(onActive)
+    // Panning the audio and skipping the song share this one sideways drag: the drag pans (and the
+    // neighbour cover peeks), and only a flick or a drag past [CoverSwipe.SKIP_FRACTION] of the width
+    // commits the skip — a shorter drag pans and springs back, recentring the sound.
+    val pan by rememberUpdatedState(onPan)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     pointerInput(Unit) {
         val tracker = VelocityTracker()
+        var lastPan = Float.NaN
         detectHorizontalDragGestures(
-            onDragStart = { tracker.resetTracking(); active(true); scope.launch { shift.stop() } },
+            onDragStart = { tracker.resetTracking(); lastPan = Float.NaN; active(true); scope.launch { shift.stop() } },
             onDragEnd = {
-                active(false)
+                active(false); pan(0f); lastPan = Float.NaN
                 val v = tracker.calculateVelocity().x
                 val w = size.width.toFloat()
                 val go = when {
-                    shift.value < -w / 3 || v < -1_200f -> -1
-                    shift.value > w / 3 || v > 1_200f -> 1
+                    shift.value < -w * CoverSwipe.SKIP_FRACTION || v < -1_200f -> -1
+                    shift.value > w * CoverSwipe.SKIP_FRACTION || v > 1_200f -> 1
                     else -> 0
                 }
                 scope.launch {
@@ -565,11 +555,16 @@ internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coro
                     shift.animateTo(0f, tween(Motion.SWAP_MS, easing = Motion.Open))
                 }
             },
-            onDragCancel = { active(false); scope.launch { shift.animateTo(0f) } },
+            onDragCancel = { active(false); pan(0f); lastPan = Float.NaN; scope.launch { shift.animateTo(0f) } },
         ) { change, dx ->
             change.consume()
             tracker.addPosition(change.uptimeMillis, change.position)
-            scope.launch { shift.snapTo(shift.value + dx) }
+            val at = shift.value + dx
+            scope.launch { shift.snapTo(at) }
+            // Pan the sound to follow the cover, sent only when it moves enough to matter so a fast drag
+            // doesn't flood the session with commands.
+            val b = CoverSwipe.balance(at, size.width.toFloat())
+            if (lastPan.isNaN() || abs(b - lastPan) > 0.02f || (b == 0f && lastPan != 0f)) { lastPan = b; pan(b) }
         }
     }
 }
@@ -759,7 +754,7 @@ private fun FullPlayerContent(
                             .size(size)
                             .onGloballyPositioned { co -> onArtPlaced(Rect(co.localToRoot(Offset.Zero), co.localToRoot(Offset(co.size.width.toFloat(), co.size.height.toFloat())))) }
                             // Swipe the cover to change songs; tap it for the lyrics; hold it to view and save it.
-                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() }, onActive = onCoverDrag)
+                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() }, onActive = onCoverDrag, onPan = { vm.player.setBalance(it) })
                                 .pointerInput(now.isLive, nowArt) {
                                     detectTapGestures(
                                         onTap = { if (!now.isLive) onOpenLyrics() },

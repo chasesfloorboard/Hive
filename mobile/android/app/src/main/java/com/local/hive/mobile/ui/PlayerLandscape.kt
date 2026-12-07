@@ -108,7 +108,7 @@ internal fun FullPlayerLandscapeContent(
                                 )
                             )
                         }
-                        .songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
+                        .songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() }, onPan = { vm.player.setBalance(it) })
                         .pointerInput(now.isLive, nowArt) {
                             detectTapGestures(
                                 onTap = { if (!now.isLive) onOpenLyrics() },

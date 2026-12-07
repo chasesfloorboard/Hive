@@ -7,11 +7,22 @@ package com.local.hive.mobile.ui
  */
 object CoverSwipe {
     /**
-     * Stereo balance for a sideways drag: the fraction of a cover width moved, clamped to [-1, 1].
-     * Dragging right (positive) pans right, left pans left, so the sound follows the cover.
+     * How far a slow drag must travel, as a fraction of the cover's width, before letting go skips the
+     * song. Below this the drag only pans and springs back; a flick skips at any distance. Panning and
+     * skipping share one sideways motion, so this is what keeps a pan from turning into a skip.
      */
-    fun balance(swipePx: Float, coverWidthPx: Float): Float =
-        if (coverWidthPx <= 0f) 0f else (swipePx / coverWidthPx).coerceIn(-1f, 1f)
+    const val SKIP_FRACTION = 0.6f
+
+    /**
+     * Stereo balance for a sideways drag, clamped to [-1, 1]. Full hard-left/right is reached exactly at
+     * the skip-commit distance ([SKIP_FRACTION] of a cover width), so the whole pan range is usable
+     * before a drag would skip. Dragging right (positive) pans right, left pans left: the sound follows
+     * the cover.
+     */
+    fun balance(swipePx: Float, coverWidthPx: Float): Float {
+        val span = coverWidthPx * SKIP_FRACTION
+        return if (span <= 0f) 0f else (swipePx / span).coerceIn(-1f, 1f)
+    }
 
     /**
      * The cover peeking in beside the dragged one, or null when it isn't dragged far enough to reveal

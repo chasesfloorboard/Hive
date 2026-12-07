@@ -27,16 +27,22 @@ class BalanceProcessor : BaseAudioProcessor() {
         when {
             // Centred (or close enough that neither side is touched): a straight copy, no per-sample work.
             leftGain == 1f && rightGain == 1f -> out.put(inputBuffer)
-            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ->
-                while (inputBuffer.hasRemaining()) {
+            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT -> {
+                // A frame is two 16-bit samples (4 bytes); only ever take whole frames so a short/odd
+                // input can never underflow and surface as a playback error that skips the song.
+                while (inputBuffer.remaining() >= 4) {
                     out.putShort((inputBuffer.short * leftGain).toInt().coerceIn(-32768, 32767).toShort())
                     out.putShort((inputBuffer.short * rightGain).toInt().coerceIn(-32768, 32767).toShort())
                 }
-            else -> // ENCODING_PCM_FLOAT
-                while (inputBuffer.hasRemaining()) {
+                while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+            }
+            else -> { // ENCODING_PCM_FLOAT: a frame is two 32-bit floats (8 bytes).
+                while (inputBuffer.remaining() >= 8) {
                     out.putFloat(inputBuffer.float * leftGain)
                     out.putFloat(inputBuffer.float * rightGain)
                 }
+                while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+            }
         }
         out.flip()
     }

@@ -11,14 +11,19 @@ class CoverSwipeTest {
     }
 
     @Test fun theSoundFollowsTheCover() {
-        // Dragging right pans right (positive), left pans left (negative).
-        assertEquals(0.5f, CoverSwipe.balance(250f, 500f), 1e-6f)
-        assertEquals(-0.5f, CoverSwipe.balance(-250f, 500f), 1e-6f)
+        // Dragging right pans right (positive), left pans left (negative); full pan at the skip-commit
+        // distance, half the pan at half that distance.
+        val cover = 500f
+        val commit = cover * CoverSwipe.SKIP_FRACTION
+        assertEquals(1f, CoverSwipe.balance(commit, cover), 1e-6f)
+        assertEquals(-1f, CoverSwipe.balance(-commit, cover), 1e-6f)
+        assertEquals(0.5f, CoverSwipe.balance(commit / 2f, cover), 1e-6f)
+        assertEquals(-0.5f, CoverSwipe.balance(-commit / 2f, cover), 1e-6f)
     }
 
-    @Test fun panIsClampedToOneCoverWidth() {
-        assertEquals(1f, CoverSwipe.balance(900f, 500f), 0f)
-        assertEquals(-1f, CoverSwipe.balance(-900f, 500f), 0f)
+    @Test fun panIsClampedBeyondFull() {
+        assertEquals(1f, CoverSwipe.balance(5000f, 500f), 0f)
+        assertEquals(-1f, CoverSwipe.balance(-5000f, 500f), 0f)
     }
 
     @Test fun aZeroWidthCoverNeverDividesByIt() {
