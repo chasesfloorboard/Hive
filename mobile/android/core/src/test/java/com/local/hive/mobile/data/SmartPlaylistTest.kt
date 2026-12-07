@@ -39,6 +39,28 @@ class SmartPlaylistTest {
         assertEquals(listOf(3L), pick(SmartRule(SmartField.Favorite, SmartOp.Yes), loved = setOf(3L)))
     }
 
+    @Test fun groupsMixAndWithOr() {
+        // "Artist 1 OR 3" (either) AND "Lossless yes" — only track 1 and 3 are lossless, both match the artist OR.
+        val artist1or3 = SmartGroup(listOf(SmartRule(SmartField.Artist, SmartOp.Is, "Artist 1"), SmartRule(SmartField.Artist, SmartOp.Is, "Artist 3")), matchAll = false)
+        val lossless = SmartGroup(listOf(SmartRule(SmartField.Lossless, SmartOp.Yes)), matchAll = true)
+        val p = SmartPlaylist(1, "x", sort = SmartSort.Title, groups = listOf(artist1or3, lossless), matchAllGroups = true)
+        assertEquals(listOf(1L, 3L), p.select(lib, emptyMap(), emptyMap(), emptySet(), now).map { it.id })
+
+        // The "5 star OR loved" shape the user asked for: Year>=2010 AND (rating>=5 OR loved).
+        val recent = SmartGroup(listOf(SmartRule(SmartField.Year, SmartOp.AtLeast, "2010")), matchAll = true)
+        val starOrLoved = SmartGroup(listOf(SmartRule(SmartField.Rating, SmartOp.AtLeast, "5"), SmartRule(SmartField.Favorite, SmartOp.Yes)), matchAll = false)
+        val q = SmartPlaylist(2, "y", sort = SmartSort.Title, groups = listOf(recent, starOrLoved), matchAllGroups = true)
+        // Track 1 (2019) is loved; track 3 (2021) is neither → only 1. Track 2 (2005) fails the year group.
+        assertEquals(listOf(1L), q.select(lib, emptyMap(), mapOf(3L to 3f), setOf(1L), now).map { it.id })
+    }
+
+    @Test fun legacyFlatRulesStillSelectAndCount() {
+        // A playlist saved before grouping (only `rules`/`matchAll`) must behave exactly as before.
+        val legacy = SmartPlaylist(1, "x", rules = listOf(SmartRule(SmartField.Genre, SmartOp.Contains, "house")), matchAll = true, sort = SmartSort.Album)
+        assertEquals(listOf(1L, 2L), legacy.select(lib, emptyMap(), emptyMap(), emptySet(), now).map { it.id })
+        assertEquals(1, legacy.ruleCount)
+    }
+
     @Test fun sortAndLimit() {
         assertEquals(listOf(3L, 1L), pick(sort = SmartSort.Newest, limit = 2))
         assertEquals(listOf(2L, 4L), pick(sort = SmartSort.MostPlayed, limit = 2, plays = mapOf(2L to 9, 4L to 3)))

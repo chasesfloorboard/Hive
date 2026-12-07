@@ -38,17 +38,36 @@ enum class SmartOp(val label: String) {
 @Serializable
 enum class SmartSort(val label: String) { Title("Title"), Artist("Artist"), Album("Album"), Newest("Newest first"), RecentlyAdded("Recently added"), MostPlayed("Most played"), TopRated("Top rated"), Random("Shuffled") }
 
+/**
+ * A group of rules combined by [matchAll] (all of them, or any of them). Grouping is what lets a
+ * playlist mix AND and OR — e.g. "Artist is Yeat" AND ("Rating is 5" OR "Favorite yes"): one group
+ * for the artist, a second "any" group for the 5-star-or-loved part, joined by [SmartPlaylist.matchAllGroups].
+ */
+@Serializable
+data class SmartGroup(val rules: List<SmartRule>, val matchAll: Boolean = true)
+
 /** A playlist that fills itself from the library by its rules, as Hive's smart playlists do. */
 @Serializable
 data class SmartPlaylist(
     val id: Long,
     val name: String,
-    val rules: List<SmartRule>,
+    /** Legacy flat rules (pre-grouping). Still read and selected on; new playlists use [groups]. */
+    val rules: List<SmartRule> = emptyList(),
     val matchAll: Boolean = true,
     val sort: SmartSort = SmartSort.Artist,
     /** At most this many songs; 0 for all. */
     val limit: Int = 0,
+    /** Grouped rules (AND/OR nesting). When empty, the legacy flat [rules] are used as one group. */
+    val groups: List<SmartGroup> = emptyList(),
+    /** Whether a track must match all groups (AND) or any group (OR). */
+    val matchAllGroups: Boolean = true,
 ) {
+    /** The groups to actually select on: the real [groups], or the legacy flat rules wrapped as one group. */
+    fun effectiveGroups(): List<SmartGroup> = if (groups.isNotEmpty()) groups else listOf(SmartGroup(rules, matchAll))
+
+    /** Total number of rules across every group — for the "N rules" subtitle. */
+    val ruleCount: Int get() = effectiveGroups().sumOf { it.rules.size }
+
     /** What it holds now. [plays] and [ratings] by track id; [now] for the "Added" rules. */
     fun select(tracks: List<Track>, plays: Map<Long, Int>, ratings: Map<Long, Float>, loved: Set<Long>, now: Long = System.currentTimeMillis()): List<Track> {
         fun test(t: Track, r: SmartRule): Boolean {
@@ -86,7 +105,17 @@ data class SmartPlaylist(
                 SmartField.Lossless -> flag(t.fileName.substringAfterLast('.', "").lowercase() in LOSSLESS)
             }
         }
-        val picked = tracks.filter { t -> if (rules.isEmpty()) true else if (matchAll) rules.all { test(t, it) } else rules.any { test(t, it) } }
+        fun groupMatches(t: Track, g: SmartGroup): Boolean =
+            if (g.rules.isEmpty()) true else if (g.matchAll) g.rules.all { test(t, it) } else g.rules.any { test(t, it) }
+        val groupsEff = effectiveGroups()
+        val anyRules = groupsEff.any { it.rules.isNotEmpty() }
+        val picked = tracks.filter { t ->
+            when {
+                !anyRules -> true
+                matchAllGroups -> groupsEff.all { groupMatches(t, it) }
+                else -> groupsEff.any { it.rules.isNotEmpty() && groupMatches(t, it) }
+            }
+        }
         val sorted = when (sort) {
             SmartSort.Title -> picked.sortedBy { it.title.lowercase() }
             SmartSort.Artist -> picked.sortedWith(compareBy({ it.displayAlbumArtist.lowercase() }, { it.album.lowercase() }, { it.discNumber }, { it.trackNumber }))

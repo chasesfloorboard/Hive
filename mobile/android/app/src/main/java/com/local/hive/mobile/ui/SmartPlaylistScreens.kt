@@ -64,21 +64,35 @@ fun SmartPlaylistScreen(vm: MainViewModel, id: Long, actions: TrackActions, bott
     }
 }
 
+/** A group of rules while it's being edited: its rules and its all/any choice, both observable. */
+private class GroupDraft(rules: List<SmartRule>, matchAll: Boolean) {
+    val rules = mutableStateListOf<SmartRule>().apply { addAll(rules) }
+    var matchAll by mutableStateOf(matchAll)
+}
+
 /**
- * Making or changing a smart playlist: rules such as "Genre contains house"
- * and "Added in the last 30 days", all or any of them, a sort and a limit.
- * How many songs match shows as the rules change.
+ * Making or changing a smart playlist: groups of rules (each all or any of its rules), the groups
+ * joined by all or any, plus a sort and a limit. Grouping is what lets a playlist mix AND and OR —
+ * e.g. "Artist is Yeat" AND ("Rating is 5" OR "Favorite yes"). How many songs match shows live.
  */
 @Composable
 fun SmartPlaylistDialog(vm: MainViewModel, existing: SmartPlaylist?, onDismiss: () -> Unit, onSaved: (Long) -> Unit) {
     val c = Hive.colors
     var name by remember { mutableStateOf(existing?.name ?: "") }
-    val rules = remember { mutableStateListOf<SmartRule>().apply { addAll(existing?.rules ?: listOf(SmartRule(SmartField.Genre, SmartOp.Contains, ""))) } }
-    var matchAll by remember { mutableStateOf(existing?.matchAll ?: true) }
+    val groups = remember {
+        val src = existing?.effectiveGroups()?.takeIf { gs -> gs.any { it.rules.isNotEmpty() } }
+            ?: listOf(com.local.hive.mobile.data.SmartGroup(listOf(SmartRule(SmartField.Artist, SmartOp.Is, "")), matchAll = true))
+        mutableStateListOf<GroupDraft>().apply { addAll(src.map { GroupDraft(it.rules, it.matchAll) }) }
+    }
+    var matchAllGroups by remember { mutableStateOf(existing?.matchAllGroups ?: true) }
     var sort by remember { mutableStateOf(existing?.sort ?: SmartSort.Artist) }
     var limit by remember { mutableStateOf(existing?.limit?.takeIf { it > 0 }?.toString() ?: "") }
     val id = remember { existing?.id ?: System.currentTimeMillis() }
-    val draft = SmartPlaylist(id, name.trim(), rules.toList(), matchAll, sort, limit.toIntOrNull() ?: 0)
+    val draft = SmartPlaylist(
+        id, name.trim(), sort = sort, limit = limit.toIntOrNull() ?: 0,
+        groups = groups.map { com.local.hive.mobile.data.SmartGroup(it.rules.toList(), it.matchAll) },
+        matchAllGroups = matchAllGroups,
+    )
 
     // How many songs the rules pick, worked out as they change.
     val library by vm.tracks.collectAsStateWithLifecycle()
@@ -89,12 +103,13 @@ fun SmartPlaylistDialog(vm: MainViewModel, existing: SmartPlaylist?, onDismiss: 
     HiveDialog(onDismiss, wide = true, spacing = 10.dp) {
         Text(if (existing == null) "New smart playlist" else "Edit smart playlist", style = HiveText.year, color = c.text)
         HiveField(name, { name = it }, "Name", capitalization = KeyboardCapitalization.Sentences)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Songs that match", style = HiveText.body, color = c.text, modifier = Modifier.weight(1f))
-            HiveToggle(listOf("All rules", "Any rule"), if (matchAll) 0 else 1, { matchAll = it == 0 })
+        if (groups.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Match", style = HiveText.body, color = c.text, modifier = Modifier.weight(1f))
+            HiveToggle(listOf("All groups", "Any group"), if (matchAllGroups) 0 else 1, { matchAllGroups = it == 0 })
         }
-        rules.forEachIndexed { i, rule -> RuleRow(rule, onChange = { rules[i] = it }, onRemove = if (rules.size > 1) ({ rules.removeAt(i) }) else null) }
-        Text("Add a rule", style = HiveText.rowStrong, color = c.accent, modifier = Modifier.clip(HiveShape.pill).clickable { rules += SmartRule(SmartField.Artist, SmartOp.Contains, "") }.padding(vertical = 8.dp, horizontal = 4.dp))
+        groups.forEachIndexed { gi, group -> GroupCard(group, showRemove = groups.size > 1, onRemove = { groups.removeAt(gi) }) }
+        Text("Add group (OR…)", style = HiveText.rowStrong, color = c.accent, modifier = Modifier.clip(HiveShape.pill)
+            .clickable { groups += GroupDraft(listOf(SmartRule(SmartField.Favorite, SmartOp.Yes)), matchAll = false) }.padding(vertical = 8.dp, horizontal = 4.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Picker("Sort", sort.label, SmartSort.entries.map { it.label }, Modifier.weight(1f)) { sort = SmartSort.entries[it] }
             HiveField(limit, { limit = it.filter(Char::isDigit).take(5) }, "Limit", Modifier.width(130.dp), type = KeyboardType.Number)
@@ -105,6 +120,23 @@ fun SmartPlaylistDialog(vm: MainViewModel, existing: SmartPlaylist?, onDismiss: 
             Box(Modifier.width(8.dp))
             HiveButton("Save", primary = true, enabled = name.isNotBlank()) { vm.saveSmartPlaylist(draft); onSaved(draft.id) }
         }
+    }
+}
+
+/** One group: its all/any toggle, its rules, an "Add rule", and (when more than one group) a remove. */
+@Composable
+private fun GroupCard(group: GroupDraft, showRemove: Boolean, onRemove: () -> Unit) {
+    val c = Hive.colors
+    Column(Modifier.fillMaxWidth().clip(HiveShape.row).background(mix(c.accent, c.panelStrong, 0.02f)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HiveToggle(listOf("All rules", "Any rule"), if (group.matchAll) 0 else 1, { group.matchAll = it == 0 }, Modifier.weight(1f))
+            if (showRemove) Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Delete, "Remove group", tint = c.textDim, modifier = Modifier.size(18.dp))
+            }
+        }
+        group.rules.forEachIndexed { i, rule -> RuleRow(rule, onChange = { group.rules[i] = it }, onRemove = if (group.rules.size > 1) ({ group.rules.removeAt(i) }) else null) }
+        Text("Add rule", style = HiveText.rowStrong, color = c.accent, modifier = Modifier.clip(HiveShape.pill)
+            .clickable { group.rules += SmartRule(SmartField.Artist, SmartOp.Contains, "") }.padding(vertical = 6.dp, horizontal = 4.dp))
     }
 }
 

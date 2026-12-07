@@ -143,7 +143,9 @@ fun QueueList(
     val picking = picked.isNotEmpty()
     androidx.activity.compose.BackHandler(enabled = picking) { picked = emptySet() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    fun indicesOf(set: Set<String>) = set.mapNotNull { k -> keys.indexOf(k).takeIf { it >= 0 } }
+    // Key -> queue index, built once (keys are unique), so removing a big selection is O(n), not O(n²).
+    val keyIndex = remember(keys) { HashMap<String, Int>(keys.size).apply { keys.forEachIndexed { i, k -> put(k, i) } } }
+    fun indicesOf(set: Set<String>) = set.mapNotNull { keyIndex[it] }
     fun dragTo(k: String) {
         val from = order.indexOf(anchor ?: return)
         val to = order.indexOf(k)

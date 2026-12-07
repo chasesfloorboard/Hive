@@ -244,9 +244,12 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
 
     /** Takes several songs out of the queue; the playing one stays. */
     fun removeFromQueue(indices: Collection<Int>) = withController { c ->
-        val gone = indices.filter { it != c.currentMediaItemIndex && it in 0 until c.mediaItemCount }.sorted().map { it to c.getMediaItemAt(it) }
-        keepForUndo(gone)
-        gone.asReversed().forEach { c.removeMediaItem(it.first) }
+        val valid = indices.filter { it != c.currentMediaItemIndex && it in 0 until c.mediaItemCount }.distinct().sorted()
+        if (valid.isEmpty()) return@withController
+        keepForUndo(valid.map { it to c.getMediaItemAt(it) })
+        // One range-removal per contiguous run, highest first (so lower indices stay valid). This is
+        // what keeps "select 6000, Remove" from firing 6000 IPC removes and overflowing Binder.
+        QueueEdits.contiguousRuns(valid).asReversed().forEach { (from, to) -> c.removeMediaItems(from, to) }
     }
 
     /**
@@ -273,7 +276,15 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
 
     /** Puts the songs last removed back where they were; what plays carries on. */
     fun undoRemove() = withController { c ->
-        removed.forEach { (i, item) -> c.addMediaItem(i.coerceAtMost(c.mediaItemCount), item) }
+        // Reinsert lowest-first, one contiguous run at a time, so undoing a big removal doesn't
+        // fire thousands of single inserts (the mirror of the batched removal above).
+        val byIndex = removed.sortedBy { it.first }
+        var offset = 0
+        for ((from, to) in QueueEdits.contiguousRuns(byIndex.map { it.first })) {
+            val items = byIndex.subList(offset, offset + (to - from)).map { it.second }
+            c.addMediaItems(from.coerceAtMost(c.mediaItemCount), items)
+            offset += to - from
+        }
         forgetUndo()
     }
 

@@ -713,7 +713,7 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
             items(smartLists, key = { "smart" + it.id }) { p ->
                 // Its own picture, else the cover of the first song it holds now.
                 val first by remember(p.id) { vm.smartTracks(p.id).map { it.firstOrNull()?.songArtUri } }.collectAsStateWithLifecycle(null)
-                LibraryRow(images[com.local.hive.mobile.data.PlaylistImages.smart(p.id)] ?: first, Icons.Rounded.AutoAwesome, p.name, "Smart · " + countOf(p.rules.size, "rule"), modifier = Modifier.animateItem(),
+                LibraryRow(images[com.local.hive.mobile.data.PlaylistImages.smart(p.id)] ?: first, Icons.Rounded.AutoAwesome, p.name, "Smart · " + countOf(p.ruleCount, "rule"), modifier = Modifier.animateItem(),
                     onLongClick = { nav.collection(AutoDjRequest(p.name) { vm.smartTracks(p.id).first() }) }) { nav.open("smart/${p.id}") }
             }
             items(mine, key = { it.id }) { p ->
