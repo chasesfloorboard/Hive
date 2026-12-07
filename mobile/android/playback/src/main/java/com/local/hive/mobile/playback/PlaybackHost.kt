@@ -51,4 +51,6 @@ interface PlaybackUiBridge {
     fun lockScreenChanged()
     /** An alarm started ringing or firing: immediately step the lock-screen player aside. */
     fun dismissLockPlayerForAlarm()
+    /** The camera opened (e.g. double-tap power on the lock screen): step the lock-screen player aside. */
+    fun dismissLockPlayerForCamera()
 }

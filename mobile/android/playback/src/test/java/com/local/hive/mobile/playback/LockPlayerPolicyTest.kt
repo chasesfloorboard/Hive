@@ -114,6 +114,80 @@ class LockPlayerPolicyTest {
     }
 
     @Test
+    fun openCameraBlocksReassertAndShowingSoTheSecureCameraIsNeverCovered() {
+        // Double-tapping power opens the secure camera as its own show-when-locked activity; the
+        // player must never re-assert over it, even inside the fresh-wake window while locked.
+        assertFalse(
+            LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = false,
+                sentAway = false,
+                inCall = false,
+                elapsedSinceOpenMs = 150L,
+                reassertAttempts = 0,
+                cameraActive = true,
+            ),
+        )
+        // With the camera closed, the same wake window still re-asserts as before.
+        assertTrue(
+            LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = false,
+                sentAway = false,
+                inCall = false,
+                elapsedSinceOpenMs = 150L,
+                reassertAttempts = 0,
+                cameraActive = false,
+            ),
+        )
+    }
+
+    @Test
+    fun showBlockReasonYieldsToCameraCallAndAlarmButAllowsAClearLockedScreen() {
+        // All clear while locked → may show.
+        assertEquals(
+            null,
+            LockPlayerPolicy.showBlockReason(
+                enabled = true, permitted = true, inCall = false, alarmActive = false,
+                cameraInUse = false, sentAway = false, isLocked = true, withinCooldown = false,
+            ),
+        )
+        // Camera open → blocked, even with everything else clear.
+        assertEquals(
+            "the camera is open",
+            LockPlayerPolicy.showBlockReason(
+                enabled = true, permitted = true, inCall = false, alarmActive = false,
+                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
+            ),
+        )
+        // A call and an alarm still take precedence (reported before the camera, matching host order).
+        assertEquals(
+            "a call is in progress",
+            LockPlayerPolicy.showBlockReason(
+                enabled = true, permitted = true, inCall = true, alarmActive = false,
+                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
+            ),
+        )
+        assertEquals(
+            "an alarm is active",
+            LockPlayerPolicy.showBlockReason(
+                enabled = true, permitted = true, inCall = false, alarmActive = true,
+                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
+            ),
+        )
+        // Settings/permission gates still win over everything.
+        assertEquals(
+            "disabled in settings",
+            LockPlayerPolicy.showBlockReason(
+                enabled = false, permitted = true, inCall = false, alarmActive = false,
+                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
+            ),
+        )
+    }
+
+    @Test
     fun scheduledAlarmRolloverRetainsFiredWindowWhileEarlyCancelDoesNot() {
         LockPlayerPolicy.scheduledAlarmTriggerAtMs = 0L
         LockPlayerPolicy.recentlyFiredAlarmAtMs = 0L

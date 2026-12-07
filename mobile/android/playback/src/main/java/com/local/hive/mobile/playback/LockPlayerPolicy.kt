@@ -52,6 +52,14 @@ object LockPlayerPolicy {
     /** True while Android reports active audio playback with `AudioAttributes.USAGE_ALARM`. */
     @Volatile var alarmAudioActive: Boolean = false
 
+    /**
+     * True while any camera on the device is open (in use by some app). Set from a
+     * `CameraManager.AvailabilityCallback`. The lock-screen player must never cover the camera:
+     * double-tapping power on the lock screen launches the secure camera as a show-when-locked
+     * activity, and without this the player's wake/re-assert path would pop up over it.
+     */
+    @Volatile var cameraInUse: Boolean = false
+
     /** True between a Clock app's ALARM_ALERT broadcast and its ALARM_DONE/DISMISS/SNOOZE broadcast. */
     @Volatile var alarmAlertBroadcastActive: Boolean = false
 
@@ -126,7 +134,8 @@ object LockPlayerPolicy {
      * Whether LockPlayerActivity should schedule a single bounded re-assert after being pushed behind
      * the lock screen shortly after opening (e.g. when a notification wakes AOD/lock screen and
      * SystemUI finishes its wake transition ~50–150 ms after Display 0 turns on). Never re-asserts
-     * over a phone call or an active/firing alarm.
+     * over a phone call, an active/firing alarm, or an open camera (the secure camera launched by
+     * double-tapping power is itself a show-when-locked activity).
      */
     fun shouldReassertOnStop(
         isLocked: Boolean,
@@ -137,6 +146,7 @@ object LockPlayerPolicy {
         elapsedSinceOpenMs: Long,
         reassertAttempts: Int,
         alarmActive: Boolean = false,
+        cameraActive: Boolean = false,
     ): Boolean =
         isLocked &&
             displayOn &&
@@ -144,8 +154,35 @@ object LockPlayerPolicy {
             !sentAway &&
             !inCall &&
             !alarmActive &&
+            !cameraActive &&
             elapsedSinceOpenMs in 0..REASSERT_WINDOW_MS &&
             reassertAttempts < MAX_REASSERT_ATTEMPTS
+
+    /**
+     * Pure decision for why the lock-screen player may NOT be raised right now, or null if it may.
+     * The camera, a call, and an alarm are all foreground things the player must never cover.
+     * Ordering mirrors the order the host checks them in; the first blocker found is reported.
+     */
+    fun showBlockReason(
+        enabled: Boolean,
+        permitted: Boolean,
+        inCall: Boolean,
+        alarmActive: Boolean,
+        cameraInUse: Boolean,
+        sentAway: Boolean,
+        isLocked: Boolean,
+        withinCooldown: Boolean,
+    ): String? = when {
+        !enabled -> "disabled in settings"
+        !permitted -> "no draw-over-other-apps permission"
+        inCall -> "a call is in progress"
+        alarmActive -> "an alarm is active"
+        cameraInUse -> "the camera is open"
+        sentAway -> "the user sent it away"
+        !isLocked -> "phone is unlocked"
+        withinCooldown -> "shown a moment ago"
+        else -> null
+    }
 
     /**
      * When playback begins while the phone is locked AND its built-in screen is already awake (for example,

@@ -115,6 +115,27 @@ class LockPlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * The camera must never be covered by the player: double-tapping power on the lock screen opens
+     * the secure camera as its own show-when-locked activity. Camera availability is tracked by
+     * [com.local.hive.mobile.playback.PlaybackService] (which outlives this activity, so the flag
+     * never gets stuck when the player finishes), and the player steps aside immediately when it opens.
+     */
+    /** The camera opened: dismiss the player so the camera stays in front, exactly like a ringing alarm. */
+    private fun stepAsideForCamera() {
+        unlockReShowRunnable?.let { mainHandler.removeCallbacks(it) }
+        unlockReShowRunnable = null
+        reassertRunnable?.let { mainHandler.removeCallbacks(it) }
+        reassertRunnable = null
+        mainHandler.removeCallbacks(idleWatch)
+        if (leaving || isFinishing) return
+        sentAway = true
+        leaving("camera open")
+        dismissToPrevious()
+        if (activeInstance === this) activeInstance = null
+        finishAndRemoveTask()
+    }
+
     private fun callChanged() {
         if (inCall(this)) {
             if (!steppedAside) { steppedAside = true; CarLog.lockPlayer(this, "steps aside for a call"); moveTaskToBack(true) }
@@ -210,9 +231,10 @@ class LockPlayerActivity : ComponentActivity() {
         reassertRunnable = null
         mainHandler.removeCallbacks(idleWatch)
         mainHandler.postDelayed(idleWatch, 1_000)
-        // Never over a call or an active/firing alarm: those screens come first.
+        // Never over a call, an active/firing alarm, or an open camera: those screens come first.
         if (inCall(this)) { steppedAside = true; moveTaskToBack(true); return }
         if (LockPlayerPolicy.isAlarmActive(this)) { stepAsideForAlarm(); return }
+        if (LockPlayerPolicy.cameraInUse) { stepAsideForCamera(); return }
     }
 
     override fun onPause() {
@@ -287,6 +309,7 @@ class LockPlayerActivity : ComponentActivity() {
                 elapsedSinceOpenMs = elapsed,
                 reassertAttempts = reassertAttempts,
                 alarmActive = false,
+                cameraActive = LockPlayerPolicy.cameraInUse,
             )
         ) {
             reassertAttempts++
@@ -299,6 +322,8 @@ class LockPlayerActivity : ComponentActivity() {
                 val alarmNow = LockPlayerPolicy.isAlarmActive(this@LockPlayerActivity)
                 if (alarmNow) {
                     stepAsideForAlarm()
+                } else if (LockPlayerPolicy.cameraInUse) {
+                    CarLog.lockPlayer(this@LockPlayerActivity, "re-assert aborted: camera open")
                 } else if (stillOn && stillLocked && !resumed && !leaving && !sentAway && !isFinishing && !inCall(this@LockPlayerActivity)) {
                     showIfWanted(this@LockPlayerActivity, hiveWasForeground, freshWake = false, bypassCooldown = true)
                 }
@@ -396,6 +421,14 @@ class LockPlayerActivity : ComponentActivity() {
                 inst.mainHandler.post { inst.stepAsideForAlarm() }
             }
         }
+
+        /** The camera opened (e.g. double-tap power on the lock screen): step the player aside so it never covers it. */
+        fun dismissForCamera() {
+            sentAway = true
+            activeInstance?.let { inst ->
+                inst.mainHandler.post { inst.stepAsideForCamera() }
+            }
+        }
         /** When the screen last went off or came on. */
         @Volatile private var screenChangedAt = 0L
         /** Android Auto takes the screen over as the phone wakes; later than this, what pushed the player away was the user. */
@@ -468,16 +501,16 @@ class LockPlayerActivity : ComponentActivity() {
                 freshWake -> LockPlayerPolicy.DUPLICATE_WAKE_DEBOUNCE_MS
                 else -> SHOW_COOLDOWN_MS
             }
-            val blocked = when {
-                !enabled(context) -> "disabled in settings"
-                !permitted(context) -> "no draw-over-other-apps permission"
-                inCall(context) -> "a call is in progress"
-                LockPlayerPolicy.isAlarmActive(context) -> "an alarm is active"
-                sentAway -> "the user sent it away"
-                !isLocked -> "phone is unlocked"
-                minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap -> "shown a moment ago"
-                else -> null
-            }
+            val blocked = LockPlayerPolicy.showBlockReason(
+                enabled = enabled(context),
+                permitted = permitted(context),
+                inCall = inCall(context),
+                alarmActive = LockPlayerPolicy.isAlarmActive(context),
+                cameraInUse = LockPlayerPolicy.cameraInUse,
+                sentAway = sentAway,
+                isLocked = isLocked,
+                withinCooldown = minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap,
+            )
             if (blocked != null) { CarLog.lockPlayer(context, "not shown: $blocked"); return }
             lastShowAttemptAt = System.currentTimeMillis()
             hiveWasForeground = hiveForeground

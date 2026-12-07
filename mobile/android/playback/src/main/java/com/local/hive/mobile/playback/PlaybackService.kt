@@ -79,6 +79,9 @@ class PlaybackService : MediaLibraryService() {
     private var displayListener: android.hardware.display.DisplayManager.DisplayListener? = null
     private var alarmPlaybackCallback: android.media.AudioManager.AudioPlaybackCallback? = null
     private var keyguardLockedListener: Any? = null
+    private var cameraAvailabilityCallback: android.hardware.camera2.CameraManager.AvailabilityCallback? = null
+    /** Ids of cameras currently in use (unavailable). Non-empty ⇒ [LockPlayerPolicy.cameraInUse]. */
+    private val camerasInUse = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var lastKeyguardLocked: Boolean = false
     private var lastDefaultDisplayState: Int = android.view.Display.STATE_UNKNOWN
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -136,6 +139,19 @@ class PlaybackService : MediaLibraryService() {
 
     private fun wantsLockPlayer(player: Player) =
         player.mediaItemCount > 0 && (player.isPlaying || System.currentTimeMillis() - lastPlayingAt < LOCK_PLAYER_AFTER_PAUSE_MS)
+
+    /** A camera opened or closed: keep [LockPlayerPolicy.cameraInUse] current, and dismiss the player the instant one opens. */
+    private fun cameraInUseChanged() {
+        val inUse = camerasInUse.isNotEmpty()
+        val was = LockPlayerPolicy.cameraInUse
+        LockPlayerPolicy.cameraInUse = inUse
+        if (inUse && !was) {
+            CarLog.lockPlayer(this, "camera opened; dismissing lock player")
+            bridge.dismissLockPlayerForCamera()
+        } else if (!inUse && was) {
+            CarLog.lockPlayer(this, "camera closed")
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -474,6 +490,21 @@ class PlaybackService : MediaLibraryService() {
             }
             displayListener = dl
             displayManager.registerDisplayListener(dl, mainHandler)
+        }
+        // The lock-screen player must never cover the camera: double-tapping power on the lock screen
+        // launches the secure camera as its own show-when-locked activity. A camera device reports
+        // "unavailable" to this callback the instant any app opens it (no CAMERA permission needed, and
+        // the current state of every camera is delivered on registration). Tracked here on the long-lived
+        // service — not the short-lived player activity — so the flag is never left stuck after the player
+        // finishes. When the camera opens, step the player aside; the next wake shows it again.
+        val cameraManager = getSystemService(CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+        if (cameraManager != null) {
+            val cc = object : android.hardware.camera2.CameraManager.AvailabilityCallback() {
+                override fun onCameraAvailable(cameraId: String) { camerasInUse.remove(cameraId); cameraInUseChanged() }
+                override fun onCameraUnavailable(cameraId: String) { camerasInUse.add(cameraId); cameraInUseChanged() }
+            }
+            cameraAvailabilityCallback = cc
+            runCatching { cameraManager.registerAvailabilityCallback(cc, mainHandler) }
         }
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1049,8 +1080,14 @@ class PlaybackService : MediaLibraryService() {
             runCatching { (getSystemService(AUDIO_SERVICE) as? android.media.AudioManager)?.unregisterAudioPlaybackCallback(cb) }
         }
         alarmPlaybackCallback = null
+        cameraAvailabilityCallback?.let { cb ->
+            runCatching { (getSystemService(CAMERA_SERVICE) as? android.hardware.camera2.CameraManager)?.unregisterAvailabilityCallback(cb) }
+        }
+        cameraAvailabilityCallback = null
+        camerasInUse.clear()
         LockPlayerPolicy.isDreaming = false
         LockPlayerPolicy.alarmAudioActive = false
+        LockPlayerPolicy.cameraInUse = false
         session?.player?.let { memory.saveCursor(it) }
         if (::crossfader.isInitialized) crossfader.close()
         scope.cancel()
