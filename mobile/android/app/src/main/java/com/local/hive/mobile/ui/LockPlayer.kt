@@ -4,8 +4,13 @@ import androidx.compose.ui.graphics.luminance
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.LocalHiveColors
 import com.local.hive.mobile.ui.theme.withAccent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import androidx.compose.animation.Crossfade
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +35,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
@@ -109,6 +117,7 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
         val scope = rememberCoroutineScope()
         var lift by remember { mutableFloatStateOf(0f) }
         var showLyrics by remember { mutableStateOf(false) }
+        var showQueue by remember { mutableStateOf(false) }
 
         Box(
             Modifier.fillMaxSize().background(c.bg).pointerInput(Unit) {
@@ -145,8 +154,13 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
                 // shadow fades faster than the cover, so it never shows through the half-faded picture.
                 val coverShown by androidx.compose.animation.core.animateFloatAsState(if (showLyrics) 0f else 1f, label = "lockCover")
                 Box(Modifier.fillMaxWidth(0.82f).aspectRatio(1f), contentAlignment = Alignment.Center) {
-                    if (coverShown < 1f) LyricsBody(vm, Modifier.fillMaxSize().graphicsLayer { alpha = 1f - coverShown }.clip(HiveShape.art).background(c.bg.copy(alpha = 0.35f)), onTap = { showLyrics = false }, compact = true)
+                    // Tapping a synced line jumps the song there; a tap on the empty space goes back to the cover.
+                    if (coverShown < 1f) LyricsBody(vm, Modifier.fillMaxSize().graphicsLayer { alpha = 1f - coverShown }.clip(HiveShape.art).background(c.bg.copy(alpha = 0.35f)), onLine = { vm.player.seekTo(it) }, onTap = { showLyrics = false }, compact = true)
                     if (coverShown > 0f) {
+                        // The next and previous songs' covers peek in from the side the drag heads toward, one
+                        // cover-width out so they sit flush off-screen at rest and slide in with the swipe.
+                        LockNeighbourCover(now.nextArtworkUri, 1, swipe, coverShown)      // right: revealed by a left drag
+                        LockNeighbourCover(now.previousArtworkUri, -1, swipe, coverShown) // left: revealed by a right drag
                         Artwork(
                             frame.current,
                             Modifier.fillMaxWidth(0.95f).aspectRatio(1f)
@@ -187,6 +201,50 @@ fun LockPlayer(vm: MainViewModel, onUnlock: () -> Unit) {
             Icon(Icons.Rounded.KeyboardArrowUp, null, tint = c.textDim, modifier = Modifier.size(22.dp))
             Text("Swipe up to unlock", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(bottom = 18.dp))
         }
+
+            // The queue reaches the lock screen too: a button in the top corner opens it, and it
+            // slides up over the player as its own panel. Tapping a song jumps to it; the chevron closes.
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 10.dp, end = 10.dp)) {
+                BarIcon(Icons.AutoMirrored.Rounded.QueueMusic, "Show the queue", { showQueue = true }, tint = c.textDim)
+            }
+            AnimatedVisibility(
+                showQueue,
+                enter = slideInVertically(tween(260)) { it } + fadeIn(tween(260)),
+                exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
+            ) {
+                Column(
+                    Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.97f)).statusBarsPadding().navigationBarsPadding()
+                        // Swallow vertical drags on the panel's own chrome so they never reach the
+                        // swipe-up-to-unlock gesture behind it; the queue list keeps its own scroll.
+                        .pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = {}, onDragCancel = {}) { change, _ -> change.consume() } },
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Up next", style = HiveText.rowStrong.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
+                        BarIcon(Icons.Rounded.KeyboardArrowDown, "Close the queue", { showQueue = false }, tint = c.textDim)
+                    }
+                    QueueList(vm, Modifier.weight(1f).fillMaxWidth(), onOpenAlbum = {}, onOpenArtist = {}, onAddToPlaylist = {})
+                }
+            }
     }
     }
+}
+
+/**
+ * A neighbouring song's cover peeking beside the lock-player cover during a sideways swipe: [slot] -1 sits
+ * it one cover-width to the left (revealed by a right drag, toward the previous song), +1 to the right
+ * (revealed by a left drag, toward the next). It rides the same [swipe] as the cover and fades in with the
+ * drag, so at rest it sits flush off-screen. [swipe] is read inside graphicsLayer so dragging never recomposes.
+ */
+@Composable
+private fun LockNeighbourCover(uri: String?, slot: Int, swipe: Animatable<Float, *>, coverShown: Float) {
+    if (uri == null) return
+    Artwork(
+        uri,
+        Modifier.fillMaxWidth(0.95f).aspectRatio(1f).graphicsLayer {
+            translationX = swipe.value + slot * (size.width + 16.dp.toPx())
+            alpha = (abs(swipe.value) / (size.width * 0.5f)).coerceIn(0f, 1f) * coverShown
+        },
+        HiveShape.art, Icons.Rounded.MusicNote,
+        highQuality = true,
+    )
 }
