@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Stereo balance (pan) applied just before output. A sideways drag on the Now Playing cover sets
@@ -23,27 +24,33 @@ class BalanceProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val (leftGain, rightGain) = gains(balance)
-        val out = replaceOutputBuffer(inputBuffer.remaining())
-        when {
-            // Centred (or close enough that neither side is touched): a straight copy, no per-sample work.
-            leftGain == 1f && rightGain == 1f -> out.put(inputBuffer)
-            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT -> {
-                // A frame is two 16-bit samples (4 bytes); only ever take whole frames so a short/odd
-                // input can never underflow and surface as a playback error that skips the song.
-                while (inputBuffer.remaining() >= 4) {
-                    out.putShort((inputBuffer.short * leftGain).toInt().coerceIn(-32768, 32767).toShort())
-                    out.putShort((inputBuffer.short * rightGain).toInt().coerceIn(-32768, 32767).toShort())
-                }
-                while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+        val pos = inputBuffer.position()
+        val limit = inputBuffer.limit()
+        // media3 may hand us an output buffer that IS the input buffer, so we must never bulk-copy
+        // (ByteBuffer.put(self) throws) and never read a sample after its slot could have been
+        // overwritten. Balance is point-wise — out[i] depends only on in[i] — so we read each sample by
+        // ABSOLUTE index straight from the input and write it to the output in order: safe whether the
+        // two buffers alias or not. Native byte order matches the PCM the decoder produces.
+        val out = replaceOutputBuffer(limit - pos).order(ByteOrder.nativeOrder())
+        val src = inputBuffer.duplicate().order(ByteOrder.nativeOrder())
+        if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) {
+            var i = pos
+            while (i + 4 <= limit) {
+                out.putShort((src.getShort(i) * leftGain).toInt().coerceIn(-32768, 32767).toShort())
+                out.putShort((src.getShort(i + 2) * rightGain).toInt().coerceIn(-32768, 32767).toShort())
+                i += 4
             }
-            else -> { // ENCODING_PCM_FLOAT: a frame is two 32-bit floats (8 bytes).
-                while (inputBuffer.remaining() >= 8) {
-                    out.putFloat(inputBuffer.float * leftGain)
-                    out.putFloat(inputBuffer.float * rightGain)
-                }
-                while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+            while (i < limit) { out.put(src.get(i)); i++ } // odd tail (never for aligned stereo): pass through
+        } else { // ENCODING_PCM_FLOAT: a stereo frame is two 32-bit floats (8 bytes).
+            var i = pos
+            while (i + 8 <= limit) {
+                out.putFloat(src.getFloat(i) * leftGain)
+                out.putFloat(src.getFloat(i + 4) * rightGain)
+                i += 8
             }
+            while (i < limit) { out.put(src.get(i)); i++ }
         }
+        inputBuffer.position(limit) // mark the input fully consumed
         out.flip()
     }
 
