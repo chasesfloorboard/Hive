@@ -14,21 +14,13 @@ enum class DisplayTransition { NONE, TURNED_ON, TURNED_OFF }
  * Android Auto creates active virtual displays that keep global PowerManager.mWakefulness == Awake
  * for the entire drive, which suppresses ACTION_SCREEN_ON / ACTION_SCREEN_OFF broadcasts even as the
  * phone's own screen (Display.DEFAULT_DISPLAY) sleeps and wakes for taps or notifications.
- * Tracking Display.DEFAULT_DISPLAY directly and bounding wake-transition re-assertions solves both
- * car invisibility and notification-wake cover-ups without ever waking a sleeping screen.
+ * Tracking Display.DEFAULT_DISPLAY directly solves car invisibility and notification-wake cover-ups
+ * without ever waking a sleeping screen. The player yields rather than fighting: it never relaunches
+ * itself over the keyguard, so there is no re-assert rule here.
  */
 object LockPlayerPolicy {
     /** Matches android.view.Display.STATE_ON (constant integer so pure JVM unit tests need no stub). */
     const val STATE_ON = 2
-
-    /** Window after opening in which a SystemUI notification/keyguard takeover may be re-asserted once. */
-    const val REASSERT_WINDOW_MS = 2_000L
-
-    /** Maximum automatic re-assertions per screen wake (1 makes wake loops mathematically impossible). */
-    const val MAX_REASSERT_ATTEMPTS = 1
-
-    /** Delay before the single bounded re-assert so SystemUI's notification/AOD wake animation settles. */
-    const val REASSERT_DELAY_MS = 350L
 
     /** Coalesces DisplayListener(STATE_ON) and ACTION_SCREEN_ON firing milliseconds apart on the same wake. */
     const val DUPLICATE_WAKE_DEBOUNCE_MS = 350L
@@ -129,34 +121,6 @@ object LockPlayerPolicy {
         displayOn: Boolean,
         dreaming: Boolean,
     ): Boolean = wantsLockPlayer && displayOn && !dreaming
-
-    /**
-     * Whether LockPlayerActivity should schedule a single bounded re-assert after being pushed behind
-     * the lock screen shortly after opening (e.g. when a notification wakes AOD/lock screen and
-     * SystemUI finishes its wake transition ~50–150 ms after Display 0 turns on). Never re-asserts
-     * over a phone call, an active/firing alarm, or an open camera (the secure camera launched by
-     * double-tapping power is itself a show-when-locked activity).
-     */
-    fun shouldReassertOnStop(
-        isLocked: Boolean,
-        displayOn: Boolean,
-        leaving: Boolean,
-        sentAway: Boolean,
-        inCall: Boolean,
-        elapsedSinceOpenMs: Long,
-        reassertAttempts: Int,
-        alarmActive: Boolean = false,
-        cameraActive: Boolean = false,
-    ): Boolean =
-        isLocked &&
-            displayOn &&
-            !leaving &&
-            !sentAway &&
-            !inCall &&
-            !alarmActive &&
-            !cameraActive &&
-            elapsedSinceOpenMs in 0..REASSERT_WINDOW_MS &&
-            reassertAttempts < MAX_REASSERT_ATTEMPTS
 
     /**
      * Pure decision for why the lock-screen player may NOT be raised right now, or null if it may.

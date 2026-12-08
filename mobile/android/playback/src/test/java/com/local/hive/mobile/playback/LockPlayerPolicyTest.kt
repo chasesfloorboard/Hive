@@ -25,43 +25,6 @@ class LockPlayerPolicyTest {
     }
 
     @Test
-    fun reassertAllowedOnceWithinWakeWindowWhileLockedAndDisplayOn() {
-        assertTrue(
-            LockPlayerPolicy.shouldReassertOnStop(
-                isLocked = true,
-                displayOn = true,
-                leaving = false,
-                sentAway = false,
-                inCall = false,
-                elapsedSinceOpenMs = 113L,
-                reassertAttempts = 0,
-            ),
-        )
-        // Second attempt on the same wake is always refused (prevents loops)
-        assertFalse(
-            LockPlayerPolicy.shouldReassertOnStop(
-                isLocked = true,
-                displayOn = true,
-                leaving = false,
-                sentAway = false,
-                inCall = false,
-                elapsedSinceOpenMs = 500L,
-                reassertAttempts = 1,
-            ),
-        )
-    }
-
-    @Test
-    fun reassertRefusedWhenDisplayOffUnlockedDismissedInCallOrPastWindow() {
-        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = false, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
-        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = false, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
-        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = true, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
-        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = true, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
-        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = true, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
-        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 2_500L, reassertAttempts = 0))
-    }
-
-    @Test
     fun playStartOnlyShowsWhenPlayingLockedAndDisplayAlreadyOn() {
         assertTrue(LockPlayerPolicy.shouldShowOnPlayStart(isPlaying = true, isLocked = true, displayOn = true, dreaming = false))
         assertFalse(LockPlayerPolicy.shouldShowOnPlayStart(isPlaying = true, isLocked = true, displayOn = true, dreaming = true))
@@ -87,7 +50,7 @@ class LockPlayerPolicyTest {
     }
 
     @Test
-    fun activeAlarmBlocksReassertAndDetectsAudioBroadcastAndScheduledTriggerWindows() {
+    fun alarmDetectionCoversAudioBroadcastAndScheduledTriggerWindows() {
         val alarmAt = 1_000_000L
         // Hours before alarm: not active.
         assertFalse(LockPlayerPolicy.isAlarmActive(false, false, alarmAt, 0L, nowMs = alarmAt - 600_000L))
@@ -97,51 +60,6 @@ class LockPlayerPolicyTest {
         assertTrue(LockPlayerPolicy.isAlarmActive(true, false, 0L, 0L, nowMs = alarmAt + 500_000L))
         // Clock broadcast alert active (e.g. vibrate-only alarm): active.
         assertTrue(LockPlayerPolicy.isAlarmActive(false, true, 0L, 0L, nowMs = alarmAt + 500_000L))
-
-        // Re-assert onStop MUST be refused when an alarm is active.
-        assertFalse(
-            LockPlayerPolicy.shouldReassertOnStop(
-                isLocked = true,
-                displayOn = true,
-                leaving = false,
-                sentAway = false,
-                inCall = false,
-                elapsedSinceOpenMs = 150L,
-                reassertAttempts = 0,
-                alarmActive = true,
-            ),
-        )
-    }
-
-    @Test
-    fun openCameraBlocksReassertAndShowingSoTheSecureCameraIsNeverCovered() {
-        // Double-tapping power opens the secure camera as its own show-when-locked activity; the
-        // player must never re-assert over it, even inside the fresh-wake window while locked.
-        assertFalse(
-            LockPlayerPolicy.shouldReassertOnStop(
-                isLocked = true,
-                displayOn = true,
-                leaving = false,
-                sentAway = false,
-                inCall = false,
-                elapsedSinceOpenMs = 150L,
-                reassertAttempts = 0,
-                cameraActive = true,
-            ),
-        )
-        // With the camera closed, the same wake window still re-asserts as before.
-        assertTrue(
-            LockPlayerPolicy.shouldReassertOnStop(
-                isLocked = true,
-                displayOn = true,
-                leaving = false,
-                sentAway = false,
-                inCall = false,
-                elapsedSinceOpenMs = 150L,
-                reassertAttempts = 0,
-                cameraActive = false,
-            ),
-        )
     }
 
     @Test
