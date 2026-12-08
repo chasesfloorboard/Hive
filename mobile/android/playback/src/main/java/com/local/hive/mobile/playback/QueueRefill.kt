@@ -1,5 +1,6 @@
 package com.local.hive.mobile.playback
 
+import androidx.media3.common.Player
 import com.local.hive.mobile.data.Track
 
 /**
@@ -13,6 +14,23 @@ import com.local.hive.mobile.data.Track
 object QueueRefill {
     /** A refill is never larger than this, so appending it can't flood the media session. */
     const val MAX = AutoDj.SIZE
+
+    /**
+     * Whether to grow the queue now, given the player's [repeatMode], its [itemCount], and media3's own
+     * [hasNext] (which already accounts for repeat and shuffle). The music grows only when nothing
+     * genuinely new would play next:
+     *  - repeat off: when there is no next song (the queue has reached its end);
+     *  - repeat all: only when a lone song would otherwise just loop itself — a real multi-song queue is
+     *    left to loop as the listener set it to;
+     *  - repeat one: never — that one song is meant to repeat.
+     * Under repeat-all a lone song reports hasNext = true (it wraps to itself), so [hasNext] alone can't
+     * be trusted; the item count is what tells a one-song "loop" apart from a built queue.
+     */
+    fun shouldGrow(repeatMode: Int, itemCount: Int, hasNext: Boolean): Boolean = when (repeatMode) {
+        Player.REPEAT_MODE_ONE -> false
+        Player.REPEAT_MODE_ALL -> itemCount <= 1
+        else -> !hasNext
+    }
 
     fun next(seedId: Long, mix: List<Track>, favorites: List<Track>, inQueue: Set<Long>, max: Int = MAX): List<Track> {
         fun clean(list: List<Track>) = list.asSequence()

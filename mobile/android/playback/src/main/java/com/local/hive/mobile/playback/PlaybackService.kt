@@ -249,7 +249,7 @@ class PlaybackService : MediaLibraryService() {
             private var seeded: String? = null
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) return
-                if (player.repeatMode != Player.REPEAT_MODE_OFF || player.hasNextMediaItem()) return
+                if (!QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem())) return
                 val item = player.currentMediaItem ?: return
                 if (seeded == item.mediaId) return
                 val streamed = item.localConfiguration?.uri?.let { com.local.hive.mobile.data.wantedFrom(it) }
@@ -265,7 +265,7 @@ class PlaybackService : MediaLibraryService() {
                     if (items.isEmpty()) { seeded = null; return@launch }
                     kotlinx.coroutines.withContext(Dispatchers.Main) {
                         // Only if the queue still ends at that song (nothing was picked meanwhile).
-                        if (player.currentMediaItem?.mediaId != item.mediaId || player.hasNextMediaItem()) { seeded = null; return@withContext }
+                        if (player.currentMediaItem?.mediaId != item.mediaId || !QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem())) { seeded = null; return@withContext }
                         val inQueue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                         player.addMediaItems(items.filter { it.mediaId !in inQueue })
                         seeded = null // done: the same song reached again later grows its own queue

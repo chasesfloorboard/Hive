@@ -1,7 +1,9 @@
 package com.local.hive.mobile.playback
 
+import androidx.media3.common.Player
 import com.local.hive.mobile.data.Track
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,5 +41,23 @@ class QueueRefillTest {
 
     @Test fun nothingToPlayGivesAnEmptyRefill() {
         assertTrue(QueueRefill.next(seed.id, mix = emptyList(), favorites = emptyList(), inQueue = emptySet()).isEmpty())
+    }
+
+    @Test fun repeatOffGrowsOnlyAtTheEndOfTheQueue() {
+        assertFalse("more songs still to come", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = true))
+        assertTrue("reached the last song", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = false))
+        assertTrue("a lone song with nothing after it", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 1, hasNext = false))
+    }
+
+    @Test fun repeatAllGrowsALoneSongButLeavesABuiltQueueLooping() {
+        // The bug: a single searched song on repeat-all reports hasNext = true (it wraps to itself) yet
+        // should still grow instead of looping one song forever.
+        assertTrue("a lone song would only loop itself", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 1, hasNext = true))
+        assertFalse("a real queue is left to loop", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 12, hasNext = true))
+    }
+
+    @Test fun repeatOneNeverGrows() {
+        assertFalse(QueueRefill.shouldGrow(Player.REPEAT_MODE_ONE, itemCount = 1, hasNext = true))
+        assertFalse(QueueRefill.shouldGrow(Player.REPEAT_MODE_ONE, itemCount = 8, hasNext = false))
     }
 }
