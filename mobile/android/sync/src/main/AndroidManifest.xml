@@ -4,6 +4,10 @@
 
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Lets Hive install its own update straight away, without Android's extra confirm/biometric prompt,
+         when the user taps Install. It only covers packages Hive is the installer of (effectively itself),
+         so nothing else on the phone gains a biometric bypass. Removed from Hive Clean (Play) below. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application>
         <receiver android:name="com.local.hive.mobile.link.AppUpdater$InstallResult" android:exported="false" />

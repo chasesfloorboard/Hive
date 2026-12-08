@@ -27,8 +27,10 @@ import java.security.MessageDigest
  * Hive Mobile updates from Hive on the PC, over Hive Link: at home, or anywhere over Tailscale;
  * when the PC can't be reached (it's off), from Hive's GitHub release instead ([ONLINE]).
  * After a sync it asks the PC for its newest APK; a newer one is fetched in the background,
- * checked against the PC's checksum, and offered (a notification, and Settings). Installing it
- * asks the user once, as Android does for any app that isn't from a store.
+ * checked against the PC's checksum, and offered (a notification, and Settings). Tapping Install
+ * installs straight away: Hive holds UPDATE_PACKAGES_WITHOUT_USER_ACTION, so Android doesn't add
+ * its own confirm/biometric prompt for Hive updating itself (it still prompts the once-off
+ * "let Hive install apps" grant, and falls back to a confirm if a device won't honour the silent path).
  */
 class AppUpdater(
     private val context: Context,
