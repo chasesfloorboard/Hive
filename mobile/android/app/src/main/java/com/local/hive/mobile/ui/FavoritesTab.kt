@@ -151,27 +151,23 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
     val tracks by rememberComputed(allTracks, allTracks, q) { if (q.isEmpty()) allTracks else allTracks.filter { LibrarySort.matches("${it.title} ${it.artist} ${it.album}", q) } }
     val streams by rememberComputed(allStreams, allStreams, q) { if (q.isEmpty()) allStreams else allStreams.filter { (s, _) -> LibrarySort.matches("${s.title} ${s.artist} ${s.album}", q) } }
     // Every album and artist with a song you've favorited, the most favorited first (newest-liked tie-break).
-    val likedAlbums by rememberComputed(emptyList<LikedGroup>(), allTracks, favoritedAt, q) {
-        allTracks.groupBy { it.albumId }.map { (id, songs) ->
-            LikedGroup(songs.first().album, songs.first().displayAlbumArtist, id, songs.size, songs.maxOfOrNull { favoritedAt[it.id] ?: 0L } ?: 0L)
-        }
-            .filter { q.isEmpty() || LibrarySort.matches("${it.name} ${it.artist}", q) }
-            .sortedWith(compareByDescending<LikedGroup> { it.liked }.thenByDescending { it.latestLovedAt }.thenBy { it.name.lowercase() })
-    }
-    val likedArtists by rememberComputed(emptyList<LikedGroup>(), allTracks, favoritedAt, q) {
-        allTracks.filter { it.artist.isNotBlank() && it.artist != "<unknown>" }.groupBy { it.artist.trim().lowercase() }
-            .map { (_, songs) ->
-                LikedGroup(songs.first().artist.trim(), "", songs.groupingBy { it.albumId }.eachCount().maxBy { it.value }.key, songs.size, songs.maxOfOrNull { favoritedAt[it.id] ?: 0L } ?: 0L)
-            }
-            .filter { q.isEmpty() || LibrarySort.matches(it.name, q) }
-            .sortedWith(compareByDescending<LikedGroup> { it.liked }.thenByDescending { it.latestLovedAt }.thenBy { it.name.lowercase() })
-    }
+    // Worked out synchronously for the first frame (not left empty while the background pass runs), so coming
+    // back from an album finds the rows already there and the list keeps its place instead of jumping to the top.
+    val likedAlbums by rememberComputed(remember { likedAlbumsOf(allTracks, favoritedAt, q) }, allTracks, favoritedAt, q) { likedAlbumsOf(allTracks, favoritedAt, q) }
+    val likedArtists by rememberComputed(remember { likedArtistsOf(allTracks, favoritedAt, q) }, allTracks, favoritedAt, q) { likedArtistsOf(allTracks, favoritedAt, q) }
     // A new setting name, so everyone starts on the Favorites page itself.
     var view by rememberSetting("view.favorites.v2", FavoriteView.Home)
     val tiles by vm.favoriteTiles.collectAsStateWithLifecycle()
     val shownTiles by rememberComputed(tiles, tiles, q) { if (q.isEmpty()) tiles else tiles.filter { LibrarySort.matches("${it.title} ${it.subtitle}", q) } }
     val images by vm.playlistImages.collectAsStateWithLifecycle()
     var sort by rememberSaveable { mutableStateOf(TrackSort.Added) }
+    // Each view keeps its own scroll, hoisted here above the AnimatedContent (and so directly under the Home
+    // nav entry) so leaving for an album and coming back lands where you were, not back at the top.
+    val tracksList = rememberLazyListState()
+    val albumsList = rememberLazyListState()
+    val artistsList = rememberLazyListState()
+    val playlistsList = rememberLazyListState()
+    val homeGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     // Liked artists (♥ on an artist's page), the most recently liked first.
     val playlists = shownTiles.filter { it.kind == "playlist" }
     val counts = mapOf(FavoriteView.Home to tiles.size + 1, FavoriteView.Tracks to tracks.size + streams.size, FavoriteView.Albums to likedAlbums.size, FavoriteView.Artists to likedArtists.size, FavoriteView.Playlists to playlists.size)
@@ -195,21 +191,21 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
                     // Liked streamed songs among them, in the same order.
                     val rows by rememberComputed<List<PlaylistRow>?>(null, tracks, streams, sort, favoritedAt) { if (streams.isEmpty()) null else favoriteRows(tracks, streams, sort, favoritedAt) }
                     TrackList(vm, sorted, actions, bottom, rows = rows, emptyTitle = if (q.isEmpty()) "No favorite songs yet" else "No favorite songs match", emptyBody = if (q.isEmpty()) "Tap ♥ on a song, or pair with Hive on your PC to bring your Favorites over." else "Nothing in Favorites matches “${query.trim()}”.",
-                        indexed = sort == TrackSort.Title, fromSearch = q.isNotEmpty(),
+                        indexed = sort == TrackSort.Title, fromSearch = q.isNotEmpty(), list = tracksList,
                         sortHeader = { count, shuffle, play -> ListHeader(TrackSort.entries, sort, { if (it == TrackSort.Added) "Date favorited" else it.label }, { sort = it }, count, shuffle, play) })
                 }
-                FavoriteView.Home -> FavoritesHome(vm, nav, tracks, streams, shownTiles, images[com.local.hive.mobile.data.PlaylistImages.FAVORITES], bottom, searching = q.isNotEmpty())
-                FavoriteView.Artists -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
+                FavoriteView.Home -> FavoritesHome(vm, nav, tracks, streams, shownTiles, images[com.local.hive.mobile.data.PlaylistImages.FAVORITES], bottom, searching = q.isNotEmpty(), grid = homeGrid)
+                FavoriteView.Artists -> LazyColumn(Modifier.fillMaxSize(), state = artistsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
                     if (likedArtists.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite artists yet", "Tap ♥ on a song and its artist shows here.") else EmptyState("No favorite artists match", "Nothing in Favorites matches “${query.trim()}”.") }
                     items(likedArtists, key = { "a" + it.name.lowercase() }) { a -> LikedArtistRow(vm, a) { nav.openArtist(a.name) } }
                 }
-                FavoriteView.Playlists -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
+                FavoriteView.Playlists -> LazyColumn(Modifier.fillMaxSize(), state = playlistsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
                     if (playlists.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite playlists yet", "Tap ♥ on any playlist, yours or from Apple Music or Spotify, to keep it here.") else EmptyState("No favorite playlists match", "Nothing in Favorites matches “${query.trim()}”.") }
                     items(playlists, key = { it.key }) { p ->
                         LibraryRow(p.art, Icons.AutoMirrored.Rounded.QueueMusic, p.title, p.subtitle.ifBlank { "Playlist" }) { nav.open(p.route) }
                     }
                 }
-                FavoriteView.Albums -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
+                FavoriteView.Albums -> LazyColumn(Modifier.fillMaxSize(), state = albumsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
                     if (likedAlbums.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite albums yet", "Tap ♥ on a song and its album shows here.") else EmptyState("No favorite albums match", "Nothing in Favorites matches “${query.trim()}”.") }
                     likedAlbums.chunked(2).forEach { row ->
                         item(key = "f${row.first().albumId}") {
@@ -227,6 +223,23 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
 
 /** An album or artist with songs you've favorited: [liked] of them. [albumId] is the album, or the artist's most liked album (for a picture). */
 private data class LikedGroup(val name: String, val artist: String, val albumId: Long, val liked: Int, val latestLovedAt: Long = 0L)
+
+/** Every album with a favorited song, most-favorited first (newest-liked tie-break), matching the search. Pure. */
+private fun likedAlbumsOf(tracks: List<Track>, favoritedAt: Map<Long, Long>, q: List<String>): List<LikedGroup> =
+    tracks.groupBy { it.albumId }.map { (id, songs) ->
+        LikedGroup(songs.first().album, songs.first().displayAlbumArtist, id, songs.size, songs.maxOfOrNull { favoritedAt[it.id] ?: 0L } ?: 0L)
+    }
+        .filter { q.isEmpty() || LibrarySort.matches("${it.name} ${it.artist}", q) }
+        .sortedWith(compareByDescending<LikedGroup> { it.liked }.thenByDescending { it.latestLovedAt }.thenBy { it.name.lowercase() })
+
+/** Every artist with a favorited song, most-favorited first (newest-liked tie-break), matching the search. Pure. */
+private fun likedArtistsOf(tracks: List<Track>, favoritedAt: Map<Long, Long>, q: List<String>): List<LikedGroup> =
+    tracks.filter { it.artist.isNotBlank() && it.artist != "<unknown>" }.groupBy { it.artist.trim().lowercase() }
+        .map { (_, songs) ->
+            LikedGroup(songs.first().artist.trim(), "", songs.groupingBy { it.albumId }.eachCount().maxBy { it.value }.key, songs.size, songs.maxOfOrNull { favoritedAt[it.id] ?: 0L } ?: 0L)
+        }
+        .filter { q.isEmpty() || LibrarySort.matches(it.name, q) }
+        .sortedWith(compareByDescending<LikedGroup> { it.liked }.thenByDescending { it.latestLovedAt }.thenBy { it.name.lowercase() })
 
 /** "♥ 3 · Artist": how many songs are favorited, then the rest. */
 private fun likedLine(liked: Int, rest: String = "") = listOf("♥ ${countOf(liked, "song")}", rest).filter { it.isNotBlank() }.joinToString(" · ")
@@ -246,14 +259,13 @@ private fun LikedArtistRow(vm: MainViewModel, a: LikedGroup, onClick: () -> Unit
  * and album, the most recently liked first. Each square is just its picture, its name underneath.
  */
 @Composable
-private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<Track>, streams: List<Pair<StreamTrack, Long>>, tiles: List<FavoriteTile>, favoritesImage: String?, bottom: Dp, searching: Boolean) {
+private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<Track>, streams: List<Pair<StreamTrack, Long>>, tiles: List<FavoriteTile>, favoritesImage: String?, bottom: Dp, searching: Boolean, grid: androidx.compose.foundation.lazy.grid.LazyGridState) {
     val c = Hive.colors
     val density = LocalDensity.current
     val selection = LocalSelection.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val perfectIds by vm.perfectAlbumIds.collectAsStateWithLifecycle()
-    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     // The squares in the order the user arranged them; newly liked or re-liked ones jump straight to the top.
     val order by vm.favoriteOrder.collectAsStateWithLifecycle()
     val arranged = remember(tiles, order) {
