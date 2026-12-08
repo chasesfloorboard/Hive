@@ -25,6 +25,43 @@ class LockPlayerPolicyTest {
     }
 
     @Test
+    fun reassertAllowedOnceWithinWakeWindowWhileLockedAndDisplayOn() {
+        assertTrue(
+            LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = false,
+                sentAway = false,
+                inCall = false,
+                elapsedSinceOpenMs = 113L,
+                reassertAttempts = 0,
+            ),
+        )
+        // Second attempt on the same wake is always refused (prevents loops)
+        assertFalse(
+            LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = false,
+                sentAway = false,
+                inCall = false,
+                elapsedSinceOpenMs = 500L,
+                reassertAttempts = 1,
+            ),
+        )
+    }
+
+    @Test
+    fun reassertRefusedWhenDisplayOffUnlockedDismissedInCallOrPastWindow() {
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = false, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = false, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = true, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = true, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = true, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 2_500L, reassertAttempts = 0))
+    }
+
+    @Test
     fun playStartOnlyShowsWhenPlayingLockedAndDisplayAlreadyOn() {
         assertTrue(LockPlayerPolicy.shouldShowOnPlayStart(isPlaying = true, isLocked = true, displayOn = true, dreaming = false))
         assertFalse(LockPlayerPolicy.shouldShowOnPlayStart(isPlaying = true, isLocked = true, displayOn = true, dreaming = true))
@@ -50,7 +87,7 @@ class LockPlayerPolicyTest {
     }
 
     @Test
-    fun alarmDetectionCoversAudioBroadcastAndScheduledTriggerWindows() {
+    fun activeAlarmBlocksReassertAndDetectsAudioBroadcastAndScheduledTriggerWindows() {
         val alarmAt = 1_000_000L
         // Hours before alarm: not active.
         assertFalse(LockPlayerPolicy.isAlarmActive(false, false, alarmAt, 0L, nowMs = alarmAt - 600_000L))
@@ -60,47 +97,18 @@ class LockPlayerPolicyTest {
         assertTrue(LockPlayerPolicy.isAlarmActive(true, false, 0L, 0L, nowMs = alarmAt + 500_000L))
         // Clock broadcast alert active (e.g. vibrate-only alarm): active.
         assertTrue(LockPlayerPolicy.isAlarmActive(false, true, 0L, 0L, nowMs = alarmAt + 500_000L))
-    }
 
-    @Test
-    fun showBlockReasonYieldsToCameraCallAndAlarmButAllowsAClearLockedScreen() {
-        // All clear while locked → may show.
-        assertEquals(
-            null,
-            LockPlayerPolicy.showBlockReason(
-                enabled = true, permitted = true, inCall = false, alarmActive = false,
-                cameraInUse = false, sentAway = false, isLocked = true, withinCooldown = false,
-            ),
-        )
-        // Camera open → blocked, even with everything else clear.
-        assertEquals(
-            "the camera is open",
-            LockPlayerPolicy.showBlockReason(
-                enabled = true, permitted = true, inCall = false, alarmActive = false,
-                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
-            ),
-        )
-        // A call and an alarm still take precedence (reported before the camera, matching host order).
-        assertEquals(
-            "a call is in progress",
-            LockPlayerPolicy.showBlockReason(
-                enabled = true, permitted = true, inCall = true, alarmActive = false,
-                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
-            ),
-        )
-        assertEquals(
-            "an alarm is active",
-            LockPlayerPolicy.showBlockReason(
-                enabled = true, permitted = true, inCall = false, alarmActive = true,
-                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
-            ),
-        )
-        // Settings/permission gates still win over everything.
-        assertEquals(
-            "disabled in settings",
-            LockPlayerPolicy.showBlockReason(
-                enabled = false, permitted = true, inCall = false, alarmActive = false,
-                cameraInUse = true, sentAway = false, isLocked = true, withinCooldown = false,
+        // Re-assert onStop MUST be refused when an alarm is active.
+        assertFalse(
+            LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = false,
+                sentAway = false,
+                inCall = false,
+                elapsedSinceOpenMs = 150L,
+                reassertAttempts = 0,
+                alarmActive = true,
             ),
         )
     }

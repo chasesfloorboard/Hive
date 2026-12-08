@@ -25,10 +25,6 @@ import com.local.hive.mobile.ui.MainViewModel
  * face/fingerprint unlock, so you can see and use it. Only Back or Home dismisses it -- returning to
  * whatever was open before the player (the previous app, or the home screen), never forcing Hive
  * forward. Left untouched, it steps aside after a while so the screen can sleep.
- *
- * It yields, it never fights: it never relaunches itself back over the keyguard, and it steps aside the
- * instant the unlock bouncer (or any system UI) takes focus while still locked. That is what guarantees
- * the player can never sit on top of the keyguard and block unlocking.
  */
 class LockPlayerActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -42,11 +38,8 @@ class LockPlayerActivity : ComponentActivity() {
     }
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var unlockReShowRunnable: Runnable? = null
+    private var reassertRunnable: Runnable? = null
     private var openedAt = 0L
-    /** True once the window has had focus at least once, so a spurious early focus-loss can't self-dismiss. */
-    private var hadFocus = false
-    /** When the window last gained focus: a focus-loss within [FOCUS_SETTLE_MS] of it is the wake-transition flicker, not the user. */
-    private var focusGainedAt = 0L
     // Keep the player up across a face/fingerprint unlock. The keyguard dismiss reveals home and backgrounds
     // this activity, so note the unlock and re-foreground it once the dismiss settles (a re-launch mid-dismiss
     // paints a black window). Only while the user hasn't dismissed it with Back/Home.
@@ -120,25 +113,6 @@ class LockPlayerActivity : ComponentActivity() {
             LockPlayerPolicy.alarmAudioActive = ringing
             if (ringing) stepAsideForAlarm()
         }
-    }
-
-    /**
-     * The camera must never be covered by the player: double-tapping power on the lock screen opens
-     * the secure camera as its own show-when-locked activity. Camera availability is tracked by
-     * [com.local.hive.mobile.playback.PlaybackService] (which outlives this activity, so the flag
-     * never gets stuck when the player finishes), and the player steps aside immediately when it opens.
-     */
-    /** The camera opened: dismiss the player so the camera stays in front, exactly like a ringing alarm. */
-    private fun stepAsideForCamera() {
-        unlockReShowRunnable?.let { mainHandler.removeCallbacks(it) }
-        unlockReShowRunnable = null
-        mainHandler.removeCallbacks(idleWatch)
-        if (leaving || isFinishing) return
-        sentAway = true
-        leaving("camera open")
-        dismissToPrevious()
-        if (activeInstance === this) activeInstance = null
-        finishAndRemoveTask()
     }
 
     private fun callChanged() {
@@ -232,12 +206,13 @@ class LockPlayerActivity : ComponentActivity() {
         resumedAt = System.currentTimeMillis()
         touchedAt = resumedAt
         sentAway = false
+        reassertRunnable?.let { mainHandler.removeCallbacks(it) }
+        reassertRunnable = null
         mainHandler.removeCallbacks(idleWatch)
         mainHandler.postDelayed(idleWatch, 1_000)
-        // Never over a call, an active/firing alarm, or an open camera: those screens come first.
+        // Never over a call or an active/firing alarm: those screens come first.
         if (inCall(this)) { steppedAside = true; moveTaskToBack(true); return }
         if (LockPlayerPolicy.isAlarmActive(this)) { stepAsideForAlarm(); return }
-        if (LockPlayerPolicy.cameraInUse) { stepAsideForCamera(); return }
     }
 
     override fun onPause() {
@@ -245,36 +220,12 @@ class LockPlayerActivity : ComponentActivity() {
         resumed = false
     }
 
-    /**
-     * Yield, never fight: when the window loses focus while the phone is still locked, the user is
-     * reaching past the player -- pulling up the PIN/pattern bouncer, the notification shade, or the
-     * secure camera. The player steps aside at once so nothing it draws can sit on top of the unlock UI.
-     * Guarded by [hadFocus] so the brief focus-loss during the activity's own launch can't self-dismiss
-     * it before it has ever shown.
-     */
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) { hadFocus = true; focusGainedAt = System.currentTimeMillis(); return }
-        if (!hadFocus || leaving || isFinishing || unlockReShowRunnable != null) return
-        // Ignore the brief focus flicker as SystemUI finishes its wake transition; a real bouncer/shade
-        // interaction comes well after the player has settled, so the player still shows on every wake.
-        if (System.currentTimeMillis() - focusGainedAt < FOCUS_SETTLE_MS) return
-        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-        if (km.isKeyguardLocked || km.inKeyguardRestrictedInputMode() || km.isDeviceLocked) {
-            CarLog.lockPlayer(this, "lost focus while locked (unlock UI up); stepping aside")
-            mainHandler.removeCallbacks(idleWatch)
-            sentAway = true
-            leaving("focus lost while locked")
-            dismissToPrevious()
-            if (activeInstance === this) activeInstance = null
-            finishAndRemoveTask()
-        }
-    }
-
     /** Immediately step aside and finish so a ringing alarm is guaranteed to stay in front. */
     private fun stepAsideForAlarm() {
         unlockReShowRunnable?.let { mainHandler.removeCallbacks(it) }
         unlockReShowRunnable = null
+        reassertRunnable?.let { mainHandler.removeCallbacks(it) }
+        reassertRunnable = null
         mainHandler.removeCallbacks(idleWatch)
         if (leaving || isFinishing) return
         sentAway = true
@@ -285,26 +236,76 @@ class LockPlayerActivity : ComponentActivity() {
     }
 
     /**
-     * When the activity stops it ALWAYS steps aside -- it never climbs back over the keyguard. Whatever
-     * covered it (the unlock bouncer, the notification shade, SystemUI's wake transition, or the screen
-     * going to sleep) wins; the next screen-on starts a fresh one. This is the other half of "yield, never
-     * fight": with no re-assert, the player can never relaunch itself on top of the unlock UI.
-     *
-     * The one thing it must not do here is finish out from under a pending "stays up after unlock"
-     * re-show -- that relaunch lands over home once the keyguard is already gone, so it never blocks unlock.
+     * When the activity stops:
+     * - If Display 0 (the phone's built-in screen) is off/dozing, finish cleanly so it sleeps peacefully.
+     * - If the phone is unlocked, clean up completely.
+     * - If stopped within 2s of opening while STILL locked and Display 0 is ON (SystemUI's notification /
+     *   AOD-exit wake transition covering the player), schedule AT MOST ONE bounded re-assert without
+     *   FLAG_TURN_SCREEN_ON so a wake loop is impossible. Never re-asserts over a call or an alarm.
      */
     override fun onStop() {
         super.onStop()
         mainHandler.removeCallbacks(idleWatch)
         if (leaving || isFinishing || isChangingConfigurations) return
-        if (LockPlayerPolicy.isAlarmActive(this)) { stepAsideForAlarm(); return }
-        if (unlockReShowRunnable != null) {
-            CarLog.lockPlayer(this, "stopped; a post-unlock re-show is pending, leaving it to run")
+        val awake = LockPlayerPolicy.isDefaultDisplayAwake(this)
+        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        val isLocked = km.isKeyguardLocked || km.inKeyguardRestrictedInputMode() || km.isDeviceLocked
+        val alarmActive = LockPlayerPolicy.isAlarmActive(this)
+        CarLog.lockPlayer(this, "stopped; isLocked=$isLocked, awake=$awake, dreaming=${LockPlayerPolicy.isDreaming}, alarm=$alarmActive")
+        if (alarmActive) {
+            stepAsideForAlarm()
             return
         }
-        CarLog.lockPlayer(this, "stopped; stepping aside (never re-asserts over the keyguard)")
-        if (activeInstance === this) activeInstance = null
-        finishAndRemoveTask()
+        if (!awake) {
+            reassertRunnable?.let { mainHandler.removeCallbacks(it) }
+            reassertRunnable = null
+            // Screen went to sleep: finish cleanly so next wake starts completely fresh
+            if (activeInstance === this) activeInstance = null
+            finishAndRemoveTask()
+            return
+        }
+        if (!isLocked) {
+            reassertRunnable?.let { mainHandler.removeCallbacks(it) }
+            reassertRunnable = null
+            // Phone is unlocked and the user navigated away (Recents, Home, app switch):
+            // Dismiss and remove task completely so it never lingers or shows in Recents.
+            if (unlockReShowRunnable == null) {
+                sentAway = true
+                leaving("stopped while unlocked (navigated away)")
+                if (activeInstance === this) activeInstance = null
+                finishAndRemoveTask()
+            }
+            return
+        }
+        val elapsed = System.currentTimeMillis() - openedAt
+        if (LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = leaving,
+                sentAway = sentAway,
+                inCall = inCall(this),
+                elapsedSinceOpenMs = elapsed,
+                reassertAttempts = reassertAttempts,
+                alarmActive = false,
+            )
+        ) {
+            reassertAttempts++
+            CarLog.lockPlayer(this, "covered ${elapsed}ms after open while locked; scheduling 1 re-assert")
+            val r = Runnable {
+                reassertRunnable = null
+                val stillOn = LockPlayerPolicy.isDefaultDisplayAwake(this@LockPlayerActivity)
+                val kmNow = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+                val stillLocked = kmNow.isKeyguardLocked || kmNow.inKeyguardRestrictedInputMode() || kmNow.isDeviceLocked
+                val alarmNow = LockPlayerPolicy.isAlarmActive(this@LockPlayerActivity)
+                if (alarmNow) {
+                    stepAsideForAlarm()
+                } else if (stillOn && stillLocked && !resumed && !leaving && !sentAway && !isFinishing && !inCall(this@LockPlayerActivity)) {
+                    showIfWanted(this@LockPlayerActivity, hiveWasForeground, freshWake = false, bypassCooldown = true)
+                }
+            }
+            reassertRunnable = r
+            mainHandler.postDelayed(r, LockPlayerPolicy.REASSERT_DELAY_MS)
+        }
     }
 
     /**
@@ -366,14 +367,19 @@ class LockPlayerActivity : ComponentActivity() {
          *  start a FRESH activity, because Android 16+ refuses to bring a backgrounded one to the front
          *  (background-activity-launch) -- the "shows once then never again" bug. See [showIfWanted]. */
         @Volatile private var resumed = false
+        /** Bounded wake-transition re-assertions used on the current wake (reset only when Display 0 sleeps). */
+        @Volatile private var reassertAttempts = 0
 
         /** The screen went off or came on: a player sent away with Home/Back may show again. */
-        // A real display-off clears sentAway and the cooldown so the next wake is fresh.
+        // A real display-off clears sentAway, cooldown, and the 1-shot re-assert budget so the next wake is fresh.
         fun screenChanged() {
             sentAway = false
             lastShowAttemptAt = 0L
+            reassertAttempts = 0
             screenChangedAt = System.currentTimeMillis()
             activeInstance?.let { inst ->
+                inst.reassertRunnable?.let { inst.mainHandler.removeCallbacks(it) }
+                inst.reassertRunnable = null
                 inst.unlockReShowRunnable?.let { inst.mainHandler.removeCallbacks(it) }
                 inst.unlockReShowRunnable = null
                 if (!resumed && !inst.isFinishing) {
@@ -390,14 +396,6 @@ class LockPlayerActivity : ComponentActivity() {
                 inst.mainHandler.post { inst.stepAsideForAlarm() }
             }
         }
-
-        /** The camera opened (e.g. double-tap power on the lock screen): step the player aside so it never covers it. */
-        fun dismissForCamera() {
-            sentAway = true
-            activeInstance?.let { inst ->
-                inst.mainHandler.post { inst.stepAsideForCamera() }
-            }
-        }
         /** When the screen last went off or came on. */
         @Volatile private var screenChangedAt = 0L
         /** Android Auto takes the screen over as the phone wakes; later than this, what pushed the player away was the user. */
@@ -408,8 +406,6 @@ class LockPlayerActivity : ComponentActivity() {
         /** Ignore a fresh show this soon after the last: prevents intent looping on rapid wake events. */
         private const val SHOW_COOLDOWN_MS = 1_000L
         private const val HOME_AFTER_MS = 250L
-        /** Grace after the window gains focus before a focus-loss counts as the user reaching for the unlock UI. */
-        private const val FOCUS_SETTLE_MS = 500L
         /** The lock screen's own screen timeout. */
         private const val SLEEP_AFTER_MS = 10_000L
         /** How long past [SLEEP_AFTER_MS] the screen may stay on before the player steps aside for the lock screen. */
@@ -472,16 +468,16 @@ class LockPlayerActivity : ComponentActivity() {
                 freshWake -> LockPlayerPolicy.DUPLICATE_WAKE_DEBOUNCE_MS
                 else -> SHOW_COOLDOWN_MS
             }
-            val blocked = LockPlayerPolicy.showBlockReason(
-                enabled = enabled(context),
-                permitted = permitted(context),
-                inCall = inCall(context),
-                alarmActive = LockPlayerPolicy.isAlarmActive(context),
-                cameraInUse = LockPlayerPolicy.cameraInUse,
-                sentAway = sentAway,
-                isLocked = isLocked,
-                withinCooldown = minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap,
-            )
+            val blocked = when {
+                !enabled(context) -> "disabled in settings"
+                !permitted(context) -> "no draw-over-other-apps permission"
+                inCall(context) -> "a call is in progress"
+                LockPlayerPolicy.isAlarmActive(context) -> "an alarm is active"
+                sentAway -> "the user sent it away"
+                !isLocked -> "phone is unlocked"
+                minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap -> "shown a moment ago"
+                else -> null
+            }
             if (blocked != null) { CarLog.lockPlayer(context, "not shown: $blocked"); return }
             lastShowAttemptAt = System.currentTimeMillis()
             hiveWasForeground = hiveForeground
