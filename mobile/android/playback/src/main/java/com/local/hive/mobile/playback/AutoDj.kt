@@ -15,13 +15,18 @@ import kotlin.random.Random
  * next to them (Ambient also finds Dark Ambient, Drone and Modern Classical;
  * broad tags like Electronic count for less than specific ones),
  * leaning towards songs that were played often or are Favorites and towards
- * the seeds' years. No song comes twice, the same artist is spaced out, and
- * no artist takes more than a third of the songs that follow the seeds.
+ * the seeds' years. When the seeds share a theme (a Christmas song...), the
+ * library's other themed songs lead regardless of artist or genre, so playing
+ * one Christmas song fills in with Christmas, not with the seed's artist. No
+ * song comes twice, the same artist is spaced out, and no artist takes more
+ * than a third of the songs that follow the seeds.
  */
 object AutoDj {
     const val SIZE = 50
     /** Seeds longer than this are cut down to their best songs. */
     private const val MAX_SEEDS = 12
+    /** A song that shares the seeds' theme (e.g. Christmas) leads clearly over even a same-artist match (3.0). */
+    private const val THEME_BONUS = 6.0
 
     fun build(
         seeds: List<Track>,
@@ -51,18 +56,26 @@ object AutoDj {
         }
         val years = distinctSeeds.map { it.year }.filter { it > 0 }.sorted()
         val year = years.getOrNull(years.size / 2) ?: 0
+        // The seeds' theme (Christmas...), if any. Play a Christmas song and the whole library's Christmas
+        // songs join in, whatever their artist or genre — the one match artist/genre can't make on its own.
+        val seedThemes = distinctSeeds.flatMapTo(HashSet()) { SongThemes.themesOf(it) }
 
         val taken = opening.mapTo(HashSet()) { it.id }
         val seen = opening.mapTo(HashSet()) { key(it) }
         fun score(t: Track): Double {
             val artists = artistsOf(t)
+            val themed = seedThemes.isNotEmpty() && SongThemes.themesOf(t).any { it in seedThemes }
             var s = when {
                 artists.any { it in seedArtists } -> 3.0
                 artists.any { it in collaborators } -> 2.0
-                else -> artists.maxOfOrNull { genreArtists[it] ?: 0.0 }?.takeIf { it > 0 } ?: return 0.0
+                else -> artists.maxOfOrNull { genreArtists[it] ?: 0.0 }?.takeIf { it > 0 } ?: 0.0
             }
+            // A themed song counts even with no artist/genre tie — that is how a cross-genre Christmas song
+            // (Run The Jewels, The Kinks) gets in when the seed is Wham!.
+            if (s <= 0.0 && !themed) return 0.0
             s += affinity(t)
             if (year > 0 && t.year > 0) s += (0.6 - abs(t.year - year) * 0.1).coerceAtLeast(0.0)
+            if (themed) s += THEME_BONUS
             return s + weight(t) * 0.6
         }
         // Each candidate's score, jittered so the same seeds don't always give the same queue.
@@ -70,7 +83,7 @@ object AutoDj {
             .filter { it.id !in taken && it.durationMs > 30_000 }
             .map { it to score(it) }
             .filter { it.second > 0 }
-            .map { (t, s) -> t to s + random.nextDouble() * 1.2 }
+            .map { (t, s) -> t to s + random.nextDouble() * 1.6 }
             .sortedByDescending { it.second }
             .map { it.first }
             .toMutableList()
