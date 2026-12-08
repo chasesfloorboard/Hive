@@ -174,28 +174,33 @@ fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {
     // reading is never yanked back mid-scroll. A fresh view or a song change (lastScrollMs = 0) follows at once.
     var lastScrollMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(list) {
-        // Only a finger on the list emits a DragInteraction — our own animateScrollToItem never does — so
-        // these fire exactly when the reader moves the lyrics themselves. Each one restarts the grace.
+        // Only a finger on the list emits a DragInteraction — our own scrolls never do — so these fire
+        // exactly when the reader moves the lyrics themselves. Each one restarts the grace.
         list.interactionSource.interactions.collect { i ->
             if (i is DragInteraction.Start || i is DragInteraction.Stop || i is DragInteraction.Cancel)
                 lastScrollMs = System.currentTimeMillis()
         }
     }
-    // A new song starts at the top and follows along again, instead of staying stuck at the previous song's
-    // final line until its first lyric happens to light up.
-    LaunchedEffect(now.mediaId) {
-        lastScrollMs = 0L
-        list.scrollToItem(0)
-    }
-    LaunchedEffect(active, lastScrollMs) {
-        // Wait out any hand-scroll grace, then hold off until the reader's own scroll/fling has fully
-        // settled — never yank the page mid-gesture — before following the highlighted line.
+    // A song change clears any hand-scroll grace so the next song follows its own current line at once,
+    // rather than staying put under the previous song's grace window.
+    LaunchedEffect(now.mediaId) { lastScrollMs = 0L }
+    LaunchedEffect(active, lastScrollMs, lines.size) {
+        if (lines.isEmpty()) return@LaunchedEffect
+        // Wait out any hand-scroll grace; if the reader is still scrolling when it elapses, leave them be.
         val remaining = LyricsAutoScroll.msUntilResume(System.currentTimeMillis(), lastScrollMs)
-        if (remaining > 0) delay(remaining)
+        if (remaining > 0) {
+            delay(remaining)
+            if (!LyricsAutoScroll.follows(System.currentTimeMillis(), lastScrollMs)) return@LaunchedEffect
+        }
+        // The list must have laid out before we scroll to the current line. A scroll issued before the first
+        // layout is a no-op — and when the lyrics are opened near the end of a song the current line never
+        // changes afterward, so nothing re-fires to move it, and it stays stuck at the very top. Waiting for
+        // the first layout is what makes opening the lyrics jump straight to the highlighted line.
+        if (list.layoutInfo.totalItemsCount == 0) snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > 0 }
+        // Before the first line (a song's intro) sit at the top; otherwise keep the current line a third down.
+        if (active < 0) { list.scrollToItem(0); return@LaunchedEffect }
         if (list.isScrollInProgress) snapshotFlow { list.isScrollInProgress }.first { !it }
-        // Keep the current line a third of the way down; before the first line (a song's intro) sit at the top.
-        if (active >= 0) list.animateScrollToItem(active, scrollOffset = -with(density) { lead.roundToPx() })
-        else list.scrollToItem(0)
+        list.animateScrollToItem(active, scrollOffset = -with(density) { lead.roundToPx() })
     }
     val tapAll = if (onTap != null) Modifier.pointerInput(onTap) { detectTapGestures { onTap() } } else Modifier
     Column(modifier.then(tapAll)) {
