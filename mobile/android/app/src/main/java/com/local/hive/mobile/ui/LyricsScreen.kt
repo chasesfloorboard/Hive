@@ -136,9 +136,11 @@ object LyricsAutoScroll {
 /**
  * The playing song's lyrics: synced lines light up with the song and keep
  * the current line in view; plain lyrics simply scroll. A tap on a synced
- * line calls [onLine] with its time; [onTap], when given, takes every tap
- * instead (the lock screen's lyrics go back to the cover). [compact] for a
- * panel the size of a cover rather than a whole page.
+ * line always calls [onLine] with its time (jump there); [onTap], when given,
+ * takes a tap on the empty space around the lines (the lock screen's lyrics go
+ * back to the cover) — the line's own tap is consumed first, so tapping a line
+ * jumps without also dismissing. [compact] for a panel the size of a cover
+ * rather than a whole page.
  */
 @Composable
 fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {}, onTap: (() -> Unit)? = null, compact: Boolean = false, refresh: Int = 0) {
@@ -211,7 +213,7 @@ fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {
                 EmptyState("No lyrics found", "LRCLIB and Genius don't have words for this song.")
             }
             lines.isNotEmpty() -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(top = if (compact) 40.dp else 120.dp, bottom = if (compact) 160.dp else 320.dp)) {
-                itemsIndexed(lines) { i, line -> LyricLineRow(line.text, i == active, i < active, compact, if (onTap != null) null else { { onLine(line.timeMs) } }) }
+                itemsIndexed(lines) { i, line -> LyricLineRow(line.text, i == active, i < active, compact, { onLine(line.timeMs) }) }
             }
             else -> Text(
                 if (l.synced) l.lines().joinToString("\n") { it.text } else l.text, style = HiveText.body.copy(fontSize = if (compact) 17.sp else 19.sp, lineHeight = if (compact) 26.sp else 30.sp, fontWeight = FontWeight.Medium), color = c.text,
