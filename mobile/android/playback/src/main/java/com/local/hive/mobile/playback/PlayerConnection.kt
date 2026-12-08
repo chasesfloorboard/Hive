@@ -132,18 +132,25 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         if (c != null) block(c) else { pending += block; connect() }
     }
 
-    fun play(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) = playMedia(tracks.map { it.toMediaItem() }, startIndex, shuffle)
+    fun play(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, fromSearch: Boolean = false) =
+        playMedia(tracks.map { it.toMediaItem() }, startIndex, shuffle, fromSearch = fromSearch)
     fun playNext(tracks: List<Track>) = playNextMedia(tracks.map { it.toMediaItem() })
     fun addToQueue(tracks: List<Track>) = addToQueueMedia(tracks.map { it.toMediaItem() })
 
-    /** Plays library songs and streamed songs alike. */
-    fun playMedia(items: List<MediaItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0) {
+    /**
+     * Plays library songs and streamed songs alike. [fromSearch] marks a queue that came from a search
+     * (the search bar, Favorites search) rather than a chosen album/playlist/song — the only queue that
+     * fills out when it runs dry (see [QueueRefill]). The mark rides on the first item so it travels with
+     * the queue to the service and can't race the timeline change.
+     */
+    fun playMedia(items: List<MediaItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0, fromSearch: Boolean = false) {
         if (items.isEmpty()) return
         // Taps on Shuffle while one is starting are the same shuffle; once it plays, the next tap reshuffles.
         if (shuffle) {
             if (System.currentTimeMillis() - shuffleStartedAt < SHUFFLE_SETTLE_MS) return
             shuffleStartedAt = System.currentTimeMillis()
         }
+        val queue = if (fromSearch) listOf(items[0].markedFromSearch()) + items.drop(1) else items
         withController { c ->
             lastSkipBackAt = 0L
             // A shuffle starts on a song on the phone when it can, which plays at once;
@@ -152,7 +159,7 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             if (shuffle) shuffleStart = items[start].mediaId
             beforeShuffle = if (shuffle) c.currentMediaItem?.let { BeforeShuffle(it, c.currentPosition, items[start].mediaId) } else null
             c.shuffleModeEnabled = shuffle
-            c.setMediaItems(items, start, startPositionMs)
+            c.setMediaItems(queue, start, startPositionMs)
             c.prepare()
             c.play()
         }
@@ -414,6 +421,15 @@ private fun MediaItem.toQueueItem() = QueueItem(
 
 /** Where a streamed song's preview is kept, for when the full song through the PC fails. */
 const val EXTRA_PREVIEW = "hive.preview"
+
+/** Set on a queue's first item when it was started from a search — the only queue [QueueRefill] fills out. */
+const val EXTRA_FROM_SEARCH = "hive.fromSearch"
+
+/** The same item, flagged as the head of a search-started queue (existing request metadata kept). */
+private fun MediaItem.markedFromSearch(): MediaItem {
+    val extras = (requestMetadata.extras?.let { android.os.Bundle(it) } ?: android.os.Bundle()).apply { putBoolean(EXTRA_FROM_SEARCH, true) }
+    return buildUpon().setRequestMetadata(requestMetadata.buildUpon().setExtras(extras).build()).build()
+}
 
 /** A streamed song (Apple Music, Spotify) played from [uri]: its preview, or the full song through Hive on the PC. */
 fun StreamTrack.toMediaItem(uri: String): MediaItem = MediaItem.Builder()

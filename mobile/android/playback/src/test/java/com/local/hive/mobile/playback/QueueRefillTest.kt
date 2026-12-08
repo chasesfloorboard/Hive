@@ -43,25 +43,31 @@ class QueueRefillTest {
         assertTrue(QueueRefill.next(seed.id, mix = emptyList(), favorites = emptyList(), inQueue = emptySet()).isEmpty())
     }
 
-    @Test fun repeatOffGrowsOnlyASparseResultAtItsEndNeverAChosenAlbumOrPlaylist() {
-        // A chosen album/playlist is left exactly as set: more to come, or ended — it never fills with others.
-        assertFalse("more songs still to come", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = true))
-        assertFalse("a chosen album played to its end just stops", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = false))
-        assertFalse("a full playlist played to its end just stops", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 30, hasNext = false))
-        // A sparse result (a search that came up with one or two songs, a lone song) carries on.
-        assertTrue("a lone song with nothing after it", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 1, hasNext = false))
-        assertTrue("a two-result search with nothing after it", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 2, hasNext = false))
+    @Test fun onlyASearchStartedQueueEverGrowsNeverAChosenAlbumEpPlaylistOrSong() {
+        // A chosen album, EP, playlist or single song is left exactly as set, whatever its size or where
+        // it ends -- it never fills with other songs.
+        assertFalse("a 12-song album at its end", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 12, hasNext = false, fromSearch = false))
+        assertFalse("a 3-song EP at its end", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 3, hasNext = false, fromSearch = false))
+        assertFalse("a 2-song EP at its end", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 2, hasNext = false, fromSearch = false))
+        assertFalse("a single chosen song at its end", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 1, hasNext = false, fromSearch = false))
+        assertFalse("a chosen song on repeat-all loops itself", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 1, hasNext = true, fromSearch = false))
     }
 
-    @Test fun repeatAllGrowsALoneSongButLeavesABuiltQueueLooping() {
-        // The bug: a single searched song on repeat-all reports hasNext = true (it wraps to itself) yet
-        // should still grow instead of looping one song forever.
-        assertTrue("a lone song would only loop itself", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 1, hasNext = true))
-        assertFalse("a real queue is left to loop", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 12, hasNext = true))
+    @Test fun repeatOffGrowsASearchResultOnlyAtItsEnd() {
+        assertFalse("more results still to come", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = true, fromSearch = true))
+        assertTrue("a lone search result with nothing after it", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 1, hasNext = false, fromSearch = true))
+        assertTrue("a search result reached its end", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = false, fromSearch = true))
+    }
+
+    @Test fun repeatAllGrowsALoneSearchResultButLeavesABuiltQueueLooping() {
+        // A single searched song on repeat-all reports hasNext = true (it wraps to itself) yet should still
+        // grow instead of looping one song forever; a real multi-song search result is left to loop.
+        assertTrue("a lone search result would only loop itself", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 1, hasNext = true, fromSearch = true))
+        assertFalse("a real search queue is left to loop", QueueRefill.shouldGrow(Player.REPEAT_MODE_ALL, itemCount = 12, hasNext = true, fromSearch = true))
     }
 
     @Test fun repeatOneNeverGrows() {
-        assertFalse(QueueRefill.shouldGrow(Player.REPEAT_MODE_ONE, itemCount = 1, hasNext = true))
-        assertFalse(QueueRefill.shouldGrow(Player.REPEAT_MODE_ONE, itemCount = 8, hasNext = false))
+        assertFalse(QueueRefill.shouldGrow(Player.REPEAT_MODE_ONE, itemCount = 1, hasNext = true, fromSearch = true))
+        assertFalse(QueueRefill.shouldGrow(Player.REPEAT_MODE_ONE, itemCount = 8, hasNext = false, fromSearch = true))
     }
 }

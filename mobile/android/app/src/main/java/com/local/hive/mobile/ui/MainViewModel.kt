@@ -269,8 +269,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- playback ----
 
-    fun play(tracks: List<Track>, index: Int = 0) = app.player.play(tracks, index)
-    fun shuffle(tracks: List<Track>) = app.player.play(tracks, shuffle = true)
+    fun play(tracks: List<Track>, index: Int = 0, fromSearch: Boolean = false) = app.player.play(tracks, index, fromSearch = fromSearch)
+    fun shuffle(tracks: List<Track>, fromSearch: Boolean = false) = app.player.play(tracks, shuffle = true, fromSearch = fromSearch)
     fun playNext(tracks: List<Track>) = app.player.playNext(tracks)
     fun addToQueue(tracks: List<Track>) = app.player.addToQueue(tracks)
     val player get() = app.player
@@ -439,9 +439,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Library songs play from the phone; a streamed song plays through the PC or as a preview. Songs with neither are skipped. */
     private fun mediaFor(row: PlaylistRow): MediaItem? =
         row.track?.toMediaItem() ?: row.stream?.let { s -> streamUri(s)?.let { s.toMediaItem(it) } }
-    fun playRows(rows: List<PlaylistRow>, index: Int = 0, shuffle: Boolean = false) {
+    fun playRows(rows: List<PlaylistRow>, index: Int = 0, shuffle: Boolean = false, fromSearch: Boolean = false) {
         val items = rows.map(::mediaFor)
-        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle)
+        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle, fromSearch = fromSearch)
     }
     fun playNextRows(rows: List<PlaylistRow>) = app.player.playNextMedia(rows.mapNotNull(::mediaFor))
     fun addToQueueRows(rows: List<PlaylistRow>) = app.player.addToQueueMedia(rows.mapNotNull(::mediaFor))
@@ -531,9 +531,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: streamUri(song)?.let { song.toMediaItem(it) }
         }
     }
-    fun playStreams(songs: List<StreamTrack>, index: Int = 0, shuffle: Boolean = false) = viewModelScope.launch {
+    fun playStreams(songs: List<StreamTrack>, index: Int = 0, shuffle: Boolean = false, fromSearch: Boolean = false) = viewModelScope.launch {
         val items = streamMedia(songs)
-        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle)
+        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle, fromSearch = fromSearch)
     }
     fun playNextStreams(songs: List<StreamTrack>) = viewModelScope.launch { app.player.playNextMedia(streamMedia(songs).filterNotNull()) }
     fun addToQueueStreams(songs: List<StreamTrack>) = viewModelScope.launch { app.player.addToQueueMedia(streamMedia(songs).filterNotNull()) }

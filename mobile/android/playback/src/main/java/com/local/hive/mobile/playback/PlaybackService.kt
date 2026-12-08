@@ -234,7 +234,7 @@ class PlaybackService : MediaLibraryService() {
             private var seeded: String? = null
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) return
-                if (!QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem())) return
+                if (!QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem(), queueFromSearch(player))) return
                 val item = player.currentMediaItem ?: return
                 if (seeded == item.mediaId) return
                 val streamed = item.localConfiguration?.uri?.let { com.local.hive.mobile.data.wantedFrom(it) }
@@ -250,7 +250,7 @@ class PlaybackService : MediaLibraryService() {
                     if (items.isEmpty()) { seeded = null; return@launch }
                     kotlinx.coroutines.withContext(Dispatchers.Main) {
                         // Only if the queue still ends at that song (nothing was picked meanwhile).
-                        if (player.currentMediaItem?.mediaId != item.mediaId || !QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem())) { seeded = null; return@withContext }
+                        if (player.currentMediaItem?.mediaId != item.mediaId || !QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem(), queueFromSearch(player))) { seeded = null; return@withContext }
                         val inQueue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                         player.addMediaItems(items.filter { it.mediaId !in inQueue })
                         seeded = null // done: the same song reached again later grows its own queue
@@ -1220,3 +1220,11 @@ const val PLAYBACK_CHANNEL = "hive-playback"
 
 /** Library songs the player has open now, so their files aren't rewritten under it. */
 object OpenSongs { @Volatile var ids: Set<Long> = emptySet() }
+
+/**
+ * Whether the current queue was started from a search (the search bar or Favorites search) and so may
+ * fill out when it runs dry. The mark rides on the queue's first item (see [EXTRA_FROM_SEARCH]); a chosen
+ * album, EP, playlist or single song carries no mark and is left exactly as set.
+ */
+private fun queueFromSearch(player: Player): Boolean =
+    player.mediaItemCount > 0 && player.getMediaItemAt(0).requestMetadata.extras?.getBoolean(EXTRA_FROM_SEARCH, false) == true

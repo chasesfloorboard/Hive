@@ -459,6 +459,8 @@ fun TrackList(
     dimFrom: Int? = null,
     /** Tapping a dimmed (non-matching) row clears the search instead of playing — the next tap hits a clear row. */
     onDimTap: (() -> Unit)? = null,
+    /** This list is a search result (e.g. Favorites search): a queue played from it may fill out when dry. */
+    fromSearch: Boolean = false,
 ) {
     val loved by vm.lovedIds.collectAsStateWithLifecycle()
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
@@ -474,8 +476,8 @@ fun TrackList(
     val dimBlur by animateDpAsState(if (!restRevealed && dimFrom != null) 3.dp else 0.dp, tween(260), label = "dimBlur")
     val dimAlpha by animateFloatAsState(if (!restRevealed && dimFrom != null) 0.45f else 1f, tween(260), label = "dimAlpha")
     if (rows == null) PickableList(tracks = tracks) else PickableList(tracks = rows.mapNotNull { it.track }, streams = rows.filter { it.track == null }.mapNotNull { it.stream })
-    val play = { if (rows == null) vm.play(tracks) else vm.playRows(rows) }
-    val shuffle = { if (rows == null) vm.shuffle(tracks) else vm.playRows(rows, shuffle = true) }
+    val play = { if (rows == null) vm.play(tracks, fromSearch = fromSearch) else vm.playRows(rows, fromSearch = fromSearch) }
+    val shuffle = { if (rows == null) vm.shuffle(tracks, fromSearch = fromSearch) else vm.playRows(rows, shuffle = true, fromSearch = fromSearch) }
     // Hold a song and drag: the songs between are picked (keys as the rows below use them).
     val dragRows: Map<Any, Any> = remember(tracks, rows) {
         if (rows == null) tracks.associateBy<Track, Any> { it.id }
@@ -500,7 +502,7 @@ fun TrackList(
                         val rowModifier = if (isRest) {
                             if (dimBlur > 0.dp) Modifier.blur(dimBlur).alpha(dimAlpha) else Modifier.alpha(dimAlpha)
                         } else Modifier
-                        Box(rowModifier) { TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.play(tracks, i) }) }
+                        Box(rowModifier) { TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.play(tracks, i, fromSearch = fromSearch) }) }
                         // Tapping the blurred rest fades away the blur and reveals the tracks underneath without jumping or clearing search
                         if (isRest && !restRevealed) {
                             Box(Modifier.matchParentSize().clickable {
@@ -517,8 +519,8 @@ fun TrackList(
                         } else Modifier
                         Box(rowModifier) {
                             val t = r.track
-                            if (t != null) TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.playRows(rows, i) })
-                            else r.stream?.let { st -> StreamRow(st, now.mediaId == st.key, now.isPlaying, full, onClick = { vm.playRows(rows, i) }, vm = vm) }
+                            if (t != null) TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.playRows(rows, i, fromSearch = fromSearch) })
+                            else r.stream?.let { st -> StreamRow(st, now.mediaId == st.key, now.isPlaying, full, onClick = { vm.playRows(rows, i, fromSearch = fromSearch) }, vm = vm) }
                         }
                         if (isRest && !restRevealed) {
                             Box(Modifier.matchParentSize().clickable {

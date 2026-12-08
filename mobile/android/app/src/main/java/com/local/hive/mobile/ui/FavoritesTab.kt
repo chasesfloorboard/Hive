@@ -195,7 +195,7 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
                     // Liked streamed songs among them, in the same order.
                     val rows by rememberComputed<List<PlaylistRow>?>(null, tracks, streams, sort, favoritedAt) { if (streams.isEmpty()) null else favoriteRows(tracks, streams, sort, favoritedAt) }
                     TrackList(vm, sorted, actions, bottom, rows = rows, emptyTitle = if (q.isEmpty()) "No favorite songs yet" else "No favorite songs match", emptyBody = if (q.isEmpty()) "Tap ♥ on a song, or pair with Hive on your PC to bring your Favorites over." else "Nothing in Favorites matches “${query.trim()}”.",
-                        indexed = sort == TrackSort.Title,
+                        indexed = sort == TrackSort.Title, fromSearch = q.isNotEmpty(),
                         sortHeader = { count, shuffle, play -> ListHeader(TrackSort.entries, sort, { if (it == TrackSort.Added) "Date favorited" else it.label }, { sort = it }, count, shuffle, play) })
                 }
                 FavoriteView.Home -> FavoritesHome(vm, nav, tracks, streams, shownTiles, images[com.local.hive.mobile.data.PlaylistImages.FAVORITES], bottom, searching = q.isNotEmpty())

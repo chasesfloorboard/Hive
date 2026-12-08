@@ -34,10 +34,11 @@ object QueueRefill {
      * Under repeat-all a lone song reports hasNext = true (it wraps to itself), so [hasNext] alone can't
      * be trusted; the item count is what tells a one-song "loop" apart from a built queue.
      */
-    fun shouldGrow(repeatMode: Int, itemCount: Int, hasNext: Boolean): Boolean = when (repeatMode) {
-        Player.REPEAT_MODE_ONE -> false
-        Player.REPEAT_MODE_ALL -> itemCount <= 1
-        else -> !hasNext && itemCount <= SMALL_QUEUE_MAX
+    fun shouldGrow(repeatMode: Int, itemCount: Int, hasNext: Boolean, fromSearch: Boolean): Boolean = when {
+        !fromSearch -> false
+        repeatMode == Player.REPEAT_MODE_ONE -> false
+        repeatMode == Player.REPEAT_MODE_ALL -> itemCount <= 1
+        else -> !hasNext
     }
 
     fun next(seedId: Long, mix: List<Track>, favorites: List<Track>, inQueue: Set<Long>, max: Int = MAX): List<Track> {

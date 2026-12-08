@@ -766,9 +766,9 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
                 }
                 if (results.isNotEmpty() || likedHits.isNotEmpty()) {
                     item { HiveLabel("Songs", Modifier.padding(start = 18.dp, top = 10.dp, bottom = 4.dp)) }
-                    itemsIndexed(results, key = { _, t -> "t" + t.id }) { i, t -> TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.recordSearch(q); vm.play(results, i) }) }
+                    itemsIndexed(results, key = { _, t -> "t" + t.id }) { i, t -> TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.recordSearch(q); vm.play(results, i, fromSearch = true) }) }
                     // Liked Apple Music and Spotify songs are in Favorites, so search finds them too.
-                    itemsIndexed(likedHits, key = { _, s -> "s" + s.key }) { i, s -> StreamRow(s, now.mediaId == s.key, now.isPlaying, full, onClick = { vm.recordSearch(q); vm.playStreams(likedHits, i) }, vm = vm) }
+                    itemsIndexed(likedHits, key = { _, s -> "s" + s.key }) { i, s -> StreamRow(s, now.mediaId == s.key, now.isPlaying, full, onClick = { vm.recordSearch(q); vm.playStreams(likedHits, i, fromSearch = true) }, vm = vm) }
                 }
             }
         }
