@@ -20,6 +20,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.LibraryResult
@@ -240,34 +241,57 @@ class PlaybackService : MediaLibraryService() {
                 if (upNext.firstOrNull() == mediaItem?.mediaId) upNext.removeAt(0) else if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) upNext.clear()
             }
         })
-        // Auto DJ for streamed songs: when an Apple Music or Spotify song is the last in the queue,
-        // similar songs (YouTube Music's radio from it) are added after it, so the music carries on.
+        // Auto DJ: when the queue reaches its last song with nothing after it, the music carries on —
+        // after one of the phone's own songs, similar songs grown from the library (and Favorites once
+        // nothing is close enough); after a streamed Apple Music or Spotify song, YouTube Music's radio.
+        // So a single song — say the one result of a search — never just stops.
         player.addListener(object : Player.Listener {
             private var seeded: String? = null
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) return
                 if (player.repeatMode != Player.REPEAT_MODE_OFF || player.hasNextMediaItem()) return
                 val item = player.currentMediaItem ?: return
-                val song = item.localConfiguration?.uri?.let { com.local.hive.mobile.data.wantedFrom(it) }
-                if (song == null) { android.util.Log.i("Hive", "Auto DJ: last song isn't streamed (${item.localConfiguration?.uri?.scheme})"); return }
                 if (seeded == item.mediaId) return
+                val streamed = item.localConfiguration?.uri?.let { com.local.hive.mobile.data.wantedFrom(it) }
+                val localId = item.mediaId.substringAfterLast('|').toLongOrNull()
+                if (streamed == null && localId == null) {
+                    android.util.Log.i("Hive", "Auto DJ: last song isn't a library or streamed song (${item.localConfiguration?.uri?.scheme})"); return
+                }
                 seeded = item.mediaId
+                // Read off the player on its own thread (this callback) before going to IO for the picks.
+                val inQueueIds = (0 until player.mediaItemCount).mapNotNullTo(HashSet()) { player.getMediaItemAt(it).mediaId.substringAfterLast('|').toLongOrNull() }
                 scope.launch(Dispatchers.IO) {
-                    val tracks = runCatching { app.youTubeMusic.radio(song) }.onFailure { android.util.Log.w("Hive", "Auto DJ: ${it.message}") }.getOrNull().orEmpty()
-                    android.util.Log.i("Hive", "Auto DJ: ${tracks.size} songs like ${song.title}")
-                    if (tracks.isEmpty()) return@launch
-                    runCatching { app.dao.upsertStreamTracks(tracks) }
-                    val items = tracks.map { t -> t.toMediaItem(com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(t.key, t.title, t.artist, t.album, t.durationMs))) }
+                    val items = if (streamed != null) streamedRadio(streamed) else localRefill(localId!!, inQueueIds)
+                    if (items.isEmpty()) { seeded = null; return@launch }
                     kotlinx.coroutines.withContext(Dispatchers.Main) {
                         // Only if the queue still ends at that song (nothing was picked meanwhile).
                         if (player.currentMediaItem?.mediaId != item.mediaId || player.hasNextMediaItem()) { seeded = null; return@withContext }
                         val inQueue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                         player.addMediaItems(items.filter { it.mediaId !in inQueue })
-                        seeded = null // done: the same song picked again later grows its own queue
+                        seeded = null // done: the same song reached again later grows its own queue
                         // A song that had already ended (or failed) with nothing after it: carry on now.
                         if (player.playbackState == Player.STATE_ENDED || player.playerError != null) { player.seekToNextMediaItem(); player.prepare(); player.play() }
                     }
                 }
+            }
+
+            private suspend fun streamedRadio(song: com.local.hive.mobile.data.WantedSong): List<MediaItem> {
+                val tracks = runCatching { app.youTubeMusic.radio(song) }.onFailure { android.util.Log.w("Hive", "Auto DJ: ${it.message}") }.getOrNull().orEmpty()
+                android.util.Log.i("Hive", "Auto DJ: ${tracks.size} songs like ${song.title}")
+                if (tracks.isEmpty()) return emptyList()
+                runCatching { app.dao.upsertStreamTracks(tracks) }
+                return tracks.map { t -> t.toMediaItem(com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(t.key, t.title, t.artist, t.album, t.durationMs))) }
+            }
+
+            private suspend fun localRefill(trackId: Long, inQueueIds: Set<Long>): List<MediaItem> {
+                val library = runCatching { app.dao.allTracks() }.getOrNull().orEmpty()
+                val seed = library.firstOrNull { it.id == trackId } ?: return emptyList()
+                val plays = runCatching { app.dao.playCounts().associate { it.trackId to it.plays } }.getOrDefault(emptyMap())
+                val favorites = runCatching { app.dao.lovedTracks().first() }.getOrNull().orEmpty()
+                val mix = AutoDj.build(listOf(seed), library, plays, favorites.mapTo(HashSet()) { it.id })
+                val chosen = QueueRefill.next(seed.id, mix, favorites, inQueueIds)
+                android.util.Log.i("Hive", "Auto DJ: ${chosen.size} library songs after ${seed.title}")
+                return chosen.map { it.toMediaItem() }
             }
         })
         // The next 20 streamed songs are found on YouTube Music while this one plays, so they start at once:
