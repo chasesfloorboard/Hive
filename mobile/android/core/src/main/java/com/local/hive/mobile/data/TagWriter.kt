@@ -101,8 +101,11 @@ object TagWriter {
 
     init { TagOptionSingleton.getInstance().isAndroid = true }
 
+    /** One writer per song at a time: a user edit and a background Love/rating pass share fixed temp paths. */
+    private val perTrack = KeyedMutex<Long>()
+
     /** Writes [edit] (and [covers], JPEGs or PNGs) into [track]'s file. */
-    suspend fun write(context: Context, track: Track, edit: TagEdit, covers: CoverEdit? = null) = withContext(Dispatchers.IO) {
+    suspend fun write(context: Context, track: Track, edit: TagEdit, covers: CoverEdit? = null) = perTrack.withLock(track.id) { withContext(Dispatchers.IO) {
         val ext = track.fileName.substringAfterLast('.', "").lowercase()
         if (ext !in WRITABLE) throw IOException("Hive can't write tags into .$ext files")
         val dir = File(context.cacheDir, "tag-edit").apply { mkdirs() }
@@ -147,7 +150,7 @@ object TagWriter {
         } finally {
             work.delete(); backup.delete()
         }
-    }
+    } }
 
     private fun invalidateCoverCache(context: Context, track: Track) {
         File(context.cacheDir, "embedded-art-v2/${track.albumId}.img").delete()
