@@ -43,10 +43,14 @@ class QueueRefillTest {
         assertTrue(QueueRefill.next(seed.id, mix = emptyList(), favorites = emptyList(), inQueue = emptySet()).isEmpty())
     }
 
-    @Test fun repeatOffGrowsOnlyAtTheEndOfTheQueue() {
+    @Test fun repeatOffGrowsOnlyASparseResultAtItsEndNeverAChosenAlbumOrPlaylist() {
+        // A chosen album/playlist is left exactly as set: more to come, or ended — it never fills with others.
         assertFalse("more songs still to come", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = true))
-        assertTrue("reached the last song", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = false))
+        assertFalse("a chosen album played to its end just stops", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 5, hasNext = false))
+        assertFalse("a full playlist played to its end just stops", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 30, hasNext = false))
+        // A sparse result (a search that came up with one or two songs, a lone song) carries on.
         assertTrue("a lone song with nothing after it", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 1, hasNext = false))
+        assertTrue("a two-result search with nothing after it", QueueRefill.shouldGrow(Player.REPEAT_MODE_OFF, itemCount = 2, hasNext = false))
     }
 
     @Test fun repeatAllGrowsALoneSongButLeavesABuiltQueueLooping() {
