@@ -52,6 +52,26 @@ class LockPlayerPolicyTest {
     }
 
     @Test
+    fun aDeliberateAppCoverIsDistinguishedFromSystemUisBriefWakeTransitionCover() {
+        // SystemUI's own wake-transition cover lands within the re-assert window (measured ~28-125 ms on
+        // device): that is NOT a foreground-app cover, so it may still be re-asserted.
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = false, elapsedSinceOpenMs = 66L))
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = false, elapsedSinceOpenMs = LockPlayerPolicy.REASSERT_WINDOW_MS))
+        assertTrue(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 66L, reassertAttempts = 0))
+
+        // The user opening the camera (double-press power) or tapping a notification comes only after the
+        // player has been visible a while (681 ms in the real bug report): that IS a foreground-app cover,
+        // dismissed like Back/Home and never re-asserted.
+        assertTrue(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = false, elapsedSinceOpenMs = 681L))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 681L, reassertAttempts = 0))
+
+        // Only while locked, with the screen awake, and not already leaving.
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = false, displayAwake = true, leaving = false, elapsedSinceOpenMs = 681L))
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = false, leaving = false, elapsedSinceOpenMs = 681L))
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = true, elapsedSinceOpenMs = 681L))
+    }
+
+    @Test
     fun reassertRefusedWhenDisplayOffUnlockedDismissedInCallOrPastWindow() {
         assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = false, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
         assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = false, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))

@@ -21,8 +21,15 @@ object LockPlayerPolicy {
     /** Matches android.view.Display.STATE_ON (constant integer so pure JVM unit tests need no stub). */
     const val STATE_ON = 2
 
-    /** Window after opening in which a SystemUI notification/keyguard takeover may be re-asserted once. */
-    const val REASSERT_WINDOW_MS = 2_000L
+    /**
+     * Window after opening in which a cover is SystemUI's own brief wake transition (a notification /
+     * keyguard / AOD-exit takeover), which may be re-asserted once. On real devices that cover lands
+     * within ~50-150 ms of the player opening; anything later is the user bringing another app to the
+     * front (the camera via double-press power, a tapped notification), which must NOT be fought — see
+     * [isForegroundAppCover]. 400 ms keeps a generous margin over the measured SystemUI transition while
+     * staying well below a human's fastest deliberate app launch (~600 ms+).
+     */
+    const val REASSERT_WINDOW_MS = 400L
 
     /** Maximum automatic re-assertions per screen wake (1 makes wake loops mathematically impossible). */
     const val MAX_REASSERT_ATTEMPTS = 1
@@ -146,6 +153,21 @@ object LockPlayerPolicy {
             !alarmActive &&
             elapsedSinceOpenMs in 0..REASSERT_WINDOW_MS &&
             reassertAttempts < MAX_REASSERT_ATTEMPTS
+
+    /**
+     * True when the lock player was covered by another foreground activity the USER brought up — the
+     * camera (double-press power), a tapped notification, any app launched over the lock screen — rather
+     * than by SystemUI's brief wake-transition cover. SystemUI's cover lands within [REASSERT_WINDOW_MS]
+     * of opening; a deliberate app launch comes only after the player has been visible a while. Such a
+     * cover dismisses the player exactly like Back/Home (and it stays away until the screen truly sleeps
+     * and wakes) — it must never be re-asserted over.
+     */
+    fun isForegroundAppCover(
+        isLocked: Boolean,
+        displayAwake: Boolean,
+        leaving: Boolean,
+        elapsedSinceOpenMs: Long,
+    ): Boolean = isLocked && displayAwake && !leaving && elapsedSinceOpenMs > REASSERT_WINDOW_MS
 
     /**
      * When playback begins while the phone is locked AND its built-in screen is already awake (for example,

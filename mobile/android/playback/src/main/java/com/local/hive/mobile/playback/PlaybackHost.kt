@@ -47,8 +47,14 @@ interface PlaybackUiBridge {
     fun wasRecentlyForeground(): Boolean
     /** Show Hive's lock-screen player if it's enabled and wanted. */
     fun showLockPlayerIfWanted(context: Context, hiveForeground: Boolean)
-    /** The screen went off or came on while locked. */
-    fun lockScreenChanged()
+    /**
+     * The screen went off or came on while locked. [realDisplayOff] is true only for a genuine
+     * Display-0 power-off (STATE_ON -> off, seen via the DisplayListener), NOT the spurious
+     * ACTION_SCREEN_OFF / "dreaming" broadcasts that fire while Display 0 stays on (e.g. the AOD flap a
+     * secure camera triggers over the lock screen). A real power-off is the only signal that clears the
+     * "yielded to a foreground app" state so the player can come back on the next wake.
+     */
+    fun lockScreenChanged(realDisplayOff: Boolean = false)
     /** An alarm started ringing or firing: immediately step the lock-screen player aside. */
     fun dismissLockPlayerForAlarm()
 }

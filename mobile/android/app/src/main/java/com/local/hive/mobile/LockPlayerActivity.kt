@@ -278,6 +278,22 @@ class LockPlayerActivity : ComponentActivity() {
             return
         }
         val elapsed = System.currentTimeMillis() - openedAt
+        if (LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = leaving, elapsedSinceOpenMs = elapsed)) {
+            // The user brought another app to the front over the player (camera via double-press power, a
+            // tapped notification). Treat it exactly like Back/Home: step aside to whatever is behind and
+            // stay away until the screen truly sleeps and wakes. Never re-assert over it.
+            reassertRunnable?.let { mainHandler.removeCallbacks(it) }
+            reassertRunnable = null
+            unlockReShowRunnable?.let { mainHandler.removeCallbacks(it) }
+            unlockReShowRunnable = null
+            sentAway = true
+            yieldedToForegroundApp = true
+            leaving("yielded to a foreground app (${elapsed}ms after open)")
+            dismissToPrevious()
+            if (activeInstance === this) activeInstance = null
+            finishAndRemoveTask()
+            return
+        }
         if (LockPlayerPolicy.shouldReassertOnStop(
                 isLocked = true,
                 displayOn = true,
@@ -369,11 +385,23 @@ class LockPlayerActivity : ComponentActivity() {
         @Volatile private var resumed = false
         /** Bounded wake-transition re-assertions used on the current wake (reset only when Display 0 sleeps). */
         @Volatile private var reassertAttempts = 0
+        /**
+         * The user brought another app to the front over the lock player (the camera via double-press
+         * power, a tapped notification, any launched app): the player yielded to it just like Back/Home
+         * and must STAY away until the phone's screen genuinely powers off and on again — never fought
+         * back, and not revived by the AOD "dreaming" flap a secure camera triggers while Display 0 stays
+         * on. Cleared only by a real Display-0 power-off ([screenChanged] with realDisplayOff) or an unlock.
+         */
+        @Volatile private var yieldedToForegroundApp = false
 
         /** The screen went off or came on: a player sent away with Home/Back may show again. */
         // A real display-off clears sentAway, cooldown, and the 1-shot re-assert budget so the next wake is fresh.
-        fun screenChanged() {
+        // Only a GENUINE Display-0 power-off ([realDisplayOff]) also clears the "yielded to a foreground app"
+        // latch — the spurious ACTION_SCREEN_OFF / "dreaming" flaps a secure camera triggers over the lock
+        // screen keep Display 0 on and must NOT revive the player the user set aside to use that app.
+        fun screenChanged(realDisplayOff: Boolean = false) {
             sentAway = false
+            if (realDisplayOff) yieldedToForegroundApp = false
             lastShowAttemptAt = 0L
             reassertAttempts = 0
             screenChangedAt = System.currentTimeMillis()
@@ -473,6 +501,7 @@ class LockPlayerActivity : ComponentActivity() {
                 !permitted(context) -> "no draw-over-other-apps permission"
                 inCall(context) -> "a call is in progress"
                 LockPlayerPolicy.isAlarmActive(context) -> "an alarm is active"
+                yieldedToForegroundApp -> "yielded to a foreground app (until the screen truly sleeps)"
                 sentAway -> "the user sent it away"
                 !isLocked -> "phone is unlocked"
                 minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap -> "shown a moment ago"

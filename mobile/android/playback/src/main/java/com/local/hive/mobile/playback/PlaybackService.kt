@@ -487,7 +487,9 @@ class PlaybackService : MediaLibraryService() {
                     when (LockPlayerPolicy.classifyDisplayTransition(prev, state)) {
                         DisplayTransition.TURNED_OFF -> {
                             cancelPostWakeLockCheck()
-                            bridge.lockScreenChanged()
+                            // The phone's own screen genuinely powered off (not an AOD "dreaming" flap that
+                            // keeps Display 0 on): this is the real sleep that lets the lock player come back.
+                            bridge.lockScreenChanged(realDisplayOff = true)
                             CarLog.lockPlayer(this@PlaybackService, "display 0 OFF (${LockPlayerPolicy.displayStateName(prev)}->${LockPlayerPolicy.displayStateName(state)}); wants=${wantsLockPlayer(player)}")
                         }
                         DisplayTransition.TURNED_ON -> {
