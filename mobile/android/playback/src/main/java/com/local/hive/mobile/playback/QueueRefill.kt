@@ -16,23 +16,16 @@ object QueueRefill {
     const val MAX = AutoDj.SIZE
 
     /**
-     * A dry queue this small or smaller is a sparse result — a search that turned up only one or two songs,
-     * or a single song played on its own — which should fill out so it doesn't just stop. A larger queue is
-     * something the listener chose to play in full (an album, a playlist), and is left exactly as set.
-     */
-    const val SMALL_QUEUE_MAX = 2
-
-    /**
-     * Whether to grow the queue now, given the player's [repeatMode], its [itemCount], and media3's own
-     * [hasNext] (which already accounts for repeat and shuffle). The music grows ONLY to carry on a sparse
-     * result (a search that came up with one or two songs, a lone song) — never a chosen album or playlist:
-     *  - repeat off: only when there is no next song AND the whole queue is sparse ([SMALL_QUEUE_MAX] or
-     *    fewer). A chosen album or playlist played to its end just stops, as the listener set it to.
-     *  - repeat all: only when a lone song would otherwise just loop itself — a real multi-song queue (an
-     *    album or playlist on repeat) is left to loop, never filled with other songs.
+     * Whether to grow the queue now, given where it came from ([fromSearch]), the player's [repeatMode],
+     * its [itemCount], and media3's own [hasNext] (which already accounts for repeat and shuffle). The
+     * queue grows ONLY when it was started from a search (the search bar or Favorites search) — the one
+     * place the listener wants a thin result carried on. A chosen album, EP, playlist or lone song, however
+     * few tracks it has, is left exactly as set:
+     *  - not from a search: never — repeat off stops at the end, repeat all loops.
      *  - repeat one: never — that one song is meant to repeat.
-     * Under repeat-all a lone song reports hasNext = true (it wraps to itself), so [hasNext] alone can't
-     * be trusted; the item count is what tells a one-song "loop" apart from a built queue.
+     *  - repeat all: only when a lone search result ([itemCount] <= 1) would otherwise loop itself; a built
+     *    multi-song queue on repeat is left to loop, never filled with other songs.
+     *  - repeat off: when there is no next song (the search result has played out).
      */
     fun shouldGrow(repeatMode: Int, itemCount: Int, hasNext: Boolean, fromSearch: Boolean): Boolean = when {
         !fromSearch -> false
