@@ -32,6 +32,20 @@ object TrackMatcher {
             .replace(nonWord, "")
     }
 
+    /**
+     * Two tracks are known to be from DIFFERENT releases: both name an album and the albums differ
+     * (after the same normalization titles use). A blank album on either side is never "different"
+     * — we can't prove it, so such a pair is still allowed to match. Used to stop sync pairing a
+     * song to a same-titled copy on another album (e.g. King of the Mischievous South Vol. 2 ↔ the
+     * later King of the Mischievous South), which would otherwise bleed one release's loves/ratings
+     * onto the other. Matches the desktop stream-love `sameAlbum` rule, kept release-scoped.
+     */
+    fun differentAlbum(a: String, b: String): Boolean {
+        val x = normalize(a)
+        val y = normalize(b)
+        return x.isNotEmpty() && y.isNotEmpty() && x != y
+    }
+
     /** Lower-cased individual artist names, split on the separators taggers use. */
     fun artistParts(value: String): Set<String> =
         value.split(artistSeparators)
@@ -52,7 +66,7 @@ object TrackMatcher {
          * [album]: when several copies fit (a single and the same song on its album, often the same
          * length), the one on the same album is taken.
          */
-        fun match(title: String, artist: String, albumArtist: String, durationMs: Long, album: String = ""): Candidate? {
+        fun match(title: String, artist: String, albumArtist: String, durationMs: Long, album: String = "", strictAlbum: Boolean = false): Candidate? {
             val entries = byTitle[normalize(title)].orEmpty()
             if (entries.isEmpty()) return null
             val mine = artistParts(artist) + artistParts(albumArtist)
@@ -61,6 +75,9 @@ object TrackMatcher {
                 mine.isEmpty() || theirs.isEmpty() || mine.any { it in theirs } ||
                     mine.any { m -> theirs.any { t -> m.contains(t) || t.contains(m) } }
             }.map { it.candidate }
+                // Sync pairing (strictAlbum): never pair across a KNOWN-different album, so a song's
+                // love/rating stays on its own release. Blank album on either side still pairs.
+                .filter { !strictAlbum || !differentAlbum(album, it.album) }
             if (sameArtist.isEmpty()) return null
             if (sameArtist.size == 1) return sameArtist[0].takeIf { durationOk(it.durationMs, durationMs) }
             val mineAlbum = normalize(album)
@@ -70,13 +87,17 @@ object TrackMatcher {
         }
 
         /** Every candidate that is this song, closest in length first (a song kept in several versions or copies). */
-        fun matches(title: String, artist: String, albumArtist: String, durationMs: Long): List<Candidate> {
+        fun matches(title: String, artist: String, albumArtist: String, durationMs: Long, album: String = "", strictAlbum: Boolean = false): List<Candidate> {
             val mine = artistParts(artist) + artistParts(albumArtist)
             return byTitle[normalize(title)].orEmpty().filter { e ->
                 val theirs = e.artists
                 mine.isEmpty() || theirs.isEmpty() || mine.any { it in theirs } ||
                     mine.any { m -> theirs.any { t -> m.contains(t) || t.contains(m) } }
-            }.map { it.candidate }.filter { durationOk(it.durationMs, durationMs) }.sortedBy { abs(it.durationMs - durationMs) }
+            }.map { it.candidate }
+                .filter { durationOk(it.durationMs, durationMs) }
+                // Sync pairing (strictAlbum): drop copies on a KNOWN-different album (release-scoped).
+                .filter { !strictAlbum || !differentAlbum(album, it.album) }
+                .sortedBy { abs(it.durationMs - durationMs) }
         }
 
         private fun durationOk(pc: Long, phone: Long) =

@@ -331,7 +331,7 @@ class SyncEngine(
         val matches = phone.mapNotNull { t ->
             val pc = bySize[t.sizeBytes]?.firstOrNull { close(it.duration, t.durationMs) }
                 ?: byName[t.fileName.lowercase()]?.firstOrNull { it.duration > 0 && t.durationMs > 0 && close(it.duration, t.durationMs) }
-            (pc?.id ?: index.match(t.title, t.artist, t.albumArtist, t.durationMs, t.album)?.key)?.let { PcMatch(t.id, it) }
+            (pc?.id ?: index.match(t.title, t.artist, t.albumArtist, t.durationMs, t.album, strictAlbum = true)?.key)?.let { PcMatch(t.id, it) }
         }
         step("match ${phone.size} phone tracks -> ${matches.size}")
         dao.replaceMatches(matches)

@@ -28,6 +28,25 @@ class TrackMatcherTest {
         assertTrue(index.match("Music", "underscores", "", 180_000) != null)
     }
 
+    @Test fun strictAlbumNeverPairsAcrossADifferentRelease() {
+        // The bug: downloading "King of the Mischievous South" paired its tracks to the loved+rated
+        // "...Vol. 2" copies (same title, artist and length), so Vol. 2's loves/ratings bled across.
+        val vol2 = TrackMatcher.Candidate("vol2", "COLE PIMP", "Denzel Curry", "Denzel Curry", 200_000, "King Of The Mischievous South Vol. 2")
+        val index = TrackMatcher.Index(listOf(vol2))
+        // Lenient (default) still matches across albums — history mapping and streamed lookups rely on it.
+        assertEquals("vol2", index.match("COLE PIMP", "Denzel Curry", "", 200_000, "KING OF THE MISCHIEVOUS SOUTH")?.key)
+        // Sync pairing is release-scoped: a KNOWN-different album never pairs.
+        assertNull(index.match("COLE PIMP", "Denzel Curry", "", 200_000, "KING OF THE MISCHIEVOUS SOUTH", strictAlbum = true))
+        assertTrue(index.matches("COLE PIMP", "Denzel Curry", "", 200_000, "KING OF THE MISCHIEVOUS SOUTH", strictAlbum = true).isEmpty())
+        // The same release still pairs (case/punctuation/diacritics folded).
+        assertEquals("vol2", index.match("COLE PIMP", "Denzel Curry", "", 200_000, "king of the mischievous south vol 2", strictAlbum = true)?.key)
+        // A blank album on either side can't be proven different, so it still pairs (untagged files sync).
+        assertEquals("vol2", index.match("COLE PIMP", "Denzel Curry", "", 200_000, "", strictAlbum = true)?.key)
+        assertTrue(TrackMatcher.differentAlbum("OK Computer", "OK NOT OK"))
+        assertTrue(!TrackMatcher.differentAlbum("OK Computer", ""))
+        assertTrue(!TrackMatcher.differentAlbum("OK Computer", "ok computer"))
+    }
+
     @Test fun matchesAcrossFeatCreditsAndPunctuation() {
         val index = TrackMatcher.Index(listOf(c("pc1", "Together (feat. Nikki Nair, Jessy Lanza & Prentiss)", "The Avalanches")))
         assertEquals("pc1", index.match("Together", "The Avalanches", "", 201_000)?.key)

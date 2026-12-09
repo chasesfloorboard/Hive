@@ -49,8 +49,8 @@ class PcEdits(
         if (missing.isNotEmpty()) {
             val index = TrackMatcher.Index(pcTracks().map { TrackMatcher.Candidate(it.id, it.title, it.artist, it.albumArtist, it.duration, it.album) })
             for (t in dao.tracks(missing.toList())) {
-                (index.match(t.title, t.artist, t.albumArtist, t.durationMs, t.album)
-                    ?: index.match(t.fileName.substringBeforeLast('.').replace(Regex("""^\d+[\s.-]+"""), ""), t.artist, t.albumArtist, t.durationMs))
+                (index.match(t.title, t.artist, t.albumArtist, t.durationMs, t.album, strictAlbum = true)
+                    ?: index.match(t.fileName.substringBeforeLast('.').replace(Regex("""^\d+[\s.-]+"""), ""), t.artist, t.albumArtist, t.durationMs, t.album, strictAlbum = true))
                     ?.let { found[t.id] = it.key }
             }
         }

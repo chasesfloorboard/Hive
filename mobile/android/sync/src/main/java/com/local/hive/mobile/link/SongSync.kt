@@ -120,12 +120,12 @@ object SongPlanner {
         val pcKeys = numbered(pc, "c:", { it.id }) { versionKey(it.title, it.artist, it.albumArtist, it.duration) }
 
         // Pairs, closest in length first, each file used once.
-        val pcIndex = TrackMatcher.Index(pc.map { TrackMatcher.Candidate(it.id, it.title, it.artist, it.albumArtist, it.duration) })
+        val pcIndex = TrackMatcher.Index(pc.map { TrackMatcher.Candidate(it.id, it.title, it.artist, it.albumArtist, it.duration, it.album) })
         val pcById = pc.associateBy { it.id }
         val candidates = ArrayList<Triple<Track, String, Long>>()
         val copiesOf = HashMap<Long, List<String>>()
         for (t in phone) {
-            val found = pcIndex.matches(t.title, t.artist, t.albumArtist, t.durationMs)
+            val found = pcIndex.matches(t.title, t.artist, t.albumArtist, t.durationMs, t.album, strictAlbum = true)
             copiesOf[t.id] = found.map { it.key }
             found.forEach { c -> candidates += Triple(t, c.key, kotlin.math.abs(c.durationMs - t.durationMs)) }
         }
