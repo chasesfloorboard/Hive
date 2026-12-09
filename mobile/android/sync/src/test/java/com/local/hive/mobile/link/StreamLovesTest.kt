@@ -2,8 +2,11 @@ package com.local.hive.mobile.link
 
 import com.local.hive.mobile.data.heartFor
 import com.local.hive.mobile.data.StreamLove
+import com.local.hive.mobile.data.sameAlbum
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamLovesTest {
@@ -23,6 +26,20 @@ class StreamLovesTest {
             ("Кино" to "Группа крови") to "кино|группакрови",
         )
         for ((song, key) in pc) assertEquals(key, StreamLoves.key(song.first, song.second))
+    }
+
+    @Test fun aLikeIsOnlyAutoCarriedOntoTheSameRelease() {
+        // Same release, written differently: case, punctuation and diacritics folded.
+        assertTrue(sameAlbum("King of the Mischievous South, Vol. 2", "KING OF THE MISCHIEVOUS SOUTH VOL. 2"))
+        assertTrue(sameAlbum("Café Bleu", "Cafe Bleu"))
+        // Different releases must NOT match — the whole point of the fix.
+        assertFalse("a later volume is a different album", sameAlbum("King of the Mischievous South, Vol. 1", "King of the Mischievous South, Vol. 2"))
+        assertFalse("a deluxe edition is a different album", sameAlbum("Abbey Road", "Abbey Road (Deluxe Edition)"))
+        assertFalse("OK Computer vs OKNOTOK", sameAlbum("OK Computer", "OKNOTOK 1997 2017"))
+        // A song with no recorded album is never auto-liked (it can still be liked by hand).
+        assertFalse(sameAlbum("", "Some Album"))
+        assertFalse(sameAlbum("Some Album", ""))
+        assertFalse(sameAlbum("", ""))
     }
 
     @Test fun streamedSongsPlayOnThePcThroughYouTubeMusic() {

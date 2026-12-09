@@ -285,6 +285,13 @@ class SyncEngine(
                 matchedKey = fallback.first
                 e = fallback.second
             }
+            // Only carry the like onto a file that is provably the same release:
+            // the album must match the one the song was liked from. A like with
+            // no recorded album, or a file on a different album (a deluxe
+            // edition, a later volume, a compilation), is never auto-liked, so
+            // downloading such an album can't add duplicates to Favorites. A
+            // song can still be liked by hand; this only governs auto-apply.
+            if (!com.local.hive.mobile.data.sameAlbum(e.album, t.album)) continue
             done[matchedKey] = e.at
             if ((loved[t.id]?.loved == true) != e.loved) changes += LoveState(t.id, e.loved, now, pending = store.pairing != null)
         }

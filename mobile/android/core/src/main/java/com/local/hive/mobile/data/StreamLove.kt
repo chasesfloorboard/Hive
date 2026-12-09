@@ -44,6 +44,19 @@ private fun norm(v: String) = Normalizer.normalize(v.lowercase(), Normalizer.For
 fun streamLoveKey(artist: String, title: String) = norm(artist.split(artistSplit).first()) + "|" + norm(title)
 
 /**
+ * Two albums name the same release. Case, diacritics and punctuation are
+ * folded, but distinguishing words are kept: "…Vol. 2" != "…Vol. 2 (Deluxe)",
+ * "OK Computer" != "OK NOT OK". A blank album on either side is never a match —
+ * a like is only auto-carried onto a file that is provably the same release, so
+ * downloading a different album can't auto-like its songs. (The PC twin lives
+ * in app/main/stream-loves.js.)
+ */
+fun sameAlbum(a: String, b: String): Boolean {
+    val x = norm(a); val y = norm(b)
+    return x.isNotEmpty() && x == y
+}
+
+/**
  * The heart for a playing item: a library song's Love, else its streamed like (for a PC song not liked
  * or unliked on the phone, Hive's own Love), or null for what takes none (radio, podcasts, nothing).
  */
