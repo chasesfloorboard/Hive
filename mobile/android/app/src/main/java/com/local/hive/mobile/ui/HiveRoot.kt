@@ -380,6 +380,9 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
                             // Favorites lists liked Apple Music/Spotify songs among the files, newest-favorited together.
                             val favStreams by vm.streamFavorites.collectAsStateWithLifecycle()
                             val favAt by vm.favoritedAt.collectAsStateWithLifecycle()
+                            // Most Played leads with its top artist and top album (each picked on its own).
+                            val mpArtist by vm.mostPlayedArtist.collectAsStateWithLifecycle()
+                            val mpAlbum by vm.mostPlayedAlbum.collectAsStateWithLifecycle()
                             SongsScreen(vm, kind.title, flow, actions, bottomPadding,
                                 streams = if (kind == AutoPlaylist.Favorites) favStreams else emptyList(),
                                 favoritedAt = if (kind == AutoPlaylist.Favorites) favAt else emptyMap(),
@@ -388,7 +391,8 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
                                 FavoriteBarActions(vm, if (kind == AutoPlaylist.Favorites) null else favoritePlaylist("auto:${kind.name}", kind.title, "playlist/${kind.name}"),
                                     if (kind == AutoPlaylist.Favorites) com.local.hive.mobile.data.PlaylistImages.FAVORITES else "auto:${kind.name}")
                             }, imageKey = if (kind == AutoPlaylist.Favorites) com.local.hive.mobile.data.PlaylistImages.FAVORITES else "auto:${kind.name}",
-                                ownOrder = when (kind) { AutoPlaylist.Favorites -> "Date favorited"; AutoPlaylist.RecentlyAdded -> "Date added"; AutoPlaylist.MostPlayed -> "Most played"; AutoPlaylist.TopRated -> "Top rated"; else -> "Default order" }) { nav.popBackStack() }
+                                ownOrder = when (kind) { AutoPlaylist.Favorites -> "Date favorited"; AutoPlaylist.RecentlyAdded -> "Date added"; AutoPlaylist.MostPlayed -> "Most played"; AutoPlaylist.TopRated -> "Top rated"; else -> "Default order" },
+                                belowHero = if (kind == AutoPlaylist.MostPlayed) ({ MostPlayedTiles(mpArtist, mpAlbum, homeNav.openArtist, homeNav.openAlbum) }) else null) { nav.popBackStack() }
                         }
                     }
                     }

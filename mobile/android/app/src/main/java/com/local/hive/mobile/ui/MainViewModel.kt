@@ -129,6 +129,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val recentlyAdded = dao.recentlyAdded(AUTO_PLAYLIST_SIZE).state(emptyList())
     val mostPlayed = dao.mostPlayed(AUTO_PLAYLIST_SIZE).state(emptyList())
     val topMostPlayed = dao.mostPlayed(25).state(emptyList())
+    /** The single most-played album and most-played artist, independent of each other, for the Most Played header.
+     *  Resolved to the same summaries the Albums/Artists tabs use, so the tiles and their navigation match. */
+    val mostPlayedAlbum: StateFlow<AlbumSummary?> =
+        dao.mostPlayedAlbum().combine(albums) { top, list -> top?.let { t -> list.firstOrNull { it.albumId == t.id } } }
+            .flowOn(Dispatchers.Default).state(null)
+    val mostPlayedArtist: StateFlow<ArtistSummary?> =
+        dao.mostPlayedArtist().combine(artists) { top, list -> top?.let { t -> list.firstOrNull { it.artist == t.name } } }
+            .flowOn(Dispatchers.Default).state(null)
     /** Recently played, library and streamed songs alike (see [com.local.hive.mobile.data.HistoryEntry]). */
     val recentlyPlayed = dao.history(AUTO_PLAYLIST_SIZE).state(emptyList())
 

@@ -447,7 +447,55 @@ fun AlbumGroupHeader(albumId: Long, title: String, detail: String, onClick: () -
 /** An artist's page: their albums by year, or all their tracks. */
 enum class ArtistView(val label: String) { Albums("Albums"), Tracks("Tracks") }
 
-/** A genre, folder or smart playlist: its title, then its songs in a glass panel. */
+/**
+ * The Most Played header, Samsung-Music style: the most-played artist on the left and the most-played
+ * album on the right — each chosen on its own, so they can differ — with the most-played tracks below.
+ * Either tile opens that artist or album. Shown only when something has actually been played.
+ */
+@Composable
+fun MostPlayedTiles(artist: ArtistSummary?, album: AlbumSummary?, onArtist: (String) -> Unit, onAlbum: (Long) -> Unit) {
+    if (artist == null && album == null) return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        MostPlayedTile(Modifier.weight(1f), "Most played artist", artist?.artist, null, artist?.albumId,
+            CircleShape, Icons.Rounded.Person, enabled = artist != null) { artist?.let { onArtist(it.artist) } }
+        MostPlayedTile(Modifier.weight(1f), "Most played album", album?.album, album?.artist, album?.albumId,
+            HiveShape.art, Icons.Rounded.Album, enabled = album != null) { album?.let { onAlbum(it.albumId) } }
+    }
+}
+
+@Composable
+private fun MostPlayedTile(
+    modifier: Modifier,
+    label: String,
+    name: String?,
+    subtitle: String?,
+    albumId: Long?,
+    shape: androidx.compose.ui.graphics.Shape,
+    fallback: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = Hive.colors
+    Column(
+        modifier.clip(HiveShape.panel).clickable(enabled = enabled, onClick = onClick).padding(bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, style = HiveText.small, color = c.textDim, modifier = Modifier.padding(vertical = 8.dp))
+        Artwork(
+            albumId?.takeIf { it > 0 }?.let { Uri.parse("content://media/external/audio/albumart/$it") },
+            Modifier.fillMaxWidth().aspectRatio(1f), shape, fallback, elevation = 16.dp,
+        )
+        Text(name ?: "—", style = HiveText.cardTitle, color = c.text, textAlign = TextAlign.Center,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp))
+        if (!subtitle.isNullOrBlank()) Text(subtitle, style = HiveText.cardSub, color = c.textDim, textAlign = TextAlign.Center,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp))
+    }
+}
+
+/** A genre, folder, smart or automatic playlist: its title, then its songs in a glass panel. */
 @Composable
 fun SongsScreen(
     vm: MainViewModel,
@@ -470,6 +518,8 @@ fun SongsScreen(
     favoritedAt: Map<Long, Long> = emptyMap(),
     /** The page's own covers for its picture (a genre's, the same as its square), instead of its first songs'. */
     pictures: List<Any>? = null,
+    /** Extra content shown under the hero, above the track list (Most Played: its artist and album tiles). */
+    belowHero: (@Composable () -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val all by tracksFlow.collectAsStateWithLifecycle(emptyList())
@@ -535,11 +585,11 @@ fun SongsScreen(
         AlbumBackdrop(colors)
         Box(Modifier.fillMaxSize().nestedScroll(search.connection)) {
             if (view == SongsView.Tracks) TrackList(vm, if (searching) tracks + restOrdered else tracks, actions, bottomPadding, if (q.isEmpty()) "Nothing here yet" else "Nothing matches", if (q.isEmpty()) "" else "Nothing in $title matches “${query.trim()}”.",
-                header = { Column { hero() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
+                header = { Column { hero(); belowHero?.invoke() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
                 sortHeader = { count, _, _ -> SongsHeader(view, counts, { view = it }, listOf(ownOrder) + sorts.map { it.label }, sortAt, { sortAt = it }, "$count · ${(listOf(ownOrder) + sorts.map { it.label })[sortAt.coerceIn(0, sorts.size)]}") },
                 indexed = sorts.getOrNull(sortAt - 1) == TrackSort.Title)
             else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
-                item { Column { hero() } }
+                item { Column { hero(); belowHero?.invoke() } }
                 item { SongsHeader(view, counts, { view = it }, GroupSort.entries.map { it.label }, groupSort.ordinal, { groupSort = GroupSort.entries[it] }, groupDetail(view, counts, groupSort)) }
                 songGroups(vm, view, tracks, actions, groupSort)
             }
