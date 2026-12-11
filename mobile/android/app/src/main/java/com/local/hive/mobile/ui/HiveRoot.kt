@@ -195,6 +195,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
     // Every ⋮/⋯ menu ends with Settings (HiveMenu's `settings`); from the player too, so it closes first.
     val openSettings = remember(nav) { { playerOpen = false; queueOpen = false; lyricsOpen = false; go("settings") } }
     var toast by remember { mutableStateOf<String?>(null) }
+    var shareSong by remember { mutableStateOf<com.local.hive.mobile.data.Track?>(null) }
     RestoreOfferDialog(vm)
     WelcomeDialog(vm)
     CrashPrompt()
@@ -275,7 +276,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
             HiveGlassLayers(
                 Modifier.fillMaxSize(),
                 content = {
-                    CompositionLocalProvider(LocalSelection provides selection, LocalToast provides { toast = it }, LocalEditor provides editor) {
+                    CompositionLocalProvider(LocalSelection provides selection, LocalToast provides { toast = it }, LocalEditor provides editor, LocalShareSong provides { shareSong = it }) {
                     // No SharedTransitionLayout around the NavHost: it turns on lookahead for
                     // every page, so each list row was measured and placed twice per frame
                     // (a quarter of the UI thread while scrolling). Covers use the cover
@@ -422,6 +423,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
                         onAutoDj = { tracks -> if (tracks.isNotEmpty()) autoDj = AutoDjRequest(autoDjLabel(tracks)) { tracks } }) }
                     DownloadBubble(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = bottomPadding + 16.dp), hidden = playerOpen || lyricsOpen || selection.active)
                     HiveToast(toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = bottomPadding + 16.dp)) { toast = null }
+                    ShareSongOverlay(shareSong) { shareSong = null }
                     AnimatedVisibility(lyricsOpen, enter = slideInVertically(Motion.open()) { it } + fadeIn(Motion.underFade()), exit = slideOutVertically(Motion.close()) { it } + fadeOut(Motion.close())) {
                         LyricsScreen(vm) { lyricsOpen = false }
                     }

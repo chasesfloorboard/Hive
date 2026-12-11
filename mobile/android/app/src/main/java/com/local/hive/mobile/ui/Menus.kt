@@ -82,6 +82,7 @@ fun TrackMenu(expanded: Boolean, loved: Boolean, onDismiss: () -> Unit, track: T
     val context = androidx.compose.ui.platform.LocalContext.current
     val toast = LocalToast.current
     val editor = LocalEditor.current
+    val shareSong = LocalShareSong.current
     HiveMenu(expanded, onDismiss) {
         // Two pages: the everyday actions, and "More" for the rest (Samsung Music keeps its song menu this short).
         // Kept inside the menu, so it opens on the first page every time instead of switching to it in view.
@@ -94,7 +95,7 @@ fun TrackMenu(expanded: Boolean, loved: Boolean, onDismiss: () -> Unit, track: T
                     SongMenuQuick("Next", Icons.AutoMirrored.Rounded.PlaylistPlay) { onDismiss(); actions.onPlayNext(track) }
                     SongMenuQuick("Queue", Icons.AutoMirrored.Rounded.QueueMusic) { onDismiss(); actions.onAddToQueue(track) }
                     SongMenuQuick(if (loved) "Loved" else "Love", if (loved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, active = loved) { onDismiss(); actions.onToggleLove(track) }
-                    SongMenuQuick("Share", Icons.Rounded.Share) { onDismiss(); Share.tracks(context, listOf(track)) }
+                    SongMenuQuick("Share", Icons.Rounded.Share) { onDismiss(); shareSong(track) }
                 }
                 HiveMenuItem("Add to playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { onDismiss(); actions.onAddToPlaylist(listOf(track)) }
                 HiveMenuItem("Go to album", Icons.Rounded.Album) { onDismiss(); actions.onGoToAlbum(track) }

@@ -321,14 +321,14 @@ private fun QueueRowMenu(
     onAddToPlaylist: (Track) -> Unit,
     vm: MainViewModel,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val streamNav = LocalStreamNav.current
+    val shareSong = LocalShareSong.current
     HiveMenu(expanded, onDismiss) {
         SongMenuHeader(item.artworkUri, item.title, item.artist)
         if (track != null) {
             SongMenuQuickRow {
                 SongMenuQuick(if (loved) "Loved" else "Love", if (loved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, active = loved) { onDismiss(); vm.toggleLoved(track.id) }
-                SongMenuQuick("Share", Icons.Rounded.Share) { onDismiss(); Share.tracks(context, listOf(track)) }
+                SongMenuQuick("Share", Icons.Rounded.Share) { onDismiss(); shareSong(track) }
                 SongMenuQuick("Playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { onDismiss(); onAddToPlaylist(track) }
             }
             HiveMenuItem("Go to album", Icons.Rounded.Album) { onDismiss(); onOpenAlbum(track) }

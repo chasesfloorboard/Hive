@@ -631,6 +631,7 @@ private fun FullPlayerContent(
         var signIn by remember { mutableStateOf(false) }
         val sleep by vm.sleep.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
+        val shareSong = LocalShareSong.current
         if (signIn) SoulseekSignInDialog(onDismiss = { signIn = false }, onSignedIn = { signIn = false; downloadStreams(context, listOf(nowStream(now)), onToast) })
         val scope = rememberCoroutineScope()
         val queueShown by androidx.compose.animation.core.animateFloatAsState(if (queueOpen) 1f else 0f, if (queueOpen) Motion.open() else Motion.close(), label = "queue")
@@ -676,7 +677,7 @@ private fun FullPlayerContent(
                             if (current != null) {
                                 HiveMenuItem("Song info", Icons.Rounded.Info) { menu = false; current?.let(onInfo) }
                                 HiveMenuItem("Add to playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; current?.let(onAddToPlaylist) }
-                                HiveMenuItem("Share", Icons.Rounded.Share) { menu = false; current?.let { Share.tracks(context, listOf(it)) } }
+                                HiveMenuItem("Share", Icons.Rounded.Share) { menu = false; current?.let { shareSong(it) } }
                                 HiveMenuItem("Go to album", Icons.Rounded.Album) { menu = false; current?.let(onOpenAlbum) }
                                 HiveMenuItem("Go to artist", Icons.Rounded.Person) { menu = false; current?.let(onOpenArtist) }
                                 // Songs like this one after it, in the queue: the song keeps playing.
