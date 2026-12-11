@@ -7,6 +7,9 @@ private val sharedBaseHttp: OkHttpClient by lazy {
     OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        // Resolve YouTube's hosts over encrypted DNS so streaming survives a network
+        // that DNS-blocks YouTube (restrict.youtube.com); everything else uses system DNS.
+        .dns(HiveDns.shared)
         .build()
 }
 
