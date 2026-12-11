@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
+import com.local.hive.mobile.data.StreamTrack
 import com.local.hive.mobile.data.Track
 import com.local.hive.mobile.ui.theme.Hive
 import com.local.hive.mobile.ui.theme.HiveText
@@ -35,6 +36,17 @@ val LocalShareSong = staticCompositionLocalOf<(Track) -> Unit> { {} }
 @Composable
 fun ShareSongOverlay(track: Track?, onDismiss: () -> Unit) {
     if (track != null) ShareSongDialog(track, onDismiss)
+}
+
+/**
+ * Share for a streamed song (Apple Music / Spotify) that isn't downloaded: just
+ * the two service links — no "Send file", since there is no file.
+ */
+val LocalShareStream = staticCompositionLocalOf<(StreamTrack) -> Unit> { {} }
+
+@Composable
+fun ShareStreamOverlay(stream: StreamTrack?, onDismiss: () -> Unit) {
+    if (stream != null) ShareStreamDialog(stream, onDismiss)
 }
 
 /** A deep link to a service's search for this exact song — opens the song on that service. */
@@ -72,6 +84,45 @@ private fun ShareSongDialog(track: Track, onDismiss: () -> Unit) {
         HiveMenuDivider()
         HiveMenuItem("Send file", Icons.Rounded.LibraryMusic) {
             Share.tracks(context, listOf(track))
+            onDismiss()
+        }
+    }
+}
+
+/** The Spotify and Apple Music links for a streamed song: its own service URL where we have it, else a search. */
+private fun streamLinks(s: StreamTrack): Pair<String, String> {
+    val spotify = when {
+        "open.spotify.com" in s.url -> s.url
+        s.url.startsWith("spotify:") -> "https://open.spotify.com/" + s.url.removePrefix("spotify:").replace(':', '/')
+        else -> searchLink("https://open.spotify.com/search/", s.artist, s.title)
+    }
+    val apple = if ("music.apple.com" in s.url) s.url
+        else searchLink("https://music.apple.com/us/search?term=", s.artist, s.title)
+    return spotify to apple
+}
+
+@Composable
+private fun ShareStreamDialog(stream: StreamTrack, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val c = Hive.colors
+    val (spotifyUrl, appleUrl) = streamLinks(stream)
+    val shareTitle = "Share “${stream.title}”"
+
+    HiveDialog(onDismiss = onDismiss, padding = PaddingValues(14.dp), spacing = 2.dp) {
+        Text(
+            shareTitle,
+            style = HiveText.year,
+            color = c.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+        )
+        HiveMenuItem("Spotify link", Icons.Rounded.Link) {
+            Share.text(context, spotifyUrl, shareTitle)
+            onDismiss()
+        }
+        HiveMenuItem("Apple Music link", Icons.Rounded.Link) {
+            Share.text(context, appleUrl, shareTitle)
             onDismiss()
         }
     }

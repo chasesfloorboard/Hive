@@ -311,6 +311,8 @@ private fun ServiceSongRow(vm: MainViewModel, s: StreamTrack, local: Track?, now
     val context = LocalContext.current
     val selection = LocalSelection.current
     val toast = LocalToast.current
+    val shareSong = LocalShareSong.current
+    val shareStream = LocalShareStream.current
     var signIn by remember { mutableStateOf(false) }
     val full by vm.fullSongs.collectAsStateWithLifecycle()
     val loved by vm.streamLikes.collectAsStateWithLifecycle()
@@ -334,6 +336,7 @@ private fun ServiceSongRow(vm: MainViewModel, s: StreamTrack, local: Track?, now
             val go = LocalStreamNav.current
             HiveMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { dismiss(); vm.playNextStreams(listOf(s)) }
             HiveMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { dismiss(); vm.addToQueueStreams(listOf(s)) }
+            HiveMenuItem("Share", Icons.Rounded.Share) { dismiss(); local?.let { shareSong(it) } ?: shareStream(s) }
             // A streaming song (search, Browse) can open its album's and artist's pages too — resolved
             // through the service (Apple Music opens the artist's Apple page; others fall back to that
             // artist's songs on the phone).
