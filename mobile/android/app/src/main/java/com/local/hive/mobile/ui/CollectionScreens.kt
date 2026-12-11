@@ -192,6 +192,7 @@ fun AlbumScreen(
 
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         HiveAmbient(animatedPrimary, animatedSecondary, Modifier.fillMaxSize())
+        RestoreScroll(list, itemCount = tracks.size)
         LazyColumn(Modifier.fillMaxSize().songDragSelect(list, remember(tracks) { tracks.associateBy<Track, Any> { it.id } }, tracks).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 60.dp, start = 24.dp, end = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -365,6 +366,7 @@ fun ArtistScreen(
         val rows = remember(albums) { grouped.values.flatMap { it.chunked(2) }.associate { row -> "r${row.first().albumId}" as Any to row.map { it.albumId } } }
         val order = remember(albums) { grouped.values.flatten().map { it.albumId } }
         if (view == ArtistView.Albums) PickableList(albums = order) else PickableList(tracks = byTitle)
+        RestoreScroll(list, itemCount = byTitle.size)
         LazyColumn(Modifier.fillMaxSize().then(if (view == ArtistView.Albums) Modifier.albumDragSelect(list, rows, order) else Modifier).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -750,7 +752,8 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
         Spacer(Modifier.height(8.dp))
         if (online) {
             HiveToggle(listOf("Albums", "Tracks"), if (onlineAlbums) 0 else 1, { onlineAlbums = it == 0 }, Modifier.padding(horizontal = 16.dp))
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding + 12.dp)) {
+            val onlineList = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize().hiveScrollbar(onlineList), state = onlineList, contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding + 12.dp)) {
                 if (q.isEmpty() && suggestions.isNotEmpty()) {
                     item {
                         RecentSearchesHeader(onClear = { vm.clearSearchHistory() })
@@ -777,6 +780,7 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
             // Hold a song and drag over the others: library songs and liked streamed ones alike.
             val searchList = androidx.compose.foundation.lazy.rememberLazyListState()
             val dragRows: Map<Any, Any> = remember(results, likedHits) { (results.associate { ("t" + it.id) as Any to (it as Any) } + likedHits.associate { ("s" + it.key) as Any to (it as Any) }) }
+            RestoreScroll(searchList, itemCount = results.size)
             LazyColumn(Modifier.fillMaxSize().songDragSelect(searchList, dragRows, dragRows.values.toList()).hiveScrollbar(searchList), state = searchList, contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding + 12.dp)) {
                 if (q.isEmpty()) {
                     if (suggestions.isNotEmpty()) {

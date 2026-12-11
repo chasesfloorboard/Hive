@@ -79,7 +79,9 @@ fun PcLibraryScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, on
 
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val songsList = androidx.compose.foundation.lazy.rememberLazyListState()
+        RestoreScroll(songsList, itemCount = shownSongs.size)
+        LazyColumn(Modifier.fillMaxSize().hiveScrollbar(songsList), state = songsList, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             item {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp)) {
                     HiveLabel(link.serverName.ifBlank { "Hive on your PC" })
@@ -127,7 +129,7 @@ fun PcAlbumScreen(vm: MainViewModel, key: String, bottomPadding: Dp, onBack: () 
     val veil by list.pageVeil()
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         AlbumBackdrop(null)
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             if (album == null) item { Box(Modifier.statusBarsPadding().padding(top = 100.dp).fillMaxWidth()) { EmptyState("Album not found", "") } }
             else {
                 item {

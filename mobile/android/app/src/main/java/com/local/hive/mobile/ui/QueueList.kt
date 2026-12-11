@@ -163,7 +163,7 @@ fun QueueList(
     Column(modifier) {
         LazyColumn(
             state = listState, contentPadding = PaddingValues(bottom = 20.dp),
-            modifier = Modifier.weight(1f).pointerInput(Unit) {
+            modifier = Modifier.weight(1f).hiveScrollbar(listState).pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     var speed = 0f

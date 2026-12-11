@@ -195,17 +195,25 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
                         sortHeader = { count, shuffle, play -> ListHeader(TrackSort.entries, sort, { if (it == TrackSort.Added) "Date favorited" else it.label }, { sort = it }, count, shuffle, play) })
                 }
                 FavoriteView.Home -> FavoritesHome(vm, nav, tracks, streams, shownTiles, images[com.local.hive.mobile.data.PlaylistImages.FAVORITES], bottom, searching = q.isNotEmpty(), grid = homeGrid)
-                FavoriteView.Artists -> LazyColumn(Modifier.fillMaxSize(), state = artistsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
-                    if (likedArtists.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite artists yet", "Tap ♥ on a song and its artist shows here.") else EmptyState("No favorite artists match", "Nothing in Favorites matches “${query.trim()}”.") }
-                    items(likedArtists, key = { "a" + it.name.lowercase() }) { a -> LikedArtistRow(vm, a) { nav.openArtist(a.name) } }
-                }
-                FavoriteView.Playlists -> LazyColumn(Modifier.fillMaxSize(), state = playlistsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
-                    if (playlists.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite playlists yet", "Tap ♥ on any playlist, yours or from Apple Music or Spotify, to keep it here.") else EmptyState("No favorite playlists match", "Nothing in Favorites matches “${query.trim()}”.") }
-                    items(playlists, key = { it.key }) { p ->
-                        LibraryRow(p.art, Icons.AutoMirrored.Rounded.QueueMusic, p.title, p.subtitle.ifBlank { "Playlist" }) { nav.open(p.route) }
+                FavoriteView.Artists -> {
+                    RestoreScroll(artistsList, itemCount = likedArtists.size)
+                    LazyColumn(Modifier.fillMaxSize().hiveScrollbar(artistsList), state = artistsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
+                        if (likedArtists.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite artists yet", "Tap ♥ on a song and its artist shows here.") else EmptyState("No favorite artists match", "Nothing in Favorites matches “${query.trim()}”.") }
+                        items(likedArtists, key = { "a" + it.name.lowercase() }) { a -> LikedArtistRow(vm, a) { nav.openArtist(a.name) } }
                     }
                 }
-                FavoriteView.Albums -> LazyColumn(Modifier.fillMaxSize(), state = albumsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
+                FavoriteView.Playlists -> {
+                    RestoreScroll(playlistsList, itemCount = playlists.size)
+                    LazyColumn(Modifier.fillMaxSize().hiveScrollbar(playlistsList), state = playlistsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
+                        if (playlists.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite playlists yet", "Tap ♥ on any playlist, yours or from Apple Music or Spotify, to keep it here.") else EmptyState("No favorite playlists match", "Nothing in Favorites matches “${query.trim()}”.") }
+                        items(playlists, key = { it.key }) { p ->
+                            LibraryRow(p.art, Icons.AutoMirrored.Rounded.QueueMusic, p.title, p.subtitle.ifBlank { "Playlist" }) { nav.open(p.route) }
+                        }
+                    }
+                }
+                FavoriteView.Albums -> {
+                    RestoreScroll(albumsList, itemCount = likedAlbums.size)
+                    LazyColumn(Modifier.fillMaxSize().hiveScrollbar(albumsList), state = albumsList, contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 12.dp)) {
                     if (likedAlbums.isEmpty()) item { if (q.isEmpty()) EmptyState("No favorite albums yet", "Tap ♥ on a song and its album shows here.") else EmptyState("No favorite albums match", "Nothing in Favorites matches “${query.trim()}”.") }
                     likedAlbums.chunked(2).forEach { row ->
                         item(key = "f${row.first().albumId}") {
@@ -215,6 +223,7 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
                             }
                         }
                     }
+                }
                 }
             }
         }

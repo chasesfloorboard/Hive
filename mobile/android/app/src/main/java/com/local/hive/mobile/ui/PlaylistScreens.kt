@@ -355,7 +355,8 @@ fun PlaylistScreen(vm: MainViewModel, id: Long, actions: TrackActions, bottomPad
         AlbumBackdrop(colors)
         // Hold a song and drag to pick the ones between (not while reordering).
         val dragRows = remember(listed, byKey, editing) { if (editing) emptyMap() else listed.mapNotNull { k -> byKey[k]?.let { r -> (r.track ?: r.stream)?.let { k as Any to (it as Any) } } }.toMap() }
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(search.connection).songDragSelect(list, dragRows, dragRows.values.toList()), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        RestoreScroll(list, itemCount = listed.size)
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(search.connection).songDragSelect(list, dragRows, dragRows.values.toList()).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val images by vm.playlistImages.collectAsStateWithLifecycle()
@@ -531,7 +532,8 @@ fun HistoryScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, o
         PageBar("", 0f, onBack)
         val historyList = androidx.compose.foundation.lazy.rememberLazyListState()
         val dragRows: Map<Any, Any> = remember(rows) { rows.mapNotNull { r -> (r.track ?: r.stream)?.let { (r.entry.streamKey.ifBlank { r.entry.trackId.toString() } as Any) to (it as Any) } }.toMap() }
-        LazyColumn(Modifier.fillMaxSize().songDragSelect(historyList, dragRows, dragRows.values.toList()), state = historyList, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        RestoreScroll(historyList, itemCount = rows.size)
+        LazyColumn(Modifier.fillMaxSize().songDragSelect(historyList, dragRows, dragRows.values.toList()).hiveScrollbar(historyList), state = historyList, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item { PanelHeader("Recently played") }
             if (rows.isEmpty()) item { EmptyState("Nothing here yet", "Songs show here after a few seconds of listening.") }
             else {
