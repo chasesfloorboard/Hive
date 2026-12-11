@@ -192,7 +192,7 @@ fun AlbumScreen(
 
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         HiveAmbient(animatedPrimary, animatedSecondary, Modifier.fillMaxSize())
-        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, remember(tracks) { tracks.associateBy<Track, Any> { it.id } }, tracks), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, remember(tracks) { tracks.associateBy<Track, Any> { it.id } }, tracks).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 60.dp, start = 24.dp, end = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     // Hold the cover: see it full size, save it, or change it.
@@ -365,7 +365,7 @@ fun ArtistScreen(
         val rows = remember(albums) { grouped.values.flatMap { it.chunked(2) }.associate { row -> "r${row.first().albumId}" as Any to row.map { it.albumId } } }
         val order = remember(albums) { grouped.values.flatten().map { it.albumId } }
         if (view == ArtistView.Albums) PickableList(albums = order) else PickableList(tracks = byTitle)
-        LazyColumn(Modifier.fillMaxSize().then(if (view == ArtistView.Albums) Modifier.albumDragSelect(list, rows, order) else Modifier), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().then(if (view == ArtistView.Albums) Modifier.albumDragSelect(list, rows, order) else Modifier).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val photo = rememberArtistPhoto(vm, name)
@@ -588,7 +588,7 @@ fun SongsScreen(
                 header = { Column { hero(); belowHero?.invoke() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
                 sortHeader = { count, _, _ -> SongsHeader(view, counts, { view = it }, listOf(ownOrder) + sorts.map { it.label }, sortAt, { sortAt = it }, "$count · ${(listOf(ownOrder) + sorts.map { it.label })[sortAt.coerceIn(0, sorts.size)]}") },
                 indexed = sorts.getOrNull(sortAt - 1) == TrackSort.Title)
-            else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+            else LazyColumn(Modifier.fillMaxSize().hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
                 item { Column { hero(); belowHero?.invoke() } }
                 item { SongsHeader(view, counts, { view = it }, GroupSort.entries.map { it.label }, groupSort.ordinal, { groupSort = GroupSort.entries[it] }, groupDetail(view, counts, groupSort)) }
                 songGroups(vm, view, tracks, actions, groupSort)
@@ -777,7 +777,7 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
             // Hold a song and drag over the others: library songs and liked streamed ones alike.
             val searchList = androidx.compose.foundation.lazy.rememberLazyListState()
             val dragRows: Map<Any, Any> = remember(results, likedHits) { (results.associate { ("t" + it.id) as Any to (it as Any) } + likedHits.associate { ("s" + it.key) as Any to (it as Any) }) }
-            LazyColumn(Modifier.fillMaxSize().songDragSelect(searchList, dragRows, dragRows.values.toList()), state = searchList, contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding + 12.dp)) {
+            LazyColumn(Modifier.fillMaxSize().songDragSelect(searchList, dragRows, dragRows.values.toList()).hiveScrollbar(searchList), state = searchList, contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding + 12.dp)) {
                 if (q.isEmpty()) {
                     if (suggestions.isNotEmpty()) {
                         item { RecentSearchesHeader(onClear = { vm.clearSearchHistory() }) }

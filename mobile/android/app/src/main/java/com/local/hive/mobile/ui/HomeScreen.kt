@@ -349,7 +349,7 @@ private fun AlbumsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
     val rows = remember(sections) { sections.flatMap { (_, l) -> l.chunked(2) }.associate { row -> "r${row.first().albumId}" as Any to row.map { it.albumId } } }
     val order = remember(sections) { sections.flatMap { (_, l) -> l.map { it.albumId } } }
     PickableList(albums = order)
-    LazyColumn(Modifier.fillMaxSize().albumDragSelect(list, rows, order), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().albumDragSelect(list, rows, order).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
         item { ListHeader(AlbumSort.entries, sort, { it.label }, { sort = it }, countOf(albums.size, "album")) }
         if (albums.isEmpty()) item {
             val canRead by vm.hasAudioPermission.collectAsStateWithLifecycle()
@@ -485,7 +485,7 @@ fun TrackList(
     }
     val dragOrder: List<Any> = remember(tracks, rows) { rows?.mapNotNull { it.track ?: it.stream } ?: tracks }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, dragRows, dragOrder), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp, end = if (showIndex) 14.dp else 0.dp)) {
+        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, dragRows, dragOrder).hiveScrollbar(list, endInset = if (showIndex) 16.dp else 2.dp), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp, end = if (showIndex) 14.dp else 0.dp)) {
             if (header != null) item { header() }
             if (titles.isEmpty()) { if (loaded) item { EmptyState(emptyTitle, emptyBody) } }
             else {
