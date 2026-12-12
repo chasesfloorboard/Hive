@@ -194,7 +194,8 @@ private fun NowPlayingScreen(
                     indicatorColor = accent,
                     trackColor = Color.White.copy(alpha = 0.18f),
                 )
-                TimeText()
+                // Nudged down so the time clears the progress ring at 12 o'clock.
+                TimeText(modifier = Modifier.padding(top = 10.dp))
                 Column(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
