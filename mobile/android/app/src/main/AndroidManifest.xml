@@ -18,9 +18,16 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- ...and, more reliably on recent Android (and in the car), a full-screen-intent notification. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <!-- Seeker (Soulseek), for "Download with Seeker". -->
     <queries>
+        <!-- Seeker (Soulseek), for "Download with Seeker". -->
         <package android:name="com.companyname.andriodapp1" />
+        <!-- The Wear OS companion relays the watch's media controls to Hive's MediaSession. On Android
+             11+ these must be visible to Hive via <queries>, or the companion can't bind/relay and the
+             watch's media card won't surface Hive as the player. Covers the generic Wear OS app and the
+             Google Pixel Watch companion. -->
+        <package android:name="com.google.android.apps.wear.companion" />
+        <package android:name="com.google.android.wearable.app" />
+        <package android:name="com.google.android.apps.wearables.maestro.companion" />
     </queries>
 
     <application

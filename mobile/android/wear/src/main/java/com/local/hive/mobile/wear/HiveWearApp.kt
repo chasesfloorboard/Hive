@@ -22,9 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -133,17 +134,24 @@ private fun NowPlayingScreen(
                 }
             }
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                // Cover art, blurred and darkened, as the backdrop — colour comes from the song.
+                // Cover art, sharp and full-bleed, as the backdrop — the song's art is the point. A gentle
+                // top/bottom gradient keeps it visible in the middle while the time, title and buttons stay
+                // legible over it (text also carries a shadow).
                 if (artwork != null) {
                     Image(
                         bitmap = artwork.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().blur(20.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                     Box(
                         Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.40f), Color.Black.copy(alpha = 0.75f))),
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.45f),
+                                0.32f to Color.Black.copy(alpha = 0.12f),
+                                0.60f to Color.Black.copy(alpha = 0.12f),
+                                1.0f to Color.Black.copy(alpha = 0.58f),
+                            ),
                         ),
                     )
                 }
@@ -161,9 +169,10 @@ private fun NowPlayingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
+                    val textShadow = Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(0f, 1f), blurRadius = 8f)
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.title3,
+                        style = MaterialTheme.typography.title3.copy(shadow = textShadow),
                         color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -171,8 +180,8 @@ private fun NowPlayingScreen(
                     )
                     Text(
                         text = artist,
-                        style = MaterialTheme.typography.body2,
-                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.body2.copy(shadow = textShadow),
+                        color = Color.White.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
