@@ -571,7 +571,9 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(settings.volumeNow(applicationContext)), values) ?: throw SoulseekException("Couldn't save $name")
         try {
             resolver.openOutputStream(uri)!!.use { out -> part.inputStream().use { it.copyTo(out) } }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+            // Clear IS_PENDING AND rescan from disk: on some devices the clear alone leaves the item stuck
+            // pending and invisible to the library though its bytes are on disk. See MediaStorePending.
+            com.local.hive.mobile.data.MediaStorePending.finalize(applicationContext, uri)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

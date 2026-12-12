@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Advertises to the Wearable Data Layer that Hive runs on this phone, so the watch app can find and
+     reach it. Read automatically by Google Play services. -->
+<resources>
+    <string-array name="android_wear_capabilities">
+        <item>hive_phone_app</item>
+    </string-array>
+</resources>

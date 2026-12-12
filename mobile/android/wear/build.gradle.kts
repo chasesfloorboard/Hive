@@ -1,0 +1,56 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// Hive for Wear OS — a standalone watch app (its own icon on the watch). Phase 1 is the
+// branded shell + navigation; phone→watch library sync and on-watch offline playback follow.
+android {
+    namespace = "com.local.hive.mobile.wear"
+    compileSdk = 37
+
+    defaultConfig {
+        // Same base applicationId as the phone app, so the watch app is recognised as Hive's
+        // Wear OS counterpart. It ships as its own APK and installs on the watch, not the phone.
+        applicationId = "com.local.hive.mobile"
+        minSdk = 30 // Wear OS 3+
+        targetSdk = 34
+        versionCode = 319
+        versionName = "3.0.153"
+    }
+
+    // Same single key as the phone app (HIVE_KEYSTORE on CI, else the PC's debug key).
+    signingConfigs {
+        System.getenv("HIVE_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { path ->
+            create("hive") { storeFile = file(path); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("hive") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.activity.compose)
+    implementation(libs.wear.compose.material)
+    implementation(libs.wear.compose.foundation)
+    implementation(libs.wear.compose.navigation)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.coroutines.android)
+    implementation(libs.play.services.wearable)
+    implementation(project(":wearlink"))
+    debugImplementation(libs.compose.ui.tooling)
+}

@@ -27,6 +27,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
+    // The watch link: advertise Hive, publish now-playing + up-next, receive transport taps.
+    implementation(project(":wearlink"))
+    implementation(libs.play.services.wearable)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }

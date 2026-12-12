@@ -47,6 +47,8 @@ import kotlinx.coroutines.withContext
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+    /** Publishes now-playing + up-next to Hive on the watch (see [WearPublisher]). */
+    private val wearPublisher by lazy { WearPublisher(this) }
     private val scope = MainScope()
     private lateinit var memory: PlaybackMemory
     private val equaliser = EqualiserProcessor()
@@ -618,6 +620,9 @@ class PlaybackService : MediaLibraryService() {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED)) refreshWidget(player)
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) memory.saveCursor(player)
+                // Keep Hive on the watch in step: current song + up-next, on any change that alters either.
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED,
+                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) wearPublisher.publishFrom(player)
             }
         })
         // Runaway-skip guard, auto-advance side: errors are counted in onPlayerError; here we catch tracks

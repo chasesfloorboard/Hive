@@ -243,6 +243,15 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
         com.local.hive.mobile.link.PhoneBackup.applyPending(this)
         // Plays missed between songs before 2.19.4 go back in from Recently played, once.
         scope.launch { runCatching { if (com.local.hive.mobile.data.PlayRepair.runOnce(this@HiveAppBase, database.dao()) > 0) backupSoon(30_000) } }
+        // Songs Hive wrote (synced from the PC or downloaded) whose MediaStore entry got stuck "pending" are
+        // invisible to the library though their bytes are fully on disk. Heal any on each start; the files
+        // then enter the library through the MediaStore-change rescan below.
+        if (canReadMusic) scope.launch(Dispatchers.IO) {
+            runCatching {
+                val n = com.local.hive.mobile.data.MediaStorePending.recover(this@HiveAppBase)
+                if (n > 0) Log.i(TAG, "Recovered $n stuck-pending audio file(s) into the library")
+            }
+        }
         // A playlist made, changed or deleted here reaches Hive a few seconds later, not at the next sync.
         scope.launch {
             database.dao().playlists().map { l -> l.map { it.id to it.updatedAt } }.distinctUntilChanged().drop(1).debounce(3_000)

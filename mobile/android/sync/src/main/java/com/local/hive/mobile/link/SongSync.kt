@@ -603,7 +603,9 @@ class SongSync(
             ?: throw IOException("Android wouldn't make room for the song.")
         try {
             resolver.openOutputStream(uri)?.use { client.downloadTrack(conn, song.id, it) } ?: throw IOException("Couldn't write the song.")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+            // Clear IS_PENDING AND rescan from disk: on some devices the clear alone leaves the item stuck
+            // pending and invisible to the library though its bytes are on disk. See MediaStorePending.
+            com.local.hive.mobile.data.MediaStorePending.finalize(context, uri)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
