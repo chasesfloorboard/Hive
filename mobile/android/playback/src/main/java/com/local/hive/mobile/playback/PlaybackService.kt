@@ -19,6 +19,7 @@ import androidx.media3.common.audio.AudioProcessor
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -909,8 +910,10 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.streamLoves.loves.collect { refreshButtons(player) } }
         scope.launch { app.remoteMedia.lovedIds.collect { refreshButtons(player) } }
         // When the phone UI's accent changes (new cover or theme), push it to the watch so Hive there
-        // wears the identical colour — the accent lands just after a song change, hence a second publish.
-        scope.launch { WearAccentBus.accent.collect { wearPublisher.publishFrom(player) } }
+        // wears the identical colour. Debounced: in the cover-art theme the accent animates frame-by-frame
+        // during a cross-fade, and without this each frame would fire a full state+art push and flood the
+        // watch's message channel. Publish once it settles.
+        scope.launch { WearAccentBus.accent.debounce(300).collect { wearPublisher.publishFrom(player) } }
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(
