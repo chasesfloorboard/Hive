@@ -14,8 +14,6 @@ import kotlinx.coroutines.launch
 class HiveApp : HiveAppBase(), com.local.hive.mobile.soulseek.SoulseekHost {
     val appleMusic by lazy { com.local.hive.mobile.stream.AppleMusic() }
     val spotify by lazy { com.local.hive.mobile.stream.Spotify() }
-    val spotifyAccount by lazy { com.local.hive.mobile.stream.SpotifyAccount(this) }
-    val appleAccount by lazy { com.local.hive.mobile.stream.AppleAccount(this) }
     /** Genius lyrics — the Mobile-only fallback, tried only when LRCLIB has nothing synced. */
     val genius by lazy { com.local.hive.mobile.stream.GeniusLyrics() }
 

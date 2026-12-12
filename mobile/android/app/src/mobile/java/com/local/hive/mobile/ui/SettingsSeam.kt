@@ -24,8 +24,9 @@ import com.local.hive.mobile.ui.theme.HiveText
 import kotlinx.coroutines.launch
 
 /**
- * Hive Mobile's Settings → Accounts page: Apple Music, Spotify, Scrobbling and Soulseek. All of it is
- * absent from Hive Clean (see the Clean no-op of [accountsSettings] / [streamingAccountsAvailable]).
+ * Hive Mobile's Settings → Accounts page: Scrobbling and Soulseek. (Apple Music and Spotify are
+ * browse-and-search only — no account sign-in — so they have no row here.) All of it is absent from
+ * Hive Clean (see the Clean no-op of [accountsSettings] / [streamingAccountsAvailable]).
  */
 
 /** Whether the Accounts settings page has anything to show (false in Hive Clean, which hides the entry). */

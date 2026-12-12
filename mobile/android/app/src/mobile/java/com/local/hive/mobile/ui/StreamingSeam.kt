@@ -5,7 +5,6 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import com.local.hive.mobile.HiveApp
 import com.local.hive.mobile.data.Track
-import kotlinx.coroutines.launch
 
 /**
  * Hive Mobile's real implementations of the streaming/soulseek seams that edition-agnostic (src/main) code
@@ -58,11 +57,6 @@ fun soulseekConfigured(context: android.content.Context): Boolean =
 
 /** Whether online (Apple Music / Spotify) catalogue search is offered (false in Hive Clean). */
 fun streamingSearchAvailable(): Boolean = true
-
-/** Completes a Spotify OAuth redirect back into the app (a no-op in Hive Clean). */
-fun completeSpotifyReturn(app: android.app.Application, data: android.net.Uri) {
-    (app as? HiveApp)?.let { it.scope.launch { it.spotifyAccount.complete(data) } }
-}
 
 /**
  * A lossy song Hive downloaded itself from Soulseek (a lossless copy wasn't found then): a

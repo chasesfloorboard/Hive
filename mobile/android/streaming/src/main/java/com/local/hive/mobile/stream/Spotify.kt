@@ -249,6 +249,9 @@ class Spotify(private val http: OkHttpClient = com.local.hive.mobile.data.defaul
     }
 }
 
+/** A catalogue search's playlists, albums and songs (the open-search result the Spotify/online search shows). */
+data class SpotifyResults(val playlists: List<SpCard>, val albums: List<SpCard>, val songs: List<SpSong>)
+
 /** How Hive keeps a Spotify song that isn't in the library. */
 fun SpSong.toStream() = com.local.hive.mobile.data.StreamTrack(
     key = "sp:$id", source = "Spotify", title = title, artist = artist, album = album,

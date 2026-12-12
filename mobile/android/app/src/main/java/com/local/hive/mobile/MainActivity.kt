@@ -54,7 +54,6 @@ class MainActivity : ComponentActivity() {
         }
         val missing = wanted.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
-        handleSpotifyReturn(intent)
         handleMusicLink(intent)
         if (savedInstanceState == null) handleVoice(intent)
         // "Hive Mobile x is ready": tapping the notification installs it.
@@ -80,7 +79,6 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_OPEN_DELETIONS, false)) vm.openDeletions.value = true
         if (intent.getBooleanExtra(EXTRA_GO_HOME, false)) vm.goHome()
         if (intent.getBooleanExtra(EXTRA_INSTALL_UPDATE, false)) (application as HiveApp).appUpdater.install(this)
-        handleSpotifyReturn(intent)
         handleMusicLink(intent)
         handleVoice(intent)
     }
@@ -116,14 +114,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    private fun handleSpotifyReturn(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == "hive-mobile" && data.host == "spotify-auth") {
-            // Spotify OAuth completion lives in the Mobile edition only (see the completeSpotifyReturn seam).
-            com.local.hive.mobile.ui.completeSpotifyReturn(application, data)
         }
     }
 

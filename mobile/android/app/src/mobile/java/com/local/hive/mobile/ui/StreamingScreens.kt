@@ -415,20 +415,15 @@ private fun SpCollection.page() = ServicePage("Spotify", kind, name, owner, "", 
 @Composable
 fun AppleCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit) {
     val svm = rememberStreamingVm()
-    ServiceCollectionScreen(vm, url, "Apple Music", { if (com.local.hive.mobile.stream.AppleAccount.isLibrary(url)) svm.appleAccount.collection(url).page() else svm.appleMusic.collection(url).page() }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast)
+    ServiceCollectionScreen(vm, url, "Apple Music", { svm.appleMusic.collection(url).page() }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast)
 }
-
-const val LIKED_SONGS_URL = "https://open.spotify.com/collection/tracks"
 
 @Composable
 fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit = {}, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit) {
     val svm = rememberStreamingVm()
     val cleanUrl = url.removePrefix("spotify:")
     ServiceCollectionScreen(vm, cleanUrl, "Spotify", {
-        val signedIn = svm.spotifyUser.value.signedIn
-        if (cleanUrl == LIKED_SONGS_URL) {
-            ServicePage("Spotify", "playlist", "Liked Songs", svm.spotifyUser.value.name, "", "", cleanUrl, svm.spotifyAccount.likedSongs().map { it.toStream() })
-        } else if ("music.apple.com" in cleanUrl) {
+        if ("music.apple.com" in cleanUrl) {
             val amPage = svm.appleMusic.collection(cleanUrl).page()
             amPage.copy(
                 source = "Spotify",
@@ -441,11 +436,7 @@ fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, o
                 more = amPage.more.map { it.copy() }
             )
         } else {
-            val p = runCatching { svm.spotify.collection(cleanUrl).page() }.getOrElse { failure ->
-                // Private playlists aren't on Spotify's public pages; the signed-in API has them (without previews).
-                val ref = Spotify.parseLink(cleanUrl)
-                if (signedIn && ref?.first == "playlist") svm.spotifyAccount.playlist(ref.second).page() else throw failure
-            }
+            val p = svm.spotify.collection(cleanUrl).page()
             // Spotify's public pages carry no release year; borrow the album's from Apple Music's catalogue (same album + artist).
             if (p.kind == "album" && p.year.isBlank()) p.copy(year = runCatching { svm.appleMusic.albumYear(p.songs.firstOrNull()?.artist.orEmpty(), p.name) }.getOrElse { "" }) else p
         }
@@ -845,7 +836,7 @@ fun SpotifyScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, onOp
     var submitted by rememberSaveable { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
     var picks by remember { mutableStateOf<Load<List<SpCard>>>(Load.Loading) }
-    var results by remember { mutableStateOf<Load<com.local.hive.mobile.stream.SpotifyAccount.Results>?>(null) }
+    var results by remember { mutableStateOf<Load<com.local.hive.mobile.stream.SpotifyResults>?>(null) }
     var attempt by remember { mutableStateOf(0) }
     LaunchedEffect(attempt) { picks = runCatching { svm.spotify.picks() }.fold({ if (it.isEmpty()) Load.Failed("Couldn't load Spotify's playlists.") else Load.Ready(it) }, { Load.Failed(it.friendly("Spotify")) }) }
     LaunchedEffect(submitted, attempt) {
