@@ -106,7 +106,7 @@ object SongPlanner {
             TrackMatcher.artistParts(a.second).any { it in TrackMatcher.artistParts(b.second) }
     }
 
-    fun plan(phone: List<Track>, pc: List<PcTrack>, ledger: Set<String>): SongPlan {
+    fun plan(phone: List<Track>, pc: List<PcTrack>, ledger: Set<String>, known: Map<Long, String> = emptyMap()): SongPlan {
         // Ledger keys per file; files that are the same version get #2, #3... in a fixed order.
         fun <T> numbered(items: List<T>, prefix: String, id: (T) -> Comparable<*>, key: (T) -> String): Map<T, String> {
             val count = HashMap<String, Int>()
@@ -133,6 +133,19 @@ object SongPlanner {
         val pairedPhone = HashSet<Long>()
         val pairedPc = HashSet<String>()
         val onBoth = HashSet<String>()
+        // A pairing already recorded on a past sync wins first: once this phone song and that PC file
+        // were known to be the same song, a tag/cover edit on the phone (which changes title, album or
+        // artist, so the heuristics below would no longer match them) must not orphan it into a fresh
+        // copy on the PC. Length doesn't change when tags do, so require it still matches as a guard
+        // against a stale id pointing at a different song; a mismatch falls through to the heuristics.
+        for (t in phone.sortedBy { it.id }) {
+            val pcId = known[t.id] ?: continue
+            if (t.id in pairedPhone || pcId in pairedPc) continue
+            val twin = pcById[pcId] ?: continue
+            if (twin.duration > 0 && t.durationMs > 0 && kotlin.math.abs(twin.duration - t.durationMs) > EXACT_COPY_MS) continue
+            pairedPhone += t.id; pairedPc += twin.id
+            onBoth += phoneKeys.getValue(t); onBoth += pcKeys.getValue(twin)
+        }
         // First, exact copies: a file and its copy are the same size to the byte (and length), whatever
         // either side reads from their tags. Android reads some tags differently from Hive (old ID3v1,
         // damaged ID3v2: a title cut to 30 letters, no artist), so tags alone can miss a copy.
@@ -404,7 +417,8 @@ class SongSync(
     private suspend fun planNow(): Pair<SongPlan, HiveLinkClient.Connection> {
         val conn = sync.pcConnection() ?: throw IOException("Can't reach Hive on the PC. Is it open?")
         val info = client.info(conn)
-        val plan = SongPlanner.plan(dao.allTracks(), client.library(conn).tracks, dao.syncedSongKeys().toHashSet())
+        val plan = SongPlanner.plan(dao.allTracks(), client.library(conn).tracks, dao.syncedSongKeys().toHashSet(),
+            dao.allMatches().associate { it.trackId to it.pcId })
         val now = System.currentTimeMillis()
         dao.addSyncedSongs(plan.onBoth.map { SyncedSong(it, now) })
         noteDeletions(plan)
