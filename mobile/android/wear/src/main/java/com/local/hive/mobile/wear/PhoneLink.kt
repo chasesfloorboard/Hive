@@ -8,6 +8,7 @@ import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.Wearable
 import com.local.hive.mobile.wearlink.WearLink
 import com.local.hive.mobile.wearlink.WearState
@@ -48,8 +49,18 @@ class PhoneLink(context: Context) {
         events.release()
     }
 
+    // The fast path: the phone pushes state + art as a message, which arrives far sooner than the DataItem
+    // syncs, so the song, cover and colour update near-instantly after a skip.
+    private val pushListener = MessageClient.OnMessageReceivedListener { event ->
+        if (event.path == WearLink.PUSH_PATH) {
+            val (pushed, art) = WearLink.unpack(event.data)
+            applyPush(pushed, art)
+        }
+    }
+
     fun start() {
         dataClient.addListener(listener)
+        messageClient.addListener(pushListener)
         // Pick up whatever the phone last published, even if it hasn't changed since the watch app opened.
         dataClient.dataItems.addOnSuccessListener { buffer ->
             try {
@@ -65,7 +76,24 @@ class PhoneLink(context: Context) {
 
     fun stop() {
         dataClient.removeListener(listener)
+        messageClient.removeListener(pushListener)
     }
+
+    /** Applies a fast message push: state always, art decoded only when the song changes. */
+    private fun applyPush(pushed: WearState, art: ByteArray?) {
+        _state.value = pushed
+        _reachable.value = true
+        val songKey = if (pushed.hasSong) "${pushed.title}\u0000${pushed.artist}\u0000${pushed.durationMs}" else null
+        if (songKey != lastSongKey) {
+            lastSongKey = songKey
+            _artwork.value = decodeArt(art)
+        } else if (_artwork.value == null && art != null && art.isNotEmpty()) {
+            _artwork.value = decodeArt(art)
+        }
+    }
+
+    private fun decodeArt(art: ByteArray?): Bitmap? =
+        if (art != null && art.isNotEmpty()) runCatching { BitmapFactory.decodeByteArray(art, 0, art.size) }.getOrNull() else null
 
     fun toggle() = send(WearLink.CMD_TOGGLE)
     fun next() = send(WearLink.CMD_NEXT)
@@ -80,7 +108,7 @@ class PhoneLink(context: Context) {
         val state = WearLink.decode(dataMap.getString(WearLink.STATE_KEY))
         _state.value = state
         val songKey = if (state.hasSong) "${state.title}\u0000${state.artist}\u0000${state.durationMs}" else null
-        if (songKey == lastSongKey) return // same song — keep the cover we already have
+        if (songKey == lastSongKey && _artwork.value != null) return // same song, already have the cover
         lastSongKey = songKey
         val asset = if (state.hasSong) dataMap.getAsset(WearLink.ART_KEY) else null
         if (asset == null) {

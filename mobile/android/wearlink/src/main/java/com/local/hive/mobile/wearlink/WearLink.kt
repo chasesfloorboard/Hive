@@ -17,6 +17,14 @@ object WearLink {
     /** DataItem path: phone → watch, the current [WearState] as JSON under [STATE_KEY]. */
     const val STATE_PATH = "/hive/now_playing"
 
+    /**
+     * Message path: phone → watch, a low-latency push of the current state AND its cover art, packed by
+     * [pack]. Messages arrive far faster than a DataItem syncs, so the open watch app updates the song,
+     * cover and colour near-instantly; the DataItem at [STATE_PATH] remains for the Tile and for a watch
+     * that opens cold (messages aren't delivered to an app that isn't running).
+     */
+    const val PUSH_PATH = "/hive/push"
+
     /** Message path: watch → phone, a transport command (one of the CMD_* strings). */
     const val CMD_PATH = "/hive/command"
 
@@ -41,6 +49,23 @@ object WearLink {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun encode(state: WearState): String = json.encodeToString(state)
+
+    /** Packs a state + its cover art (JPEG bytes, may be null) into one message payload: [len][json][jpeg]. */
+    fun pack(state: WearState, art: ByteArray?): ByteArray {
+        val jsonBytes = encode(state).toByteArray(Charsets.UTF_8)
+        val artBytes = art ?: ByteArray(0)
+        return java.nio.ByteBuffer.allocate(4 + jsonBytes.size + artBytes.size)
+            .putInt(jsonBytes.size).put(jsonBytes).put(artBytes).array()
+    }
+
+    /** Unpacks a [pack] payload into the state and its cover-art bytes (null if none). Never throws. */
+    fun unpack(bytes: ByteArray): Pair<WearState, ByteArray?> = runCatching {
+        val buf = java.nio.ByteBuffer.wrap(bytes)
+        val jsonLen = buf.int
+        val jsonBytes = ByteArray(jsonLen).also { buf.get(it) }
+        val art = if (buf.remaining() > 0) ByteArray(buf.remaining()).also { buf.get(it) } else null
+        decode(String(jsonBytes, Charsets.UTF_8)) to art
+    }.getOrDefault(WearState.NONE to null)
 
     /** Decodes a published state; returns [WearState.NONE] if the payload is missing or unreadable. */
     fun decode(raw: String?): WearState =

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Asset
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -30,6 +31,8 @@ import kotlin.math.min
 class WearPublisher(context: Context) {
     private val app = context.applicationContext
     private val dataClient = Wearable.getDataClient(app)
+    private val messageClient = Wearable.getMessageClient(app)
+    private val nodeClient = Wearable.getNodeClient(app)
     // Art I/O (decode, downscale, content-resolver reads) stays off the player's main thread.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -46,8 +49,19 @@ class WearPublisher(context: Context) {
         val artUri = item?.mediaMetadata?.artworkUri
         scope.launch {
             val art = if (state.hasSong) artFor(key, artData, artUri) else null
-            publish(state, art)
+            pushMessage(state, art) // fast path: the open watch app updates near-instantly
+            publish(state, art)     // DataItem: the Tile, and a watch that opens cold
         }
+    }
+
+    /** Low-latency push of state + art to the open watch app; the DataItem is the slower fallback. */
+    private fun pushMessage(state: WearState, art: ByteArray?) {
+        val packed = WearLink.pack(state, art)
+        // Message payloads are capped (~100 KB); if a cover pushes it over, send state-only and let the
+        // DataItem carry the art for this song.
+        val payload = if (packed.size > 95_000) WearLink.pack(state, null) else packed
+        val nodes = runCatching { Tasks.await(nodeClient.connectedNodes) }.getOrNull() ?: return
+        for (node in nodes) runCatching { messageClient.sendMessage(node.id, WearLink.PUSH_PATH, payload) }
     }
 
     private fun publish(state: WearState, art: ByteArray?) {

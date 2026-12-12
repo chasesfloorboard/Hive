@@ -1,7 +1,9 @@
 package com.local.hive.mobile.wearlink
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +33,22 @@ class WearLinkTest {
     @Test fun `an older phone without an accent decodes to 0, the watch's fall-back-to-own signal`() {
         val legacy = """{"hasSong":true,"title":"A","artist":"B"}"""
         assertEquals(0, WearLink.decode(legacy).accentArgb)
+    }
+
+    @Test fun `the fast push packs and unpacks the state and the cover bytes together`() {
+        val state = WearState(hasSong = true, title = "T", artist = "A", accentArgb = 0x11223344,
+            upNext = listOf(WearSong("Q", "R", 3)))
+        val art = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val (back, bytes) = WearLink.unpack(WearLink.pack(state, art))
+        assertEquals(state, back)
+        assertArrayEquals(art, bytes)
+    }
+
+    @Test fun `a push with no cover unpacks to null art, and a garbage payload is safe`() {
+        val (back, bytes) = WearLink.unpack(WearLink.pack(WearState(hasSong = true, title = "T", artist = "A"), null))
+        assertEquals("T", back.title)
+        assertNull(bytes)
+        assertSame(WearState.NONE, WearLink.unpack(byteArrayOf(9, 9)).first) // too short → NONE, no throw
     }
 
     @Test fun `empty or garbage decodes to NONE, never throws`() {
