@@ -144,13 +144,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         // The playing song's notification, on Hive's own channel (made in HiveApp, with no icon badge).
-        // Wrapped local-only so Wear OS doesn't bridge it to the watch as a second media control
-        // that fights Hive's own wear app (see LocalOnlyNotificationProvider).
-        setMediaNotificationProvider(
-            LocalOnlyNotificationProvider(
-                androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).setChannelId(PLAYBACK_CHANNEL).setChannelName(com.local.hive.mobile.core.R.string.app_name).build()
-            )
-        )
+        setMediaNotificationProvider(androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).setChannelId(PLAYBACK_CHANNEL).setChannelName(com.local.hive.mobile.core.R.string.app_name).build())
         val app = applicationContext as PlaybackHost
         // Streams from Hive on the PC carry the pairing token; nothing else does.
         val dataSources = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, DefaultHttpDataSource.Factory().setUserAgent("HiveMobile"))) { spec ->
