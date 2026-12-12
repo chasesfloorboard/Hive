@@ -129,7 +129,9 @@ fun AppleMusicScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, o
 
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, "apple:browse", when (val r = results) { is Load.Ready -> r.value.run { artists.size + songs.size + albums.size + playlists.size }; else -> when (val b = browse) { is Load.Ready -> b.value.size; else -> 0 } })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             item {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)) {
                     HiveLabel("Browse")
@@ -193,7 +195,9 @@ fun AppleArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack:
     vm.tracks.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, url, when (val p = page) { is Load.Ready -> p.value.run { songs.size + shelves.size + similar.size }; else -> 0 })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             when (val p = page) {
                 Load.Loading -> item { Busy("Loading the artist…") }
                 is Load.Failed -> item { Failed(p.message) { attempt++ } }
@@ -237,7 +241,9 @@ fun SpotifyArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBac
     vm.tracks.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, url, when (val p = page) { is Load.Ready -> p.value.songs.size; else -> 0 })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             when (val p = page) {
                 Load.Loading -> item { Busy("Loading the artist…") }
                 is Load.Failed -> item { Failed(p.message) { attempt++ } }
@@ -524,6 +530,7 @@ private fun ServiceCollectionScreen(
 
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         AlbumBackdrop(colors)
+        RestoreScroll(list, key, when (val pg = page) { is Load.Ready -> pg.value.songs.size; else -> 0 })
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             when (val p = page) {
                 Load.Loading -> item { Box(Modifier.statusBarsPadding().padding(top = 80.dp)) { Busy("Loading…") } }
@@ -854,7 +861,9 @@ fun SpotifyScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, onOp
     }
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, "spotify:browse", when (val r = results) { is Load.Ready -> r.value.run { playlists.size + albums.size + songs.size }; else -> when (val p = picks) { is Load.Ready -> p.value.size; else -> 0 } })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             item {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)) {
                     HiveLabel("Browse")
