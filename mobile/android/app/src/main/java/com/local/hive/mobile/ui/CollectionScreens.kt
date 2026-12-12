@@ -2,6 +2,7 @@ package com.local.hive.mobile.ui
 
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Radio
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.HiveAmbient
@@ -566,6 +567,8 @@ fun SongsScreen(
     val titleAlpha by animateFloatAsState(if (list.firstVisibleItemIndex > 0) 1f else 0f, tween(180), label = "title")
     val veil by list.pageVeil()
     val c = Hive.colors
+    // "Download streamed songs" fetches ONLY this collection's streamed songs (Favorites passes them in).
+    val downloadStreamed = rememberStreamDownloader(vm)
     val hero: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (chosen == null && covers.size >= 4) Box(Modifier.size(200.dp).softShadow(30.dp, HiveShape.art, colors?.primary ?: Color.Black).clip(HiveShape.art)) { CoverMosaic(covers) }
@@ -598,9 +601,12 @@ fun SongsScreen(
         }
     }, overlay = { PageBar(title, titleAlpha, onBack, veil) {
         barActions(); Spacer(Modifier.width(8.dp))
-        CollectionMenu(tracks, vm, actions, extra = if (imageKey == null) extraMenu else { close ->
-            PlaylistImageItems(vm, imageKey, pickImage, close)
-            if (extraMenu != null) extraMenu(close)
+        val streamSongs = remember(streams) { streams.map { it.first }.filter { !it.key.startsWith("pc:") } }
+        val hasExtra = imageKey != null || streamSongs.isNotEmpty() || extraMenu != null
+        CollectionMenu(tracks, vm, actions, extra = if (!hasExtra) null else { close ->
+            if (imageKey != null) PlaylistImageItems(vm, imageKey, pickImage, close)
+            if (streamSongs.isNotEmpty()) HiveMenuItem("Download streamed songs", Icons.Rounded.CloudDownload) { close(); downloadStreamed(streamSongs) }
+            extraMenu?.invoke(close)
         })
     } })
 }

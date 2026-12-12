@@ -275,12 +275,7 @@ private fun LinkingBanner(vm: MainViewModel, onOpenSettings: () -> Unit) {
 private fun HomeBar(vm: MainViewModel, nav: HomeNavigation, onCreatePlaylist: () -> Unit) {
     val c = Hive.colors
     val link by vm.link.collectAsStateWithLifecycle()
-    val notOnDevice by vm.streamSongsNotOnDevice.collectAsStateWithLifecycle()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val toast = LocalToast.current
     var menu by remember { mutableStateOf(false) }
-    var confirmDownload by remember { mutableStateOf(false) }
-    var signIn by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 11.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // Hive's mark; held, it shuffles the themes (a 48 dp touch, the mark where it always was).
         ShufflingHiveMark(vm.themes)
@@ -295,27 +290,12 @@ private fun HomeBar(vm: MainViewModel, nav: HomeNavigation, onCreatePlaylist: ()
                 HiveMenuItem("Visualizer", Icons.Rounded.Equalizer) { menu = false; nav.open("visualizer") }
                 HiveMenuItem("Plugins & Store", Icons.Rounded.Explore) { menu = false; nav.open("settings?page=plugins") }
                 HiveMenuItem("Yearly Wrap", Icons.Rounded.AutoAwesome) { menu = false; nav.open("wrap") }
-                if (notOnDevice.isNotEmpty())
-                    HiveMenuItem("Download ${countOf(notOnDevice.size, "song")} not on this device", Icons.Rounded.CloudDownload) { menu = false; confirmDownload = true }
                 if (link.paired) HiveMenuItem("Playing on your PC", Icons.Rounded.Devices) { menu = false; nav.open("remote") }
                 HiveMenuDivider()
                 HiveMenuItem("Settings", Icons.Rounded.Settings) { menu = false; nav.openSettings() }
             }
         }
     }
-    if (confirmDownload) {
-        val n = notOnDevice.size
-        ConfirmDialog(
-            title = "Download ${countOf(n, "song")}?",
-            body = "${if (n == 1) "This song is" else "These $n songs are"} in your library but not on this device. Hive downloads ${if (n == 1) "it" else "them"} with Soulseek and adds ${if (n == 1) "it" else "them"} to your music.",
-            confirm = "Download",
-            onDismiss = { confirmDownload = false },
-        ) {
-            confirmDownload = false
-            if (soulseekConfigured(context)) downloadStreams(context, notOnDevice, toast) else signIn = true
-        }
-    }
-    if (signIn) SoulseekSignInDialog(onDismiss = { signIn = false }, onSignedIn = { signIn = false; downloadStreams(context, notOnDevice, toast) })
 }
 
 /**
