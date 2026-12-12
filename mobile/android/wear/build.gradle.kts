@@ -15,8 +15,8 @@ android {
         applicationId = "com.local.hive.mobile"
         minSdk = 30 // Wear OS 3+
         targetSdk = 34
-        versionCode = 331
-        versionName = "3.0.165"
+        versionCode = 332
+        versionName = "3.0.170"
     }
 
     // Same single key as the phone app (HIVE_KEYSTORE on CI, else the PC's debug key).
@@ -64,4 +64,6 @@ dependencies {
     implementation(project(":wearlink"))
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation("androidx.wear.tiles:tiles-renderer:1.6.2") // renders the Tile for the debug preview
+    testImplementation(libs.junit)
+    testImplementation("org.json:json:20231013") // real org.json on the JVM so WearUpdateCheck.parse is unit-testable
 }

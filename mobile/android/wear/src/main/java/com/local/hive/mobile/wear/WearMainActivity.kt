@@ -34,6 +34,8 @@ class WearMainActivity : ComponentActivity() {
         // Keep Hive on screen while dozing (always-on), so a glance shows the cover without waking the app.
         lifecycle.addObserver(ambientObserver)
         ensureNotificationPermission()
+        // Keep the watch app current on its own (no adb/cable/Wi-Fi pairing): see WearUpdater.
+        com.local.hive.mobile.wear.update.WearUpdater(this).checkInBackground()
         setContent { HiveWearApp(ambient = ambient) }
     }
 

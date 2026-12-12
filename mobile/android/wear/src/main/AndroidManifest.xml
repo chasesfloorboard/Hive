@@ -3,8 +3,11 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- The Ongoing Activity posts a notification so Hive shows on the watch face while playing. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lets the watch app install its own updates (WearUpdater), so it never falls behind the phone again. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="true"
@@ -79,5 +82,10 @@
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="0" />
         </service>
+
+        <!-- Android's package-installer calls back here when the watch app installs its own update. -->
+        <receiver
+            android:name=".update.WearUpdater$InstallResult"
+            android:exported="false" />
     </application>
 </manifest>
