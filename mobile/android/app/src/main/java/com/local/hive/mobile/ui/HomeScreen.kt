@@ -359,7 +359,16 @@ private fun AlbumsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
                 "Let Hive read the audio on this phone and your albums show up here.",
                 icon = Icons.Rounded.LibraryMusic,
                 action = "Allow music access" to { vm.requestAudioPermission() },
-            ) else EmptyState("No albums yet", "Albums appear once Hive finds music on this phone, or pair with your PC in Settings.", icon = Icons.Rounded.LibraryMusic)
+            ) else if (streamingSearchAvailable()) EmptyState(
+                "No music yet",
+                "Nothing on this phone yet — search Apple Music and Spotify to start listening, or pair with your PC in Settings to sync your library.",
+                icon = Icons.Rounded.LibraryMusic,
+                action = "Find music" to nav.openSearch,
+            ) else EmptyState(
+                "No music yet",
+                "Add music to this phone, or pair with your PC in Settings to sync your library here.",
+                icon = Icons.Rounded.LibraryMusic,
+            )
         }
         sections.forEach { (heading, list) ->
             if (heading.isNotBlank()) item(key = "y$heading") { YearHeading(heading) }

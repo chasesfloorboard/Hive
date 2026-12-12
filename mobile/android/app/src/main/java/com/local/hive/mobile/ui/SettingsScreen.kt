@@ -124,7 +124,8 @@ private fun SettingsPageFrame(title: String, bottomPadding: Dp, state: androidx.
 
 private fun androidx.compose.foundation.lazy.LazyListScope.mainSettings(vm: MainViewModel, onOpenEqualiser: () -> Unit, open: (SettingsPage) -> Unit) {
     // What matters most first: the version and its update, then how Hive looks; the advanced things last.
-    item { Section("", "") { AppUpdateRow(); BetaUpdatesRow(vm) } }
+    // Hive Clean (Play Store) can't self-update, so it shows no update rows at all.
+    if (vm.selfUpdates) item { Section("", "") { AppUpdateRow(); BetaUpdatesRow(vm) } }
     item {
         Section("Look", "") {
             ThemePicker(vm)
@@ -844,6 +845,9 @@ private fun BackupRows(vm: MainViewModel) {
     val phoneSub = buildString {
         append(if (b.phoneAt > 0) "Saved ${whenSaved(b.phoneAt)}" else "Not backed up yet")
         if (b.verifiedAt > 0) append(" · SHA-256 verified")
+        // Be honest about whether this copy survives an uninstall: only the All-files-access copy
+        // (Documents/Hive Mobile) does; without it the phone copy lives in Hive's sandbox and is wiped.
+        if (b.phoneAt > 0) append(if (b.canUsePhone) " · survives reinstalling Hive" else " · removed if you uninstall Hive — back up to the cloud too")
         if (countsLine.isNotBlank()) append("\n$countsLine")
     }
     SettingRow("Phone backup", phoneSub) {

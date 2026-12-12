@@ -15,8 +15,8 @@ android {
         applicationId = "com.local.hive.mobile"
         minSdk = 30 // Wear OS 3+
         targetSdk = 34
-        versionCode = 332
-        versionName = "3.0.170"
+        versionCode = 333
+        versionName = "3.0.171"
     }
 
     // Same single key as the phone app (HIVE_KEYSTORE on CI, else the PC's debug key).

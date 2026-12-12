@@ -818,11 +818,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
     private val _betaUpdates = MutableStateFlow(app.linkStore.betaUpdates)
     val betaUpdates: StateFlow<Boolean> = _betaUpdates.asStateFlow()
+    /** Whether this edition updates itself (Hive Mobile) or not (Hive Clean, the Play Store build). */
+    val selfUpdates: Boolean get() = app.selfUpdates
     fun setBetaUpdates(on: Boolean) {
         app.linkStore.betaUpdates = on
         _betaUpdates.value = on
         // Check straight away so turning it on finds a newer beta build (or turning it off re-checks stable).
-        app.appUpdater.checkAnywhere(force = true)
+        if (app.selfUpdates) app.appUpdater.checkAnywhere(force = true)
     }
     fun setAutoConnect(on: Boolean) {
         app.linkStore.autoConnect = on

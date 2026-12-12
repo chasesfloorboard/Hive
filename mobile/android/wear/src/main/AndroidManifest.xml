@@ -21,10 +21,12 @@
             android:name="com.google.android.wearable"
             android:required="false" />
 
-        <!-- Standalone: the watch app runs on its own, with or without the phone app installed. -->
+        <!-- Not standalone: today the watch app is a remote for Hive on the phone (it shows what's playing
+             and drives it) — there's no on-watch library or playback yet, so it needs the phone app. Flip to
+             true once the watch can play music on its own. -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
-            android:value="true" />
+            android:value="false" />
 
         <!-- Pin to the watch's natural (upright) orientation: a square display rotates the whole UI
              sideways on an orientation change, so ignore the sensor and always render upright. -->

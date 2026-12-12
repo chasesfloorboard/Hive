@@ -107,7 +107,7 @@ fun SoulseekSignInDialog(onDismiss: () -> Unit, onSignedIn: () -> Unit, confirm:
     val scope = rememberCoroutineScope()
     HiveDialog({ if (!busy) onDismiss() }, spacing = 10.dp) {
             Text("Sign in to Soulseek", style = HiveText.year, color = c.text)
-            Text("Hive downloads with your Soulseek account (the one Seeker uses works). It shares nothing, and the account stays on this phone. Soulseek signs it out wherever else it's in use while Hive downloads.", style = HiveText.small, color = c.textDim)
+            Text("Hive downloads from Soulseek, a peer-to-peer music network. Pick any username and password — a new one is created the first time you sign in. Hive only downloads, never shares your files, and the account stays on this phone. Soulseek signs that account out of any other app while Hive downloads.", style = HiveText.small, color = c.textDim)
             HiveField(user, { user = it }, "Username")
             HiveField(pass, { pass = it }, "Password", type = KeyboardType.Password)
             error?.let { Text(it, style = HiveText.small, color = Failed) }

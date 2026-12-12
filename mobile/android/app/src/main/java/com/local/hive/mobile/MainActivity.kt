@@ -65,7 +65,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshAudioPermission()   // self-correct the empty state after a trip to system settings
-        (application as HiveApp).appUpdater.checkAnywhere()
+        // Hive Clean (Play Store) never self-updates; only Hive Mobile pulls from the PC/GitHub.
+        (application as HiveApp).let { if (it.selfUpdates) it.appUpdater.checkAnywhere() }
     }
 
     // Whether Hive's own UI was the app in use — so the lock-screen player knows whether unlocking
