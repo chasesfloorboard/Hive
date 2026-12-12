@@ -30,6 +30,25 @@ class WearLinkTest {
         assertFalse(WearLink.decode(null).hasSong)
     }
 
+    @Test fun `a queue song carries its player index so a tap can jump to it`() {
+        val state = WearState(
+            hasSong = true,
+            title = "Now",
+            artist = "A",
+            upNext = listOf(WearSong("Next", "B", index = 7), WearSong("After", "C", index = 12)),
+        )
+        val back = WearLink.decode(WearLink.encode(state))
+        assertEquals(7, back.upNext[0].index)
+        assertEquals(12, back.upNext[1].index)
+    }
+
+    @Test fun `a queue song from an older phone without an index defaults to -1, not a wrong jump`() {
+        // An older phone's payload has no "index" on its queue songs; it must not look like index 0.
+        val legacy = """{"hasSong":true,"title":"X","artist":"Y","upNext":[{"title":"Q","artist":"R"}]}"""
+        val back = WearLink.decode(legacy)
+        assertEquals(-1, back.upNext[0].index)
+    }
+
     @Test fun `unknown fields are ignored so an older watch survives a newer phone payload`() {
         val forwardCompatible = """{"hasSong":true,"title":"X","artist":"Y","futureField":42,"isPlaying":false}"""
         val back = WearLink.decode(forwardCompatible)

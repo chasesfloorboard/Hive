@@ -32,7 +32,15 @@ class WearControlService : WearableListenerService() {
         future.addListener({
             val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
             runCatching {
-                when (command) {
+                if (command.startsWith(WearLink.CMD_PLAY_AT + ":")) {
+                    // Tap on an Up Next row: jump straight to that queue item and play it.
+                    val index = command.substringAfter(':').toIntOrNull()
+                    if (index != null && index in 0 until controller.mediaItemCount) {
+                        if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+                        controller.seekToDefaultPosition(index)
+                        controller.play()
+                    }
+                } else when (command) {
                     WearLink.CMD_TOGGLE ->
                         if (controller.isPlaying) controller.pause()
                         else {

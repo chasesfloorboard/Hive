@@ -106,7 +106,7 @@ class WearPublisher(context: Context) {
                     val next = timeline.getNextWindowIndex(index, player.repeatMode, player.shuffleModeEnabled)
                     if (next == C.INDEX_UNSET || next == start) break // end of queue, or looped back under repeat-all
                     val m = player.getMediaItemAt(next).mediaMetadata
-                    upNext += WearSong(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty())
+                    upNext += WearSong(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), next)
                     index = next
                 }
             }

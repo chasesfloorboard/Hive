@@ -35,6 +35,8 @@ object WearLink {
     const val CMD_PREVIOUS = "previous"
     /** Ask the phone to publish the current state now (e.g. the watch app just opened). */
     const val CMD_REFRESH = "refresh"
+    /** Prefix for "play the queue item at this index": the payload is `playat:<absolutePlayerIndex>`. */
+    const val CMD_PLAY_AT = "playat"
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -64,5 +66,6 @@ data class WearState(
     }
 }
 
+/** A queued song. [index] is its absolute index in the phone player's timeline, so a tap can jump to it. */
 @Serializable
-data class WearSong(val title: String, val artist: String)
+data class WearSong(val title: String, val artist: String, val index: Int = -1)

@@ -5,15 +5,22 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.ColorBuilders.argb
+import androidx.wear.protolayout.DimensionBuilders.DegreesProp
+import androidx.wear.protolayout.DimensionBuilders.degrees
 import androidx.wear.protolayout.DimensionBuilders.dp
 import androidx.wear.protolayout.DimensionBuilders.expand
 import androidx.wear.protolayout.LayoutElementBuilders
+import androidx.wear.protolayout.LayoutElementBuilders.Arc
+import androidx.wear.protolayout.LayoutElementBuilders.ArcLine
 import androidx.wear.protolayout.LayoutElementBuilders.Box
 import androidx.wear.protolayout.LayoutElementBuilders.Column
 import androidx.wear.protolayout.LayoutElementBuilders.Image
 import androidx.wear.protolayout.LayoutElementBuilders.LayoutElement
 import androidx.wear.protolayout.LayoutElementBuilders.Row
 import androidx.wear.protolayout.LayoutElementBuilders.Spacer
+import androidx.wear.protolayout.expression.DynamicBuilders.DynamicFloat
+import androidx.wear.protolayout.expression.DynamicBuilders.DynamicInstant
+import java.time.Instant
 import androidx.wear.protolayout.ModifiersBuilders.Background
 import androidx.wear.protolayout.ModifiersBuilders.Clickable
 import androidx.wear.protolayout.ModifiersBuilders.Corner
@@ -23,6 +30,7 @@ import androidx.wear.protolayout.ResourceBuilders
 import androidx.wear.protolayout.material.Text
 import androidx.wear.protolayout.material.Typography
 import com.local.hive.mobile.wear.R
+import com.local.hive.mobile.wear.data.HiveAccent
 import com.local.hive.mobile.wear.data.WearStateStore
 import com.local.hive.mobile.wearlink.WearState
 import java.nio.ByteBuffer
@@ -46,10 +54,10 @@ object HiveTileLayout {
 
     private const val COLOR_BG = 0xFF000000.toInt()
     private const val COLOR_SCRIM = 0x80000000.toInt()
-    private const val COLOR_AMBER = 0xFFE6A52C.toInt()
     private const val COLOR_CHARCOAL = 0xCC26262B.toInt()
     private const val COLOR_TEXT = 0xFFFFFFFF.toInt()
     private const val COLOR_TEXT_DIM = 0xB3FFFFFF.toInt()
+    private const val COLOR_TRACK = 0x33FFFFFF.toInt()
 
     /** Changes when the song or its art changes, so the renderer re-requests resources. */
     fun resourcesVersion(context: Context, state: WearState): String =
@@ -69,6 +77,8 @@ object HiveTileLayout {
 
     fun layout(context: Context, state: WearState): LayoutElement {
         if (!state.hasSong) return messageLayout(context)
+        val accent = HiveAccent.fromArtFile(WearStateStore.artFile(context))
+        val onAccent = HiveAccent.onAccent(accent)
         val root = Box.Builder()
             .setWidth(expand()).setHeight(expand())
             .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
@@ -86,6 +96,12 @@ object HiveTileLayout {
                     .setModifiers(background(COLOR_SCRIM, 0f)).build(),
             )
         }
+        // Progress hugging the bezel: a dim full-circle track with the accent arc growing over it,
+        // advancing live off the watch clock while playing (frozen at the saved position when paused).
+        if (state.durationMs > 0L) {
+            root.addContent(trackArc())
+            root.addContent(progressArc(accent, state))
+        }
         val column = Column.Builder()
             .setWidth(expand())
             .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -98,7 +114,7 @@ object HiveTileLayout {
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                     .addContent(transportButton(context, CLICK_PREV, IC_PREV, "Previous", COLOR_CHARCOAL, COLOR_TEXT, 40f))
                     .addContent(Spacer.Builder().setWidth(dp(8f)).build())
-                    .addContent(transportButton(context, CLICK_TOGGLE, if (state.isPlaying) IC_PAUSE else IC_PLAY, if (state.isPlaying) "Pause" else "Play", COLOR_AMBER, COLOR_BG, 52f))
+                    .addContent(transportButton(context, CLICK_TOGGLE, if (state.isPlaying) IC_PAUSE else IC_PLAY, if (state.isPlaying) "Pause" else "Play", accent, onAccent, 52f))
                     .addContent(Spacer.Builder().setWidth(dp(8f)).build())
                     .addContent(transportButton(context, CLICK_NEXT, IC_NEXT, "Next", COLOR_CHARCOAL, COLOR_TEXT, 40f))
                     .build(),
@@ -158,6 +174,40 @@ object HiveTileLayout {
         Modifiers.Builder()
             .setBackground(Background.Builder().setColor(argb(color)).setCorner(Corner.Builder().setRadius(dp(radius)).build()).build())
             .build()
+
+    /** A dim full-circle track the progress arc rides over. */
+    private fun trackArc(): LayoutElement =
+        Arc.Builder()
+            .setAnchorAngle(degrees(0f))
+            .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
+            .addContent(ArcLine.Builder().setLength(degrees(360f)).setThickness(dp(4f)).setColor(argb(COLOR_TRACK)).build())
+            .build()
+
+    /**
+     * The accent progress arc, anchored at 12 o'clock and growing clockwise. While playing it advances
+     * live off the watch clock via a dynamic expression (no tile refresh needed); paused, it holds a
+     * static arc at the saved position.
+     */
+    private fun progressArc(accent: Int, state: WearState): LayoutElement {
+        val durationSec = (state.durationMs / 1000f).coerceAtLeast(1f)
+        val staticDeg = ((state.positionMs.toFloat() / state.durationMs.coerceAtLeast(1L)) * 360f).coerceIn(0f, 360f)
+        val length: DegreesProp =
+            if (state.isPlaying) {
+                val startInstant = Instant.ofEpochMilli(System.currentTimeMillis() - state.positionMs)
+                val dynamicDeg = DynamicInstant.withSecondsPrecision(startInstant)
+                    .durationUntil(DynamicInstant.platformTimeWithSecondsPrecision())
+                    .toIntSeconds().asFloat()
+                    .div(durationSec).times(360f)
+                DegreesProp.Builder(staticDeg).setDynamicValue(dynamicDeg).build()
+            } else {
+                DegreesProp.Builder(staticDeg).build()
+            }
+        return Arc.Builder()
+            .setAnchorAngle(degrees(0f))
+            .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
+            .addContent(ArcLine.Builder().setLength(length).setThickness(dp(4f)).setColor(argb(accent)).build())
+            .build()
+    }
 
     private fun drawableResource(resId: Int): ResourceBuilders.ImageResource =
         ResourceBuilders.ImageResource.Builder()

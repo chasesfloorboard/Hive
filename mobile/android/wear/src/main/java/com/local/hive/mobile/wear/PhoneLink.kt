@@ -71,6 +71,9 @@ class PhoneLink(context: Context) {
     fun next() = send(WearLink.CMD_NEXT)
     fun previous() = send(WearLink.CMD_PREVIOUS)
 
+    /** Jump to the queue item at [index] in the phone player's timeline and play it. */
+    fun playAt(index: Int) = send("${WearLink.CMD_PLAY_AT}:$index")
+
     /** Reads a published DataItem into [state] and [artwork]. */
     private fun apply(item: DataItem) {
         val dataMap = runCatching { DataMapItem.fromDataItem(item).dataMap }.getOrNull() ?: return

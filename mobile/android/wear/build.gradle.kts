@@ -15,8 +15,8 @@ android {
         applicationId = "com.local.hive.mobile"
         minSdk = 30 // Wear OS 3+
         targetSdk = 34
-        versionCode = 322
-        versionName = "3.0.156"
+        versionCode = 326
+        versionName = "3.0.160"
     }
 
     // Same single key as the phone app (HIVE_KEYSTORE on CI, else the PC's debug key).
@@ -57,6 +57,9 @@ dependencies {
     implementation(libs.wear.protolayout)
     implementation(libs.wear.protolayout.material)
     implementation(libs.wear.ongoing)
+    implementation(libs.wear.watchface.complications.data.source) // Hive icon pinned on the watch face
+    implementation(libs.palette) // accent colour pulled from the cover art
+    implementation("androidx.wear:wear:1.3.0") // AmbientLifecycleObserver — always-on / ambient mode
     implementation("androidx.concurrent:concurrent-futures:1.2.0") // CallbackToFutureAdapter for the Tile
     implementation(project(":wearlink"))
     debugImplementation(libs.compose.ui.tooling)

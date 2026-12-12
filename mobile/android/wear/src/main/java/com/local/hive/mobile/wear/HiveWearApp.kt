@@ -27,12 +27,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.collectAsState
+import com.local.hive.mobile.wear.data.HiveAccent
+import com.local.hive.mobile.wear.data.WearStateStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -62,16 +68,18 @@ private object Routes {
 }
 
 @Composable
-fun HiveWearApp() {
+fun HiveWearApp(ambient: Boolean = false) {
     val context = LocalContext.current
     val link = remember { PhoneLink(context) }
     DisposableEffect(Unit) {
         link.start()
         onDispose { link.stop() }
     }
-    val state by link.state.collectAsStateWithLifecycle()
-    val reachable by link.reachable.collectAsStateWithLifecycle()
-    val artwork by link.artwork.collectAsStateWithLifecycle()
+    // Plain collectAsState (not ...WithLifecycle) so the song + cover keep updating while the watch dozes
+    // in ambient — the lifecycle drops below STARTED there, which would otherwise freeze the last frame.
+    val state by link.state.collectAsState()
+    val reachable by link.reachable.collectAsState()
+    val artwork by link.artwork.collectAsState()
 
     HiveWearTheme {
         val nav = rememberSwipeDismissableNavController()
@@ -86,6 +94,7 @@ fun HiveWearApp() {
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     artwork = artwork,
+                    isAmbient = ambient,
                     upNextCount = state.upNext.size,
                     onToggle = link::toggle,
                     onNext = link::next,
@@ -93,7 +102,12 @@ fun HiveWearApp() {
                     onUpNext = { nav.navigate(Routes.UP_NEXT) },
                 )
             }
-            composable(Routes.UP_NEXT) { UpNextScreen(state.upNext) }
+            composable(Routes.UP_NEXT) {
+                UpNextScreen(state.upNext, onPlay = { song ->
+                    if (song.index >= 0) link.playAt(song.index)
+                    nav.popBackStack()
+                })
+            }
         }
     }
 }
@@ -108,6 +122,7 @@ private fun NowPlayingScreen(
     positionMs: Long,
     durationMs: Long,
     artwork: Bitmap?,
+    isAmbient: Boolean,
     upNextCount: Int,
     onToggle: () -> Unit,
     onNext: () -> Unit,
@@ -117,7 +132,10 @@ private fun NowPlayingScreen(
     when {
         !reachable -> MessageScreen("Phone out of reach", "Hive plays from your phone and the watch drives it in the background — it reconnects when your phone's nearby.")
         !hasSong -> MessageScreen("Nothing playing", "Start a song in Hive and control it from here — no need to open the app.")
-        else -> {
+        else -> if (isAmbient) {
+            // Dozing: just the cover and the time. Controls return on tap / wrist-lift (which exits ambient).
+            AmbientNowPlaying(artwork)
+        } else {
             // The ring ticks forward locally between phone updates (position is a snapshot at publish time).
             var progress by remember { mutableFloatStateOf(0f) }
             LaunchedEffect(positionMs, durationMs, isPlaying) {
@@ -133,6 +151,17 @@ private fun NowPlayingScreen(
                     }
                 }
             }
+            // Pull a vivid accent straight from the cover so the ring and play button wear the song's
+            // colour. Shared with the Tile via HiveAccent, reading the SAME persisted art file so the two
+            // always agree; computed off the main thread; falls back to Hive's amber for art with no hue.
+            val context = LocalContext.current
+            val accent by produceState(Color(HiveAccent.AMBER), artwork) {
+                value = withContext(Dispatchers.Default) {
+                    Color(HiveAccent.fromArtFile(WearStateStore.artFile(context)))
+                }
+            }
+            // A dark glyph on a light accent, a light glyph on a dark one — the play button stays legible.
+            val onAccent = Color(HiveAccent.onAccent(accent.toArgb()))
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 // Cover art, sharp and full-bleed, as the backdrop — the song's art is the point. A gentle
                 // top/bottom gradient keeps it visible in the middle while the time, title and buttons stay
@@ -160,7 +189,7 @@ private fun NowPlayingScreen(
                     progress = progress,
                     modifier = Modifier.fillMaxSize().padding(2.dp),
                     strokeWidth = 4.dp,
-                    indicatorColor = MaterialTheme.colors.primary,
+                    indicatorColor = accent,
                     trackColor = Color.White.copy(alpha = 0.18f),
                 )
                 TimeText()
@@ -195,7 +224,11 @@ private fun NowPlayingScreen(
                         Button(onClick = onPrevious, colors = ButtonDefaults.secondaryButtonColors()) {
                             Icon(IconSkipPrevious, contentDescription = "Previous")
                         }
-                        Button(onClick = onToggle, modifier = Modifier.size(56.dp)) {
+                        Button(
+                            onClick = onToggle,
+                            modifier = Modifier.size(56.dp),
+                            colors = ButtonDefaults.buttonColors(backgroundColor = accent, contentColor = onAccent),
+                        ) {
                             Icon(
                                 imageVector = if (isPlaying) IconPause else IconPlay,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
@@ -220,7 +253,7 @@ private fun NowPlayingScreen(
 }
 
 @Composable
-private fun UpNextScreen(upNext: List<WearSong>) {
+private fun UpNextScreen(upNext: List<WearSong>, onPlay: (WearSong) -> Unit) {
     if (upNext.isEmpty()) {
         MessageScreen("Up next", "Nothing queued after this song.")
         return
@@ -242,7 +275,7 @@ private fun UpNextScreen(upNext: List<WearSong>) {
             }
             items(upNext) { song ->
                 Chip(
-                    onClick = {},
+                    onClick = { onPlay(song) },
                     label = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = ChipDefaults.secondaryChipColors(),
@@ -250,6 +283,24 @@ private fun UpNextScreen(upNext: List<WearSong>) {
                 )
             }
         }
+    }
+}
+
+/** The dozing (ambient) view: the cover art dimmed for power/burn-in, with the time. No controls. */
+@Composable
+private fun AmbientNowPlaying(artwork: Bitmap?) {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        if (artwork != null) {
+            Image(
+                bitmap = artwork.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Heavier scrim than the interactive screen — lower brightness while always-on.
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        }
+        TimeText()
     }
 }
 

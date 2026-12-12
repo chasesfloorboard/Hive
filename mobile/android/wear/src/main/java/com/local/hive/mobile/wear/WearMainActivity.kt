@@ -6,13 +6,35 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.wear.ambient.AmbientLifecycleObserver
 
 /** Entry point for Hive on Wear OS. */
 class WearMainActivity : ComponentActivity() {
+    // True while the watch is dozing (always-on / ambient). Drives the stripped-back ambient screen.
+    private var ambient by mutableStateOf(false)
+
+    private val ambientObserver = AmbientLifecycleObserver(
+        this,
+        object : AmbientLifecycleObserver.AmbientLifecycleCallback {
+            override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) {
+                ambient = true
+            }
+
+            override fun onExitAmbient() {
+                ambient = false
+            }
+        },
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep Hive on screen while dozing (always-on), so a glance shows the cover without waking the app.
+        lifecycle.addObserver(ambientObserver)
         ensureNotificationPermission()
-        setContent { HiveWearApp() }
+        setContent { HiveWearApp(ambient = ambient) }
     }
 
     /** The Ongoing Activity needs POST_NOTIFICATIONS (Android 13+) to surface Hive on the watch face. */

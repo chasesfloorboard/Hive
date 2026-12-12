@@ -8,6 +8,8 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import androidx.wear.tiles.TileService
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+import com.local.hive.mobile.wear.complication.HiveComplicationService
 import com.local.hive.mobile.wear.data.WearStateStore
 import com.local.hive.mobile.wear.ongoing.HiveOngoing
 import com.local.hive.mobile.wear.tile.HiveTileService
@@ -40,6 +42,11 @@ class HiveWearListenerService : WearableListenerService() {
             val latest = WearStateStore.load(this)
             HiveOngoing.update(this, latest)
             runCatching { TileService.getUpdater(this).requestUpdate(HiveTileService::class.java) }
+            runCatching {
+                ComplicationDataSourceUpdateRequester
+                    .create(this, android.content.ComponentName(this, HiveComplicationService::class.java))
+                    .requestUpdateAll()
+            }
         }
     }
 
