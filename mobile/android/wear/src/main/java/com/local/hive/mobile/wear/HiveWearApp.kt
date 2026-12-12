@@ -95,6 +95,7 @@ fun HiveWearApp(ambient: Boolean = false) {
                     durationMs = state.durationMs,
                     artwork = artwork,
                     isAmbient = ambient,
+                    accentArgb = state.accentArgb,
                     upNextCount = state.upNext.size,
                     onToggle = link::toggle,
                     onNext = link::next,
@@ -123,6 +124,7 @@ private fun NowPlayingScreen(
     durationMs: Long,
     artwork: Bitmap?,
     isAmbient: Boolean,
+    accentArgb: Int,
     upNextCount: Int,
     onToggle: () -> Unit,
     onNext: () -> Unit,
@@ -151,15 +153,15 @@ private fun NowPlayingScreen(
                     }
                 }
             }
-            // Pull a vivid accent straight from the cover so the ring and play button wear the song's
-            // colour. Shared with the Tile via HiveAccent, reading the SAME persisted art file so the two
-            // always agree; computed off the main thread; falls back to Hive's amber for art with no hue.
+            // Wear the EXACT accent the phone app is showing (published in the state). Only if the phone
+            // didn't send one (older phone) do we derive our own from the cover as a fallback.
             val context = LocalContext.current
-            val accent by produceState(Color(HiveAccent.AMBER), artwork) {
+            val localAccent by produceState(Color(HiveAccent.AMBER), artwork) {
                 value = withContext(Dispatchers.Default) {
                     Color(HiveAccent.fromArtFile(WearStateStore.artFile(context)))
                 }
             }
+            val accent = if (accentArgb != 0) Color(accentArgb) else localAccent
             // A dark glyph on a light accent, a light glyph on a dark one — the play button stays legible.
             val onAccent = Color(HiveAccent.onAccent(accent.toArgb()))
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -242,7 +244,7 @@ private fun NowPlayingScreen(
                         Spacer(Modifier.height(8.dp))
                         CompactChip(
                             onClick = onUpNext,
-                            label = { Text("Up next · $upNextCount") },
+                            label = { Text("Queue") },
                             colors = ChipDefaults.secondaryChipColors(),
                         )
                     }
@@ -255,7 +257,7 @@ private fun NowPlayingScreen(
 @Composable
 private fun UpNextScreen(upNext: List<WearSong>, onPlay: (WearSong) -> Unit) {
     if (upNext.isEmpty()) {
-        MessageScreen("Up next", "Nothing queued after this song.")
+        MessageScreen("Queue", "Nothing queued after this song.")
         return
     }
     val listState = rememberScalingLazyListState()
@@ -267,7 +269,7 @@ private fun UpNextScreen(upNext: List<WearSong>, onPlay: (WearSong) -> Unit) {
         ScalingLazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             item {
                 Text(
-                    text = "Up next",
+                    text = "Queue",
                     style = MaterialTheme.typography.title3,
                     color = MaterialTheme.colors.primary,
                     modifier = Modifier.padding(bottom = 4.dp),

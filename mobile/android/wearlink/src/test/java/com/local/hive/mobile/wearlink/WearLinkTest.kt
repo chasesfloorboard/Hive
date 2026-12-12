@@ -23,6 +23,16 @@ class WearLinkTest {
         assertEquals("Billie Jean", back.upNext[0].title)
     }
 
+    @Test fun `the phone's accent colour round-trips so the watch can match it exactly`() {
+        val state = WearState(hasSong = true, title = "A", artist = "B", accentArgb = 0xFFA5D86E.toInt())
+        assertEquals(0xFFA5D86E.toInt(), WearLink.decode(WearLink.encode(state)).accentArgb)
+    }
+
+    @Test fun `an older phone without an accent decodes to 0, the watch's fall-back-to-own signal`() {
+        val legacy = """{"hasSong":true,"title":"A","artist":"B"}"""
+        assertEquals(0, WearLink.decode(legacy).accentArgb)
+    }
+
     @Test fun `empty or garbage decodes to NONE, never throws`() {
         assertSame(WearState.NONE, WearLink.decode(null))
         assertSame(WearState.NONE, WearLink.decode(""))

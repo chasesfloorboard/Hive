@@ -117,6 +117,7 @@ class WearPublisher(context: Context) {
                 isPlaying = player.isPlaying,
                 positionMs = player.currentPosition.coerceAtLeast(0),
                 durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0,
+                accentArgb = WearAccentBus.accent.value,
                 upNext = upNext,
             )
         }

@@ -908,6 +908,9 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.dao.loveStates().collect { list -> lovedIds.value = list.filter { it.loved }.mapTo(HashSet()) { it.trackId }; refreshButtons(player) } }
         scope.launch { app.streamLoves.loves.collect { refreshButtons(player) } }
         scope.launch { app.remoteMedia.lovedIds.collect { refreshButtons(player) } }
+        // When the phone UI's accent changes (new cover or theme), push it to the watch so Hive there
+        // wears the identical colour — the accent lands just after a song change, hence a second publish.
+        scope.launch { WearAccentBus.accent.collect { wearPublisher.publishFrom(player) } }
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(

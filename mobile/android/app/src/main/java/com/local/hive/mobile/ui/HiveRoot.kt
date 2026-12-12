@@ -2,6 +2,7 @@ package com.local.hive.mobile.ui
 
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.shadow
 import com.local.hive.mobile.data.Track
 import androidx.compose.foundation.border
@@ -86,6 +87,8 @@ fun HiveThemed(vm: MainViewModel, content: @Composable () -> Unit) {
     // The theme's own accent stays exactly as the theme has it (a Custom theme's neon stays neon); only a
     // cover's colour is adjusted to read on the theme's background.
     val colors = if (accent == baseTheme.accent) baseTheme else baseTheme.withAccent(accent)
+    // Mirror the exact play-button accent to Hive on the watch, so its ring and play button match this one.
+    LaunchedEffect(accent) { com.local.hive.mobile.playback.WearAccentBus.set(accent.toArgb()) }
     val scheme = darkColorScheme(
         primary = colors.accent, background = colors.bg, onBackground = colors.text,
         surface = colors.bg, onSurface = colors.text, surfaceVariant = colors.panelStrong,

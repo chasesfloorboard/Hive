@@ -77,7 +77,8 @@ object HiveTileLayout {
 
     fun layout(context: Context, state: WearState): LayoutElement {
         if (!state.hasSong) return messageLayout(context)
-        val accent = HiveAccent.fromArtFile(WearStateStore.artFile(context))
+        // The exact accent the phone app published; only derive our own if an older phone sent none.
+        val accent = if (state.accentArgb != 0) state.accentArgb else HiveAccent.fromArtFile(WearStateStore.artFile(context))
         val onAccent = HiveAccent.onAccent(accent)
         val root = Box.Builder()
             .setWidth(expand()).setHeight(expand())

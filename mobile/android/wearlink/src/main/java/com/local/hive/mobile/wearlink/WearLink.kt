@@ -57,6 +57,8 @@ data class WearState(
     val isPlaying: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
+    /** The accent colour the phone app is showing for this cover (ARGB), so the watch matches it exactly; 0 = unset. */
+    val accentArgb: Int = 0,
     /** The songs after the current one, in play order (already trimmed to a watch-friendly length). */
     val upNext: List<WearSong> = emptyList(),
 ) {
