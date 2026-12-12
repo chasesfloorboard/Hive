@@ -607,6 +607,12 @@ class PlaybackService : MediaLibraryService() {
                         // grant it on every song so art follows playback (the car gate above doesn't apply here).
                         CoverProvider.grantToWear(this@PlaybackService, listOf(granted))
                     }
+                    // Warm the cover-bytes cache so the watch's media card has art ready for this song
+                    // and the next one (embedded as artworkData in getMediaMetadata).
+                    ArtworkDataCache.preload(this@PlaybackService, scope, mediaItem.mediaMetadata.artworkUri)
+                    player.nextMediaItemIndex.takeIf { it != androidx.media3.common.C.INDEX_UNSET }?.let {
+                        ArtworkDataCache.preload(this@PlaybackService, scope, player.getMediaItemAt(it).mediaMetadata.artworkUri)
+                    }
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -706,11 +712,19 @@ class PlaybackService : MediaLibraryService() {
                     if (albumId != null) CoverProvider.uriFor(this@PlaybackService, albumId) else rawArt
                 } else rawArt
 
+                // The Wear OS companion can't resolve the private cover URI, so the watch's media card
+                // gets no art. Embed the cover bytes too: media3 turns artworkData into the platform
+                // ALBUM_ART bitmap the watch actually receives. Bytes come from a warm cache (loads happen
+                // off this thread on song change); if not ready yet, start a load for the next read.
+                val artBytes = ArtworkDataCache.bytesFor(rawArt)
+                if (artBytes == null) ArtworkDataCache.preload(this@PlaybackService, scope, rawArt)
+
                 return meta.buildUpon()
                     .setTitle(title)
                     .setArtist(artist)
                     .setAlbumTitle(album)
                     .setArtworkUri(carArt)
+                    .apply { if (artBytes != null) setArtworkData(artBytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
                     .build()
             }
         }
