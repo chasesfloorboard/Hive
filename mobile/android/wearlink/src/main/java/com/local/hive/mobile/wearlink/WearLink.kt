@@ -26,6 +26,9 @@ object WearLink {
     /** DataMap key holding the serialized [WearState] JSON at [STATE_PATH]. */
     const val STATE_KEY = "state"
 
+    /** DataMap key holding the current song's cover art as a Wearable Asset (downscaled JPEG), if any. */
+    const val ART_KEY = "art"
+
     // Transport commands (the message payload at [CMD_PATH], UTF-8).
     const val CMD_TOGGLE = "toggle"
     const val CMD_NEXT = "next"

@@ -1,6 +1,10 @@
 package com.local.hive.mobile.wear
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,10 +15,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +39,7 @@ import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
@@ -40,6 +53,7 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.local.hive.mobile.wearlink.WearSong
+import kotlinx.coroutines.delay
 
 private object Routes {
     const val NOW_PLAYING = "now_playing"
@@ -56,6 +70,7 @@ fun HiveWearApp() {
     }
     val state by link.state.collectAsStateWithLifecycle()
     val reachable by link.reachable.collectAsStateWithLifecycle()
+    val artwork by link.artwork.collectAsStateWithLifecycle()
 
     HiveWearTheme {
         val nav = rememberSwipeDismissableNavController()
@@ -67,6 +82,9 @@ fun HiveWearApp() {
                     isPlaying = state.isPlaying,
                     hasSong = state.hasSong,
                     reachable = reachable,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    artwork = artwork,
                     upNextCount = state.upNext.size,
                     onToggle = link::toggle,
                     onNext = link::next,
@@ -86,6 +104,9 @@ private fun NowPlayingScreen(
     isPlaying: Boolean,
     hasSong: Boolean,
     reachable: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    artwork: Bitmap?,
     upNextCount: Int,
     onToggle: () -> Unit,
     onNext: () -> Unit,
@@ -93,60 +114,96 @@ private fun NowPlayingScreen(
     onUpNext: () -> Unit,
 ) {
     when {
-        // The phone (not the app) is out of reach — off, Bluetooth off, or too far. No need to open Hive:
-        // once the phone's nearby, the watch drives it in the background.
         !reachable -> MessageScreen("Phone out of reach", "Hive plays from your phone and the watch drives it in the background — it reconnects when your phone's nearby.")
         !hasSong -> MessageScreen("Nothing playing", "Start a song in Hive and control it from here — no need to open the app.")
-        else -> Scaffold(timeText = { TimeText() }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.title3,
-                    color = MaterialTheme.colors.onBackground,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = artist,
-                    style = MaterialTheme.typography.body2,
-                    color = MaterialTheme.colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(onClick = onPrevious, colors = ButtonDefaults.secondaryButtonColors()) {
-                        Icon(IconSkipPrevious, contentDescription = "Previous")
-                    }
-                    Button(onClick = onToggle, modifier = Modifier.size(56.dp)) {
-                        Icon(
-                            imageVector = if (isPlaying) IconPause else IconPlay,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                        )
-                    }
-                    Button(onClick = onNext, colors = ButtonDefaults.secondaryButtonColors()) {
-                        Icon(IconSkipNext, contentDescription = "Next")
+        else -> {
+            // The ring ticks forward locally between phone updates (position is a snapshot at publish time).
+            var progress by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(positionMs, durationMs, isPlaying) {
+                if (durationMs <= 0L) {
+                    progress = 0f
+                } else {
+                    var p = positionMs
+                    progress = (p.toFloat() / durationMs).coerceIn(0f, 1f)
+                    while (isPlaying && p < durationMs) {
+                        delay(1000)
+                        p += 1000
+                        progress = (p.toFloat() / durationMs).coerceIn(0f, 1f)
                     }
                 }
-                if (upNextCount > 0) {
-                    Spacer(Modifier.height(10.dp))
-                    CompactChip(
-                        onClick = onUpNext,
-                        label = { Text("Up next · $upNextCount") },
-                        colors = ChipDefaults.secondaryChipColors(),
+            }
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                // Cover art, blurred and darkened, as the backdrop — colour comes from the song.
+                if (artwork != null) {
+                    Image(
+                        bitmap = artwork.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().blur(20.dp),
                     )
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.40f), Color.Black.copy(alpha = 0.75f))),
+                        ),
+                    )
+                }
+                // Progress ring hugging the bezel.
+                CircularProgressIndicator(
+                    progress = progress,
+                    modifier = Modifier.fillMaxSize().padding(2.dp),
+                    strokeWidth = 4.dp,
+                    indicatorColor = MaterialTheme.colors.primary,
+                    trackColor = Color.White.copy(alpha = 0.18f),
+                )
+                TimeText()
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.title3,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = artist,
+                        style = MaterialTheme.typography.body2,
+                        color = Color.White.copy(alpha = 0.72f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(onClick = onPrevious, colors = ButtonDefaults.secondaryButtonColors()) {
+                            Icon(IconSkipPrevious, contentDescription = "Previous")
+                        }
+                        Button(onClick = onToggle, modifier = Modifier.size(56.dp)) {
+                            Icon(
+                                imageVector = if (isPlaying) IconPause else IconPlay,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                            )
+                        }
+                        Button(onClick = onNext, colors = ButtonDefaults.secondaryButtonColors()) {
+                            Icon(IconSkipNext, contentDescription = "Next")
+                        }
+                    }
+                    if (upNextCount > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        CompactChip(
+                            onClick = onUpNext,
+                            label = { Text("Up next · $upNextCount") },
+                            colors = ChipDefaults.secondaryChipColors(),
+                        )
+                    }
                 }
             }
         }
