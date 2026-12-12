@@ -559,6 +559,10 @@ interface LibraryDao {
     @Query("SELECT * FROM stream_tracks WHERE `key` IN (:keys)")
     suspend fun streamTracks(keys: List<String>): List<StreamTrack>
 
+    /** Streamed songs (Apple Music / Spotify) referenced by any imported playlist — not library files. */
+    @Query("SELECT DISTINCT s.* FROM stream_tracks s JOIN playlist_entries e ON e.streamKey = s.`key` WHERE e.streamKey != ''")
+    fun playlistStreamTracks(): Flow<List<StreamTrack>>
+
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlistId = :id")
     suspend fun lastPosition(id: Long): Int
 

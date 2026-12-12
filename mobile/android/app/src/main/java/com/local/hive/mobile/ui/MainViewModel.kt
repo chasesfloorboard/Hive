@@ -78,14 +78,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.state(emptyList())
     /**
-     * Liked Apple Music / Spotify songs with no copy on this phone yet — what the library's
-     * "Download songs not on this device" action fetches with Soulseek. A song already in the
-     * library (a local file matches it) is left out, so it only ever offers what's genuinely
-     * missing; recomputed when the library changes (a new download removes its song from here).
+     * Apple Music / Spotify songs the library holds but this phone doesn't — what the library's
+     * "Download songs not on this device" action fetches with Soulseek: liked streamed songs and
+     * streamed songs inside imported playlists, minus any already here (a local file matches) and
+     * "pc:" songs (those are your own PC files, which come down through sync, not Soulseek).
+     * Recomputed when the library changes, so a finished download drops its song from here.
      */
-    val streamSongsNotOnDevice: StateFlow<List<StreamTrack>> = combine(streamFavorites, tracks) { likes, _ ->
-        likes.asSequence().map { it.first }.filter { localMatch(it) == null }.toList()
-    }.flowOn(Dispatchers.Default).state(emptyList())
+    val streamSongsNotOnDevice: StateFlow<List<StreamTrack>> =
+        combine(streamFavorites, dao.playlistStreamTracks(), tracks) { likes, playlistStreams, _ ->
+            (likes.map { it.first } + playlistStreams.filter { it.key.startsWith("am:") || it.key.startsWith("sp:") })
+                .distinctBy { it.key }
+                .filter { localMatch(it) == null }
+        }.flowOn(Dispatchers.Default).state(emptyList())
     val lovedIds: StateFlow<Set<Long>> = dao.loveStates().map { list -> list.filter { it.loved }.mapTo(HashSet()) { it.trackId } }.state(emptySet())
     val favoriteAlbumKeys: StateFlow<Set<String>> = dao.favoriteAlbums().map { list -> list.mapTo(HashSet()) { it.key } }.state(emptySet())
     val albums: StateFlow<List<AlbumSummary>> = dao.albums().map { list -> LibrarySort.sorted(list) { it.album } }.flowOn(Dispatchers.Default).state(emptyList())
