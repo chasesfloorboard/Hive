@@ -493,7 +493,7 @@ private fun Playbar(vm: MainViewModel, now: NowPlaying, showArt: Boolean, modifi
         Row(Modifier.fillMaxSize().padding(start = 11.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).fillMaxHeight()
-                    .songSwipe(shift, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
+                    .songSwipe(shift, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previousTrack() })
                     .graphicsLayer { translationX = shift.value; alpha = 1f - (abs(shift.value) / size.width).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -755,7 +755,7 @@ private fun FullPlayerContent(
                             .size(size)
                             .onGloballyPositioned { co -> onArtPlaced(Rect(co.localToRoot(Offset.Zero), co.localToRoot(Offset(co.size.width.toFloat(), co.size.height.toFloat())))) }
                             // Swipe the cover to change songs; tap it for the lyrics; hold it to view and save it.
-                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() }, onActive = onCoverDrag, onPan = { vm.player.setBalance(it) })
+                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previousTrack() }, onActive = onCoverDrag, onPan = { vm.player.setBalance(it) })
                                 .pointerInput(now.isLive, nowArt) {
                                     detectTapGestures(
                                         onTap = { if (!now.isLive) onOpenLyrics() },

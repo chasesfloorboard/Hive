@@ -198,7 +198,15 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         lastSkipBackAt = 0L
         if (c.isSessionCommandAvailable(HIVE_SKIP)) c.sendCustomCommand(HIVE_SKIP, android.os.Bundle.EMPTY) else c.seekToNext()
     }
-    override fun previous() = withController { c ->
+    // The Previous BUTTON: restart the current song if we're past the start of it, else go back a
+    // track — the usual transport behaviour (tap once to restart, again to go back).
+    override fun previous() = goBack(alwaysPreviousTrack = false)
+
+    // Swiping the cover to the right is a deliberate "go to the previous song" gesture, so it always
+    // moves a track back — never restarts the current song the way the button does mid-song.
+    fun previousTrack() = goBack(alwaysPreviousTrack = true)
+
+    private fun goBack(alwaysPreviousTrack: Boolean) = withController { c ->
         lastSkipBackAt = System.currentTimeMillis()
         // Back from the first song of a new shuffle: the song that was playing when Shuffle was
         // pressed comes back (where it was), as if the shuffle had started after it.
@@ -210,7 +218,7 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             c.seekTo(at, back.positionMs)
             return@withController
         }
-        c.seekToPrevious()
+        if (alwaysPreviousTrack) c.seekToPreviousMediaItem() else c.seekToPrevious()
     }
 
     /** Whether the last skip was back (for the cover to come in from the left), within the last few seconds. */
