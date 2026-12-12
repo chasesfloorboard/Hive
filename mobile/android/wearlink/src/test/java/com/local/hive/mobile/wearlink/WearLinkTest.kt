@@ -35,20 +35,43 @@ class WearLinkTest {
         assertEquals(0, WearLink.decode(legacy).accentArgb)
     }
 
-    @Test fun `the fast push packs and unpacks the state and the cover bytes together`() {
+    @Test fun `the fast push packs and unpacks the state, the current cover and the next cover together`() {
         val state = WearState(hasSong = true, title = "T", artist = "A", accentArgb = 0x11223344,
             upNext = listOf(WearSong("Q", "R", 3)))
-        val art = byteArrayOf(1, 2, 3, 4, 5, 6)
-        val (back, bytes) = WearLink.unpack(WearLink.pack(state, art))
+        val cur = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val next = byteArrayOf(7, 8, 9)
+        val (back, curBytes, nextBytes) = WearLink.unpack(WearLink.pack(state, cur, next))
         assertEquals(state, back)
-        assertArrayEquals(art, bytes)
+        assertArrayEquals(cur, curBytes)
+        assertArrayEquals(next, nextBytes)
     }
 
-    @Test fun `a push with no cover unpacks to null art, and a garbage payload is safe`() {
-        val (back, bytes) = WearLink.unpack(WearLink.pack(WearState(hasSong = true, title = "T", artist = "A"), null))
+    @Test fun `a push with no covers unpacks to nulls, and a garbage payload is safe`() {
+        val (back, cur, next) = WearLink.unpack(WearLink.pack(WearState(hasSong = true, title = "T", artist = "A"), null, null))
         assertEquals("T", back.title)
-        assertNull(bytes)
+        assertNull(cur)
+        assertNull(next)
+        // A current cover but no next cover round-trips with next == null.
+        val (_, c2, n2) = WearLink.unpack(WearLink.pack(WearState(hasSong = true, title = "T", artist = "A"), byteArrayOf(5), null))
+        assertArrayEquals(byteArrayOf(5), c2)
+        assertNull(n2)
         assertSame(WearState.NONE, WearLink.unpack(byteArrayOf(9, 9)).first) // too short → NONE, no throw
+    }
+
+    @Test fun `advanceToNext promotes the first queued song, drops it, and resets progress and accent`() {
+        val state = WearState(hasSong = true, title = "Now", artist = "A", positionMs = 12_000, durationMs = 200_000,
+            accentArgb = 0x11223344, upNext = listOf(WearSong("Next", "B", 4), WearSong("After", "C", 5)))
+        val advanced = WearLink.advanceToNext(state)
+        assertEquals("Next", advanced.title)
+        assertEquals("B", advanced.artist)
+        assertEquals(0L, advanced.positionMs)
+        assertEquals(0, advanced.accentArgb)
+        assertEquals(listOf(WearSong("After", "C", 5)), advanced.upNext)
+    }
+
+    @Test fun `advanceToNext with an empty queue returns the state unchanged`() {
+        val state = WearState(hasSong = true, title = "Now", artist = "A", upNext = emptyList())
+        assertSame(state, WearLink.advanceToNext(state))
     }
 
     @Test fun `empty or garbage decodes to NONE, never throws`() {

@@ -36,9 +36,12 @@ class WearPublisher(context: Context) {
     // Art I/O (decode, downscale, content-resolver reads) stays off the player's main thread.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // The last song's art, so a play/pause or position change doesn't reload+recompress the same cover.
+    // Two one-slot caches so a play/pause or position change doesn't reload+recompress the same cover, and
+    // so the prefetched next cover becomes the current one on a forward skip without re-decoding.
     @Volatile private var artKey: String? = null
     @Volatile private var artBytes: ByteArray? = null
+    @Volatile private var nextKey: String? = null
+    @Volatile private var nextBytes: ByteArray? = null
 
     /** Reads the player on the caller's (main) thread, then publishes with art off-thread. */
     fun publishFrom(player: Player) {
@@ -47,19 +50,27 @@ class WearPublisher(context: Context) {
         val key = item?.mediaId
         val artData = item?.mediaMetadata?.artworkData
         val artUri = item?.mediaMetadata?.artworkUri
+        // Prefetch the next song's cover so the watch can show it the instant the user skips.
+        val nextIndex = state.upNext.firstOrNull()?.index ?: -1
+        val nextItem = if (nextIndex in 0 until player.mediaItemCount) player.getMediaItemAt(nextIndex) else null
+        val nextItemKey = nextItem?.mediaId
+        val nextItemData = nextItem?.mediaMetadata?.artworkData
+        val nextItemUri = nextItem?.mediaMetadata?.artworkUri
         scope.launch {
             val art = if (state.hasSong) artFor(key, artData, artUri) else null
-            pushMessage(state, art) // fast path: the open watch app updates near-instantly
-            publish(state, art)     // DataItem: the Tile, and a watch that opens cold
+            val nextArt = if (nextItem != null) nextArtFor(nextItemKey, nextItemData, nextItemUri) else null
+            pushMessage(state, art, nextArt) // fast path: the open watch app updates near-instantly
+            publish(state, art)              // DataItem: the Tile, and a watch that opens cold
         }
     }
 
-    /** Low-latency push of state + art to the open watch app; the DataItem is the slower fallback. */
-    private fun pushMessage(state: WearState, art: ByteArray?) {
-        val packed = WearLink.pack(state, art)
-        // Message payloads are capped (~100 KB); if a cover pushes it over, send state-only and let the
-        // DataItem carry the art for this song.
-        val payload = if (packed.size > 95_000) WearLink.pack(state, null) else packed
+    /** Low-latency push of state + current + next cover to the open watch app; the DataItem is the fallback. */
+    private fun pushMessage(state: WearState, art: ByteArray?, nextArt: ByteArray?) {
+        // Message payloads are capped (~100 KB). Drop the prefetched next cover first, then the current one,
+        // to stay under the limit — the DataItem still carries the current cover for this song.
+        var payload = WearLink.pack(state, art, nextArt)
+        if (payload.size > 95_000) payload = WearLink.pack(state, art, null)
+        if (payload.size > 95_000) payload = WearLink.pack(state, null, null)
         val nodes = runCatching { Tasks.await(nodeClient.connectedNodes) }.getOrNull() ?: return
         for (node in nodes) runCatching { messageClient.sendMessage(node.id, WearLink.PUSH_PATH, payload) }
     }
@@ -75,13 +86,30 @@ class WearPublisher(context: Context) {
     /** Cover art for the current song as a small JPEG, cached by media id; null if the song has none. */
     private fun artFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
         if (key != null && key == artKey) return artBytes
-        val raw = artData ?: artUri?.let {
-            runCatching { app.contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull()
-        }
-        val scaled = raw?.let { downscale(it) }
+        // Forward skip: the song we just played as "next" is now current — reuse it, no re-decode.
+        if (key != null && key == nextKey) { artKey = key; artBytes = nextBytes; return nextBytes }
+        val scaled = decodeArt(artData, artUri)
         artKey = key
         artBytes = scaled
         return scaled
+    }
+
+    /** Cover art for the upcoming song, cached in its own slot; reuses the current slot if they coincide. */
+    private fun nextArtFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
+        if (key != null && key == nextKey) return nextBytes
+        if (key != null && key == artKey) { nextKey = key; nextBytes = artBytes; return artBytes }
+        val scaled = decodeArt(artData, artUri)
+        nextKey = key
+        nextBytes = scaled
+        return scaled
+    }
+
+    /** Reads the raw cover (from bytes or a content URI) and shrinks it to a small JPEG; null if none. */
+    private fun decodeArt(artData: ByteArray?, artUri: Uri?): ByteArray? {
+        val raw = artData ?: artUri?.let {
+            runCatching { app.contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull()
+        }
+        return raw?.let { downscale(it) }
     }
 
     /** Decodes, shrinks to [ART_MAX] px on the long edge, and re-encodes as JPEG to keep the Asset light. */

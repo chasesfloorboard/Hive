@@ -34,6 +34,10 @@ class PhoneLink(context: Context) {
     private val _artwork = MutableStateFlow<Bitmap?>(null)
     val artwork: StateFlow<Bitmap?> = _artwork
 
+    // The NEXT song's cover, prefetched by the phone, so a skip can show the right art instantly.
+    private val _nextArtwork = MutableStateFlow<Bitmap?>(null)
+    val nextArtwork: StateFlow<Bitmap?> = _nextArtwork
+
     private val _reachable = MutableStateFlow(true) // optimistic until a send/capability check says otherwise
     val reachable: StateFlow<Boolean> = _reachable
 
@@ -53,8 +57,8 @@ class PhoneLink(context: Context) {
     // syncs, so the song, cover and colour update near-instantly after a skip.
     private val pushListener = MessageClient.OnMessageReceivedListener { event ->
         if (event.path == WearLink.PUSH_PATH) {
-            val (pushed, art) = WearLink.unpack(event.data)
-            applyPush(pushed, art)
+            val (pushed, cur, next) = WearLink.unpack(event.data)
+            applyPush(pushed, cur, next)
         }
     }
 
@@ -79,17 +83,18 @@ class PhoneLink(context: Context) {
         messageClient.removeListener(pushListener)
     }
 
-    /** Applies a fast message push: state always, art decoded only when the song changes. */
-    private fun applyPush(pushed: WearState, art: ByteArray?) {
+    /** Applies a fast message push: state always, current art decoded on a song change, next art cached. */
+    private fun applyPush(pushed: WearState, cur: ByteArray?, next: ByteArray?) {
         _state.value = pushed
         _reachable.value = true
         val songKey = if (pushed.hasSong) "${pushed.title}\u0000${pushed.artist}\u0000${pushed.durationMs}" else null
         if (songKey != lastSongKey) {
             lastSongKey = songKey
-            _artwork.value = decodeArt(art)
-        } else if (_artwork.value == null && art != null && art.isNotEmpty()) {
-            _artwork.value = decodeArt(art)
+            _artwork.value = decodeArt(cur)
+        } else if (_artwork.value == null && cur != null && cur.isNotEmpty()) {
+            _artwork.value = decodeArt(cur)
         }
+        _nextArtwork.value = decodeArt(next)
     }
 
     private fun decodeArt(art: ByteArray?): Bitmap? =

@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,7 +32,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import com.local.hive.mobile.wear.data.HiveAccent
-import com.local.hive.mobile.wear.data.WearStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
@@ -59,13 +59,18 @@ import androidx.wear.compose.material.VignettePosition
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.local.hive.mobile.wearlink.WearLink
 import com.local.hive.mobile.wearlink.WearSong
+import com.local.hive.mobile.wearlink.WearState
 import kotlinx.coroutines.delay
 
 private object Routes {
     const val NOW_PLAYING = "now_playing"
     const val UP_NEXT = "up_next"
 }
+
+/** A locally-predicted state (and the cover to show) applied the instant a control is tapped, until the phone's real push reconciles it. */
+private data class Optimistic(val state: WearState, val artwork: Bitmap?)
 
 @Composable
 fun HiveWearApp(ambient: Boolean = false) {
@@ -77,9 +82,18 @@ fun HiveWearApp(ambient: Boolean = false) {
     }
     // Plain collectAsState (not ...WithLifecycle) so the song + cover keep updating while the watch dozes
     // in ambient — the lifecycle drops below STARTED there, which would otherwise freeze the last frame.
-    val state by link.state.collectAsState()
+    val realState by link.state.collectAsState()
     val reachable by link.reachable.collectAsState()
-    val artwork by link.artwork.collectAsState()
+    val realArtwork by link.artwork.collectAsState()
+
+    // Optimistic overlay: a control tap updates the watch instantly from a locally-predicted state, so the
+    // UI never waits on the phone round-trip. The moment the phone's authoritative push lands, it clears.
+    var optimistic by remember { mutableStateOf<Optimistic?>(null) }
+    LaunchedEffect(realState) { optimistic = null }
+    // Safety net: if a command is lost and the phone never pushes back, don't strand the UI on a guess.
+    LaunchedEffect(optimistic) { if (optimistic != null) { delay(4000); optimistic = null } }
+    val state = optimistic?.state ?: realState
+    val artwork = optimistic?.artwork ?: realArtwork
 
     HiveWearTheme {
         val nav = rememberSwipeDismissableNavController()
@@ -97,9 +111,22 @@ fun HiveWearApp(ambient: Boolean = false) {
                     isAmbient = ambient,
                     accentArgb = state.accentArgb,
                     upNextCount = state.upNext.size,
-                    onToggle = link::toggle,
-                    onNext = link::next,
-                    onPrevious = link::previous,
+                    onToggle = {
+                        val base = optimistic?.state ?: realState
+                        optimistic = Optimistic(base.copy(isPlaying = !base.isPlaying), optimistic?.artwork ?: realArtwork)
+                        link.toggle()
+                    },
+                    onNext = {
+                        val base = optimistic?.state ?: realState
+                        // Show the next song and its prefetched cover at once; accent falls back to the cover.
+                        optimistic = Optimistic(WearLink.advanceToNext(base), link.nextArtwork.value ?: optimistic?.artwork ?: realArtwork)
+                        link.next()
+                    },
+                    onPrevious = {
+                        val base = optimistic?.state ?: realState
+                        optimistic = Optimistic(base.copy(positionMs = 0L), optimistic?.artwork ?: realArtwork)
+                        link.previous()
+                    },
                     onUpNext = { nav.navigate(Routes.UP_NEXT) },
                 )
             }
@@ -153,13 +180,13 @@ private fun NowPlayingScreen(
                     }
                 }
             }
-            // Wear the EXACT accent the phone app is showing (published in the state). Only if the phone
-            // didn't send one (older phone) do we derive our own from the cover as a fallback.
-            val context = LocalContext.current
+            // Wear the EXACT accent the phone app is showing (published in the state). Until that arrives —
+            // on an older phone, or for the instant after an optimistic skip — derive the colour from the
+            // cover that's actually on screen, computed off the in-memory bitmap so it tracks immediately.
             val localAccent by produceState(Color(HiveAccent.AMBER), artwork) {
-                value = withContext(Dispatchers.Default) {
-                    Color(HiveAccent.fromArtFile(WearStateStore.artFile(context)))
-                }
+                val art = artwork
+                value = if (art == null) Color(HiveAccent.AMBER)
+                else withContext(Dispatchers.Default) { Color(HiveAccent.fromBitmap(art)) }
             }
             val accent = if (accentArgb != 0) Color(accentArgb) else localAccent
             // A dark glyph on a light accent, a light glyph on a dark one — the play button stays legible.

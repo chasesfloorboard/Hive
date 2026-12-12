@@ -50,22 +50,44 @@ object WearLink {
 
     fun encode(state: WearState): String = json.encodeToString(state)
 
-    /** Packs a state + its cover art (JPEG bytes, may be null) into one message payload: [len][json][jpeg]. */
-    fun pack(state: WearState, art: ByteArray?): ByteArray {
+    /**
+     * Packs a state + the current cover + the NEXT song's cover (both JPEG bytes, either may be null) into
+     * one message payload: [jsonLen][json][curLen][curArt][nextArt]. Shipping the next cover lets the watch
+     * show the right art the instant you skip, before the phone's reply lands.
+     */
+    fun pack(state: WearState, art: ByteArray?, nextArt: ByteArray? = null): ByteArray {
         val jsonBytes = encode(state).toByteArray(Charsets.UTF_8)
-        val artBytes = art ?: ByteArray(0)
-        return java.nio.ByteBuffer.allocate(4 + jsonBytes.size + artBytes.size)
-            .putInt(jsonBytes.size).put(jsonBytes).put(artBytes).array()
+        val cur = art ?: ByteArray(0)
+        val nxt = nextArt ?: ByteArray(0)
+        return java.nio.ByteBuffer.allocate(4 + jsonBytes.size + 4 + cur.size + nxt.size)
+            .putInt(jsonBytes.size).put(jsonBytes).putInt(cur.size).put(cur).put(nxt).array()
     }
 
-    /** Unpacks a [pack] payload into the state and its cover-art bytes (null if none). Never throws. */
-    fun unpack(bytes: ByteArray): Pair<WearState, ByteArray?> = runCatching {
+    /** Unpacks a [pack] payload into (state, current-cover bytes, next-cover bytes); nulls for absent. Never throws. */
+    fun unpack(bytes: ByteArray): Triple<WearState, ByteArray?, ByteArray?> = runCatching {
         val buf = java.nio.ByteBuffer.wrap(bytes)
-        val jsonLen = buf.int
-        val jsonBytes = ByteArray(jsonLen).also { buf.get(it) }
-        val art = if (buf.remaining() > 0) ByteArray(buf.remaining()).also { buf.get(it) } else null
-        decode(String(jsonBytes, Charsets.UTF_8)) to art
-    }.getOrDefault(WearState.NONE to null)
+        val jsonBytes = ByteArray(buf.int).also { buf.get(it) }
+        val cur = ByteArray(buf.int).takeIf { it.isNotEmpty() }?.also { buf.get(it) }
+        val nxt = if (buf.remaining() > 0) ByteArray(buf.remaining()).also { buf.get(it) } else null
+        Triple(decode(String(jsonBytes, Charsets.UTF_8)), cur, nxt)
+    }.getOrDefault(Triple(WearState.NONE, null, null))
+
+    /**
+     * The state after skipping to the next queued song, predicted locally from [WearState.upNext] so the
+     * watch updates the moment you tap — the phone's authoritative state then reconciles it. accentArgb is
+     * cleared so the watch derives the colour from the (prefetched) next cover until the exact one arrives.
+     */
+    fun advanceToNext(state: WearState): WearState {
+        val next = state.upNext.firstOrNull() ?: return state
+        return state.copy(
+            title = next.title,
+            artist = next.artist,
+            positionMs = 0L,
+            durationMs = 0L,
+            accentArgb = 0,
+            upNext = state.upNext.drop(1),
+        )
+    }
 
     /** Decodes a published state; returns [WearState.NONE] if the payload is missing or unreadable. */
     fun decode(raw: String?): WearState =
