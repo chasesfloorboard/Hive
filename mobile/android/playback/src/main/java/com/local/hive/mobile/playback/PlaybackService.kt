@@ -594,16 +594,18 @@ class PlaybackService : MediaLibraryService() {
                 // Playing a finished episode again starts it over.
                 else if (id != null && saved == com.local.hive.mobile.data.PodcastStorePort.FINISHED) app.podcastStore.setProgress(id, 0)
 
-                if (mediaItem != null && CarLog.carConnected) {
+                if (mediaItem != null) {
                     val artUri = mediaItem.mediaMetadata.artworkUri
                     val carUri = if (artUri != null && artUri.toString().startsWith("content://media/")) {
                         val albumId = artUri.lastPathSegment?.toLongOrNull() ?: mediaItem.mediaId.substringAfterLast('|').toLongOrNull()
                         if (albumId != null) CoverProvider.uriFor(this@PlaybackService, albumId) else artUri
                     } else artUri
                     if (carUri != null) {
-                        CoverProvider.grant(this@PlaybackService, CarLog.ANDROID_AUTO, listOf(
-                            mediaItem.buildUpon().setMediaMetadata(mediaItem.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
-                        ))
+                        val granted = mediaItem.buildUpon().setMediaMetadata(mediaItem.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
+                        if (CarLog.carConnected) CoverProvider.grant(this@PlaybackService, CarLog.ANDROID_AUTO, listOf(granted))
+                        // The watch's media card shows art only if the Wear companion can read the cover URI;
+                        // grant it on every song so art follows playback (the car gate above doesn't apply here).
+                        CoverProvider.grantToWear(this@PlaybackService, listOf(granted))
                     }
                 }
             }
@@ -729,9 +731,11 @@ class PlaybackService : MediaLibraryService() {
                                     if (albumId != null) CoverProvider.uriFor(this@PlaybackService, albumId) else artUri
                                 } else artUri
                                 if (carUri != null) {
-                                    CoverProvider.grant(this@PlaybackService, controller.packageName, listOf(
-                                        item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
-                                    ))
+                                    val granted = item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
+                                    CoverProvider.grant(this@PlaybackService, controller.packageName, listOf(granted))
+                                    // So the watch's media card can show art for whatever's already playing
+                                    // when it starts bridging, not only after the next song change.
+                                    CoverProvider.grantToWear(this@PlaybackService, listOf(granted))
                                 }
                             }
                         }

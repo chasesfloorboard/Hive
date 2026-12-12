@@ -15,8 +15,8 @@ android {
         applicationId = "com.local.hive.mobile"
         minSdk = 30 // Wear OS 3+
         targetSdk = 34
-        versionCode = 319
-        versionName = "3.0.153"
+        versionCode = 322
+        versionName = "3.0.156"
     }
 
     // Same single key as the phone app (HIVE_KEYSTORE on CI, else the PC's debug key).
@@ -51,6 +51,14 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.coroutines.android)
     implementation(libs.play.services.wearable)
+    implementation(libs.androidx.core.ktx) // NotificationCompat for the Ongoing Activity
+    // The "proper Wear way" to glance at Hive without opening it: a media Tile + an Ongoing Activity.
+    implementation(libs.wear.tiles)
+    implementation(libs.wear.protolayout)
+    implementation(libs.wear.protolayout.material)
+    implementation(libs.wear.ongoing)
+    implementation("androidx.concurrent:concurrent-futures:1.2.0") // CallbackToFutureAdapter for the Tile
     implementation(project(":wearlink"))
     debugImplementation(libs.compose.ui.tooling)
+    debugImplementation("androidx.wear.tiles:tiles-renderer:1.6.2") // renders the Tile for the debug preview
 }
