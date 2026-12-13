@@ -112,7 +112,12 @@ class WearPublisher(context: Context) {
         return raw?.let { downscale(it) }
     }
 
-    /** Decodes, shrinks to [ART_MAX] px on the long edge, and re-encodes as JPEG to keep the Asset light. */
+    /**
+     * Decodes, shrinks to [ART_MAX] px on the long edge (the watch panel is 480 px and the cover fills it),
+     * and JPEG-encodes at the highest quality whose bytes still fit [ART_BYTE_BUDGET] — so a full-resolution
+     * cover rides the size-capped push at the best fidelity that fits, and is never dropped for being a few
+     * KB over. At 480 px even a busy cover clears the budget well before the bottom of the quality ladder.
+     */
     private fun downscale(bytes: ByteArray): ByteArray? {
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null
         val scale = min(1f, ART_MAX.toFloat() / max(bmp.width, bmp.height))
@@ -121,18 +126,37 @@ class WearPublisher(context: Context) {
         } else {
             bmp
         }
-        return ByteArrayOutputStream().use { baos ->
-            out.compress(Bitmap.CompressFormat.JPEG, 85, baos)
-            baos.toByteArray()
+        // Encode once per tried quality, reusing the bytes of whichever quality we settle on.
+        val encoded = HashMap<Int, ByteArray>()
+        fun encode(quality: Int): ByteArray = encoded.getOrPut(quality) {
+            ByteArrayOutputStream().use { baos -> out.compress(Bitmap.CompressFormat.JPEG, quality, baos); baos.toByteArray() }
         }
+        return encode(chooseJpegQuality(ART_BYTE_BUDGET) { encode(it).size })
     }
 
     companion object {
         /** How many upcoming songs to send — enough for a glance on the wrist, not the whole queue. */
         private const val UP_NEXT_MAX = 15
 
-        /** Cover art is scaled to this many px on its long edge before going over the Data Layer. */
-        private const val ART_MAX = 240
+        /** Cover art is scaled to this many px on its long edge before going over the Data Layer; the watch
+         *  panel is 480 px and shows the cover full-bleed, so anything smaller is upscaled and looks soft. */
+        private const val ART_MAX = 480
+
+        /** Byte ceiling for one encoded cover. The watch's fast path is a ~95 KB message (see [pushMessage]);
+         *  this keeps the single-cover payload under it with room for the state JSON, so the current cover is
+         *  always delivered rather than dropped. */
+        private const val ART_BYTE_BUDGET = 88_000
+
+        /** JPEG qualities tried, best first, when fitting a cover into [ART_BYTE_BUDGET]. */
+        private val ART_QUALITY_LADDER = intArrayOf(92, 85, 78, 70, 62, 55)
+
+        /** The highest quality in [ladder] whose encoded size (reported by [sizeAt]) is within [budget], or the
+         *  lowest quality if none fit (a slightly-too-big cover still beats no cover). Pure, so the budget logic
+         *  is unit-tested without an Android Bitmap. */
+        fun chooseJpegQuality(budget: Int, ladder: IntArray = ART_QUALITY_LADDER, sizeAt: (Int) -> Int): Int {
+            for (q in ladder) if (sizeAt(q) <= budget) return q
+            return ladder.last()
+        }
 
         /** Reads the player into a [WearState], walking the queue in play order (shuffle/repeat aware). */
         fun stateOf(player: Player): WearState {
