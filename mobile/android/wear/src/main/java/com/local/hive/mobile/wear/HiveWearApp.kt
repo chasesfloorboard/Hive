@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,25 +81,32 @@ fun HiveWearApp(ambient: Boolean = false) {
         link.start()
         onDispose { link.stop() }
     }
-    // Plain collectAsState (not ...WithLifecycle) so the song + cover keep updating while the watch dozes
-    // in ambient — the lifecycle drops below STARTED there, which would otherwise freeze the last frame.
-    val realState by link.state.collectAsState()
-    val reachable by link.reachable.collectAsState()
-    val realArtwork by link.artwork.collectAsState()
-
     // Optimistic overlay: a control tap updates the watch instantly from a locally-predicted state, so the
     // UI never waits on the phone round-trip. The moment the phone's authoritative push lands, it clears.
     var optimistic by remember { mutableStateOf<Optimistic?>(null) }
-    LaunchedEffect(realState) { optimistic = null }
-    // Safety net: if a command is lost and the phone never pushes back, don't strand the UI on a guess.
-    LaunchedEffect(optimistic) { if (optimistic != null) { delay(4000); optimistic = null } }
-    val state = optimistic?.state ?: realState
-    val artwork = optimistic?.artwork ?: realArtwork
+
+    // `ambient` is a parameter that flips as the watch dozes. A NavHost builds its graph once (remembered), so
+    // a destination that read `ambient` — or the collected state below — from this enclosing scope would
+    // capture the *first* value and freeze. rememberUpdatedState keeps a stable State we read INSIDE each
+    // destination, and the song/cover StateFlows are likewise collected INSIDE the destinations, so they
+    // actually recompose when the phone publishes. (This was the "app stuck on Nothing playing" bug.)
+    val currentAmbient by rememberUpdatedState(ambient)
 
     HiveWearTheme {
         val nav = rememberSwipeDismissableNavController()
         SwipeDismissableNavHost(navController = nav, startDestination = Routes.NOW_PLAYING) {
             composable(Routes.NOW_PLAYING) {
+                // Plain collectAsState (not ...WithLifecycle) so the song + cover keep updating while the watch
+                // dozes in ambient — the lifecycle drops below STARTED there, which would freeze the last frame.
+                // Collected HERE, inside the destination, so these reads are tracked and the screen recomposes.
+                val realState by link.state.collectAsState()
+                val reachable by link.reachable.collectAsState()
+                val realArtwork by link.artwork.collectAsState()
+                LaunchedEffect(realState) { optimistic = null }
+                // Safety net: if a command is lost and the phone never pushes back, don't strand on a guess.
+                LaunchedEffect(optimistic) { if (optimistic != null) { delay(4000); optimistic = null } }
+                val state = optimistic?.state ?: realState
+                val artwork = optimistic?.artwork ?: realArtwork
                 NowPlayingScreen(
                     title = state.title,
                     artist = state.artist,
@@ -108,7 +116,7 @@ fun HiveWearApp(ambient: Boolean = false) {
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     artwork = artwork,
-                    isAmbient = ambient,
+                    isAmbient = currentAmbient,
                     accentArgb = state.accentArgb,
                     upNextCount = state.upNext.size,
                     onToggle = {
@@ -131,6 +139,7 @@ fun HiveWearApp(ambient: Boolean = false) {
                 )
             }
             composable(Routes.UP_NEXT) {
+                val state by link.state.collectAsState()
                 UpNextScreen(state.upNext, onPlay = { song ->
                     if (song.index >= 0) link.playAt(song.index)
                     nav.popBackStack()
