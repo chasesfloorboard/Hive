@@ -9347,12 +9347,12 @@
       duplicatesModal = document.createElement('div');
       duplicatesModal.className = 'modal-overlay hidden';
       duplicatesModal.innerHTML = `<div class="modal glass organise-modal duplicates-modal" role="dialog" aria-modal="true" aria-labelledby="dup-title">
-        <div class="modal-header"><div><h3 id="dup-title">Find duplicates</h3><div class="modal-subtitle">Tracks with the same artist and title and about the same length. The best copy (lossless, then higher bitrate, then more plays) is kept.</div></div><button class="modal-close" data-close type="button" aria-label="Close">✕</button></div>
+        <div class="modal-header"><div><h3 id="dup-title">Find duplicates</h3><div class="modal-subtitle">Tracks with the same artist, title and length. Different tracks of one album that share a title are never copies. The best copy (lossless, then higher bitrate, then more plays) is kept.</div></div><button class="modal-close" data-close type="button" aria-label="Close">✕</button></div>
         <div class="modal-body organise-body">
           <div class="tag-tools-checks">
             <label class="organise-check"><input type="checkbox" id="dup-album"> Album must match too</label>
             <label class="organise-check"><input type="checkbox" id="dup-versions" checked> Ignore "(Remastered)", "[Deluxe]"…</label>
-            <label class="organise-check">Length within <select id="dup-tolerance"><option value="0">any</option><option value="2">2 s</option><option value="3" selected>3 s</option><option value="10">10 s</option></select></label>
+            <label class="organise-check">Length within <select id="dup-tolerance"><option value="0">any</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="10">10 s</option></select></label>
           </div>
           <div class="organise-status" id="dup-status"></div>
           <div class="organise-preview duplicates-list" id="dup-list"></div>

@@ -24,10 +24,28 @@
     return String(a?.path || '').localeCompare(String(b?.path || ''));
   }
 
-  // Groups of 2+ tracks that look like the same recording. Tracks whose
-  // lengths differ by more than `toleranceSeconds` stay apart (a live take,
-  // an extended mix). Each group is sorted best-quality first.
-  function findDuplicates(tracks, { matchAlbum = false, ignoreVersions = true, toleranceSeconds = 3 } = {}) {
+  // Different tracks of one album that happen to share a title (The Microphones'
+  // "The Glow Pt. 2" has seven tracks called "Window"): the same album and
+  // album artist, but a different disc/track number. Never copies of each other.
+  function trackNo(t) {
+    const n = Number(t?.track) || 0;
+    return n > 0 ? `${Number(t?.disk || t?.disc) || 1}-${n}` : '';
+  }
+  function albumSiblings(a, b, ignoreVersions) {
+    const na = normalise(a?.album, { ignoreVersions });
+    if (!na || na !== normalise(b?.album, { ignoreVersions })) return false;
+    if (normalise(a?.albumArtist || a?.artist, { ignoreVersions }) !== normalise(b?.albumArtist || b?.artist, { ignoreVersions })) return false;
+    const x = trackNo(a), y = trackNo(b);
+    return !!x && !!y && x !== y;
+  }
+
+  // Groups of 2+ tracks that look like the same recording: same artist and
+  // title, and the same length -- every copy within `toleranceSeconds` of the
+  // group's first (no chaining 0:36 -> 0:39 -> 0:42 into one group), so a
+  // live take or an extended mix stays apart. Tracks of one album with
+  // different track numbers are never grouped. Each group is sorted
+  // best-quality first.
+  function findDuplicates(tracks, { matchAlbum = false, ignoreVersions = true, toleranceSeconds = 1 } = {}) {
     const buckets = new Map();
     for (const t of tracks || []) {
       if (!t?.path) continue;
@@ -42,15 +60,17 @@
       if (list.length < 2) continue;
       // Split by duration so different versions with one title stay apart.
       const sorted = list.slice().sort((a, b) => Number(a.duration || 0) - Number(b.duration || 0));
-      let cluster = [sorted[0]];
-      const flush = () => { if (cluster.length > 1) groups.push(cluster.slice().sort(compareQuality)); };
-      for (let i = 1; i < sorted.length; i++) {
-        const prev = cluster[cluster.length - 1], cur = sorted[i];
-        const known = Number(prev.duration) > 0 && Number(cur.duration) > 0;
-        if (!toleranceSeconds || !known || Math.abs(Number(cur.duration) - Number(prev.duration)) <= toleranceSeconds) cluster.push(cur);
-        else { flush(); cluster = [cur]; }
+      const clusters = [];
+      for (const cur of sorted) {
+        const home = clusters.find(c => {
+          const first = c[0];
+          const known = Number(first.duration) > 0 && Number(cur.duration) > 0;
+          if (toleranceSeconds && known && Math.abs(Number(cur.duration) - Number(first.duration)) > toleranceSeconds) return false;
+          return !c.some(t => albumSiblings(t, cur, ignoreVersions));
+        });
+        if (home) home.push(cur); else clusters.push([cur]);
       }
-      flush();
+      for (const c of clusters) if (c.length > 1) groups.push(c.slice().sort(compareQuality));
     }
     return groups.sort((a, b) => String(a[0].artist || '').localeCompare(String(b[0].artist || ''), undefined, { sensitivity: 'base' }) || String(a[0].title || '').localeCompare(String(b[0].title || ''), undefined, { sensitivity: 'base' }));
   }
