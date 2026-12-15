@@ -138,7 +138,7 @@ class LyricsStore(
         val exact = lrclib.exact(artist, title, album, durationMs) ?: lyricsSearchTitle(title).takeIf { it != title }?.let { lrclib.exact(artist, it, album, durationMs) }
         // The exact lookup misses when the album name or length differ a little (deluxe editions, re-rips).
         val best = if (exact?.synced == true) exact else lrclib.search(artist, lyricsSearchTitle(title), durationMs) ?: exact
-        // The full edition can try a fallback (e.g. Genius) when LRCLIB has nothing synced; Clean has none.
+        // When LRCLIB has nothing synced, try the fallback (Genius, plain lyrics) in both editions.
         val found = if (best?.synced == true) best else fallback(artist, title) ?: best
         found?.let { runCatching { file.writeText(json.encodeToString(Lyrics.serializer(), it)) } }
         found

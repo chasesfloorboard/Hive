@@ -282,7 +282,9 @@ internal fun panelFill() = Hive.colors.let { mix(it.accent, it.panelStrong, 0.07
 @Composable
 private fun CollectionMenu(tracks: List<Track>, vm: MainViewModel, actions: TrackActions, album: Boolean = false, extra: (@Composable (close: () -> Unit) -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
+    var shareAlbum by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    if (shareAlbum) ShareAlbumDialog(tracks) { shareAlbum = false }
     Box {
         Box(Modifier.size(42.dp).hiveGlass(CircleShape).clickable { open = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.MoreVert, "More options", tint = Hive.colors.text, modifier = Modifier.size(20.dp))
@@ -292,7 +294,8 @@ private fun CollectionMenu(tracks: List<Track>, vm: MainViewModel, actions: Trac
             HiveMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { open = false; vm.addToQueue(tracks) }
             HiveMenuItem("Add to playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { open = false; actions.onAddToPlaylist(tracks) }
             HiveMenuItem("Auto DJ", Icons.Rounded.Radio) { open = false; actions.onAutoDj(tracks) }
-            HiveMenuItem("Share", Icons.Rounded.Share) { open = false; Share.tracks(context, tracks) }
+            // An album: its Apple Music and Spotify pages, or its files. Any other page: its files.
+            HiveMenuItem("Share", Icons.Rounded.Share) { open = false; if (album && tracks.isNotEmpty()) shareAlbum = true else Share.tracks(context, tracks) }
             // An album's own tools, as Hive's album menu has them on the PC.
             if (album && tracks.isNotEmpty()) {
                 val editor = LocalEditor.current

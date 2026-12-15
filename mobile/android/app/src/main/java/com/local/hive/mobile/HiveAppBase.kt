@@ -69,6 +69,8 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
     override val scrobbler: com.local.hive.mobile.scrobble.Scrobbler by lazy { com.local.hive.mobile.scrobble.Scrobbler(this) }
     /** The Spotify-specific operations common code needs (Mobile); [com.local.hive.mobile.data.NoStreamingGateway] in Clean. */
     abstract val streamingGateway: StreamingGateway
+    /** Share's Apple Music and Spotify links for a song or album in the library. Both editions. */
+    val musicLinks by lazy { com.local.hive.mobile.discovery.MusicLinkFinder() }
     /** Genius lyrics: the fallback tried only when LRCLIB has nothing synced. Both editions. */
     val genius by lazy { com.local.hive.mobile.discovery.GeniusLyrics() }
     /** Lyrics: LRCLIB, with Genius as the fallback. Both editions. */
