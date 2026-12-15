@@ -96,7 +96,6 @@ internal fun FullPlayerLandscapeContent(
                 contentAlignment = Alignment.Center,
             ) {
                 val side = minOf(maxWidth, maxHeight - 8.dp).coerceAtLeast(120.dp)
-                val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
                 Box(
                     Modifier
                         .size(side)
@@ -108,12 +107,12 @@ internal fun FullPlayerLandscapeContent(
                                 )
                             )
                         }
-                        .songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previousTrack() }, onPan = { vm.player.setBalance(it) })
-                        .pointerInput(now.isLive, nowArt) {
+                        .songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
+                        .pointerInput(now.isLive, now.artworkUri) {
                             detectTapGestures(
                                 onTap = { if (!now.isLive) onOpenLyrics() },
                                 onLongPress = {
-                                    if (nowArt != null) {
+                                    if (now.artworkUri != null) {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onOpenCoverViewer()
                                     }

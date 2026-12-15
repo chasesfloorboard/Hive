@@ -17,7 +17,7 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /** A playlist or album on Apple Music. */
-data class AmCard(val kind: String, val id: String, val name: String, val curator: String, val artwork: String, val url: String, val aspect: Float = 1f)
+data class AmCard(val kind: String, val id: String, val name: String, val curator: String, val artwork: String, val url: String)
 
 /** A song on Apple Music; [previewUrl] is its 30-second preview, when Apple has one. */
 data class AmSong(
@@ -34,7 +34,7 @@ data class AmSong(
 )
 
 /** A Browse shelf: either cards (playlists, albums) or songs. */
-data class AmShelf(val title: String, val cards: List<AmCard> = emptyList(), val songs: List<AmSong> = emptyList(), val hero: Boolean = false)
+data class AmShelf(val title: String, val cards: List<AmCard> = emptyList(), val songs: List<AmSong> = emptyList())
 
 data class AmCollection(
     val kind: String,
@@ -186,40 +186,12 @@ class AppleMusic(private val http: OkHttpClient = defaultHttp()) {
             return page?.obj?.get("data")?.obj?.get("sections")?.arr.orEmpty().mapNotNull { it.obj }
         }
 
-        /** The artwork object that actually carries the url (Apple nests it under "dictionary" on some items). */
-        private fun artworkObj(artwork: JsonElement?): JsonObject? {
-            val top = artwork?.obj ?: return null
-            val dict = top["dictionary"]?.obj
-            return when {
-                dict?.str("url") != null -> dict
-                top.str("url") != null -> top
-                else -> null
-            }
-        }
-
-        /**
-         * Apple artwork URLs are templates: .../{w}x{h}bb.{f}. Requested with [size] as the longer side
-         * and the art's own shape kept — Apple's editorial cards (e.g. an "Essentials" playlist) aren't
-         * always square, and forcing {w}x{h} to size×size letterboxed them. 1:1 art is unchanged.
-         */
+        /** Apple artwork URLs are templates: .../{w}x{h}bb.{f} */
         private fun artworkUrl(artwork: JsonElement?, size: Int): String {
-            val a = artworkObj(artwork) ?: return ""
-            val url = a.str("url") ?: return ""
+            val a = artwork?.obj ?: return ""
+            val url = a["dictionary"]?.obj?.str("url") ?: a.str("url") ?: return ""
             if (!url.startsWith("https://")) return ""
-            val w = a.str("width")?.toDoubleOrNull()
-            val h = a.str("height")?.toDoubleOrNull()
-            val (rw, rh) = if (w != null && h != null && w > 0 && h > 0) {
-                if (w >= h) size to Math.round(size * h / w).toInt() else Math.round(size * w / h).toInt() to size
-            } else size to size
-            return url.replace("{w}", "$rw").replace("{h}", "$rh").replace("{f}", "jpg").replace("{c}", "bb")
-        }
-
-        /** The shape of [artwork] as width / height (1f when square or unknown), so a card can match it. */
-        private fun artworkAspect(artwork: JsonElement?): Float {
-            val a = artworkObj(artwork) ?: return 1f
-            val w = a.str("width")?.toDoubleOrNull() ?: return 1f
-            val h = a.str("height")?.toDoubleOrNull() ?: return 1f
-            return if (w > 0 && h > 0) (w / h).toFloat() else 1f
+            return url.replace("{w}", "$size").replace("{h}", "$size").replace("{f}", "jpg").replace("{c}", "bb")
         }
 
         private fun linkTitles(links: JsonElement?): List<String> = links?.arr.orEmpty().mapNotNull { it.obj?.str("title")?.trim()?.ifBlank { null } }
@@ -231,7 +203,7 @@ class AppleMusic(private val http: OkHttpClient = defaultHttp()) {
             if (id.isEmpty() || kind !in setOf("playlist", "album")) return null
             val name = linkTitles(item["titleLinks"]).firstOrNull() ?: item.str("title") ?: item.str("headline").orEmpty()
             val curator = linkTitles(item["subtitleLinks"]).joinToString(", ").ifBlank { item.str("subtitle").orEmpty() }
-            return AmCard(kind, id, name, curator, artworkUrl(item["artwork"], 1000), cd.str("url").orEmpty(), artworkAspect(item["artwork"]))
+            return AmCard(kind, id, name, curator, artworkUrl(item["artwork"], 1000), cd.str("url").orEmpty())
         }
 
         private fun song(item: JsonObject, requireSongKind: Boolean): AmSong? {
@@ -301,16 +273,13 @@ class AppleMusic(private val http: OkHttpClient = defaultHttp()) {
         }
 
         fun parseBrowse(html: String): List<AmShelf> = sections(html).mapNotNull { section ->
-            // The flowcase is Apple's hero shelf — the only one shown as a full-width swipe banner; every
-            // other wide shelf (charts, editorial rows) becomes a row of square tiles in the UI.
-            val isHero = section.str("itemKind") == "flowcaseLockup"
             val title = section["header"]?.obj?.get("item")?.obj?.get("titleLink")?.obj?.str("title")
-                ?: if (isHero) "Featured" else ""
+                ?: if (section.str("itemKind") == "flowcaseLockup") "Featured" else ""
             val items = section["items"]?.arr.orEmpty().mapNotNull { it.obj }
             if (section.str("itemKind") == "trackLockup") {
                 items.mapNotNull { song(it, requireSongKind = true) }.take(20).takeIf { it.isNotEmpty() }?.let { AmShelf(title, songs = it) }
             } else {
-                items.mapNotNull(::card).filter { it.name.isNotBlank() }.distinctBy { it.id }.take(20).takeIf { it.isNotEmpty() }?.let { AmShelf(title, cards = it, hero = isHero) }
+                items.mapNotNull(::card).filter { it.name.isNotBlank() }.distinctBy { it.id }.take(20).takeIf { it.isNotEmpty() }?.let { AmShelf(title, cards = it) }
             }
         }
 

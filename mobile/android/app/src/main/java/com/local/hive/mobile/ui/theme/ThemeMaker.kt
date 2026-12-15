@@ -15,7 +15,7 @@ object ThemeMaker {
 
     /** The phone's theme set: light and bright first, then deep colours, then the one dark theme. */
     val SUITE = listOf(
-        // The picker is two rows filled column by column, after "Cover art" (top left): Light sits
+        // The picker is two rows filled column by column, after "Your Hive" (top left): Light sits
         // under it, and Dark beside Light. Then one colour per column around the colour wheel,
         // the light version on top and the deep one under it.
         Swatch("Light", Color(0xFFF6F7FB), Color(0xFF4F5FD6)),

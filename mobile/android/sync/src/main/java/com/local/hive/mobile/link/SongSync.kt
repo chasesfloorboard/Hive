@@ -106,7 +106,7 @@ object SongPlanner {
             TrackMatcher.artistParts(a.second).any { it in TrackMatcher.artistParts(b.second) }
     }
 
-    fun plan(phone: List<Track>, pc: List<PcTrack>, ledger: Set<String>, known: Map<Long, String> = emptyMap()): SongPlan {
+    fun plan(phone: List<Track>, pc: List<PcTrack>, ledger: Set<String>): SongPlan {
         // Ledger keys per file; files that are the same version get #2, #3... in a fixed order.
         fun <T> numbered(items: List<T>, prefix: String, id: (T) -> Comparable<*>, key: (T) -> String): Map<T, String> {
             val count = HashMap<String, Int>()
@@ -120,12 +120,12 @@ object SongPlanner {
         val pcKeys = numbered(pc, "c:", { it.id }) { versionKey(it.title, it.artist, it.albumArtist, it.duration) }
 
         // Pairs, closest in length first, each file used once.
-        val pcIndex = TrackMatcher.Index(pc.map { TrackMatcher.Candidate(it.id, it.title, it.artist, it.albumArtist, it.duration, it.album) })
+        val pcIndex = TrackMatcher.Index(pc.map { TrackMatcher.Candidate(it.id, it.title, it.artist, it.albumArtist, it.duration) })
         val pcById = pc.associateBy { it.id }
         val candidates = ArrayList<Triple<Track, String, Long>>()
         val copiesOf = HashMap<Long, List<String>>()
         for (t in phone) {
-            val found = pcIndex.matches(t.title, t.artist, t.albumArtist, t.durationMs, t.album, strictAlbum = true)
+            val found = pcIndex.matches(t.title, t.artist, t.albumArtist, t.durationMs)
             copiesOf[t.id] = found.map { it.key }
             found.forEach { c -> candidates += Triple(t, c.key, kotlin.math.abs(c.durationMs - t.durationMs)) }
         }
@@ -133,19 +133,6 @@ object SongPlanner {
         val pairedPhone = HashSet<Long>()
         val pairedPc = HashSet<String>()
         val onBoth = HashSet<String>()
-        // A pairing already recorded on a past sync wins first: once this phone song and that PC file
-        // were known to be the same song, a tag/cover edit on the phone (which changes title, album or
-        // artist, so the heuristics below would no longer match them) must not orphan it into a fresh
-        // copy on the PC. Length doesn't change when tags do, so require it still matches as a guard
-        // against a stale id pointing at a different song; a mismatch falls through to the heuristics.
-        for (t in phone.sortedBy { it.id }) {
-            val pcId = known[t.id] ?: continue
-            if (t.id in pairedPhone || pcId in pairedPc) continue
-            val twin = pcById[pcId] ?: continue
-            if (twin.duration > 0 && t.durationMs > 0 && kotlin.math.abs(twin.duration - t.durationMs) > EXACT_COPY_MS) continue
-            pairedPhone += t.id; pairedPc += twin.id
-            onBoth += phoneKeys.getValue(t); onBoth += pcKeys.getValue(twin)
-        }
         // First, exact copies: a file and its copy are the same size to the byte (and length), whatever
         // either side reads from their tags. Android reads some tags differently from Hive (old ID3v1,
         // damaged ID3v2: a title cut to 30 letters, no artist), so tags alone can miss a copy.
@@ -417,8 +404,7 @@ class SongSync(
     private suspend fun planNow(): Pair<SongPlan, HiveLinkClient.Connection> {
         val conn = sync.pcConnection() ?: throw IOException("Can't reach Hive on the PC. Is it open?")
         val info = client.info(conn)
-        val plan = SongPlanner.plan(dao.allTracks(), client.library(conn).tracks, dao.syncedSongKeys().toHashSet(),
-            dao.allMatches().associate { it.trackId to it.pcId })
+        val plan = SongPlanner.plan(dao.allTracks(), client.library(conn).tracks, dao.syncedSongKeys().toHashSet())
         val now = System.currentTimeMillis()
         dao.addSyncedSongs(plan.onBoth.map { SyncedSong(it, now) })
         noteDeletions(plan)
@@ -617,9 +603,7 @@ class SongSync(
             ?: throw IOException("Android wouldn't make room for the song.")
         try {
             resolver.openOutputStream(uri)?.use { client.downloadTrack(conn, song.id, it) } ?: throw IOException("Couldn't write the song.")
-            // Clear IS_PENDING AND rescan from disk: on some devices the clear alone leaves the item stuck
-            // pending and invisible to the library though its bytes are on disk. See MediaStorePending.
-            com.local.hive.mobile.data.MediaStorePending.finalize(context, uri)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

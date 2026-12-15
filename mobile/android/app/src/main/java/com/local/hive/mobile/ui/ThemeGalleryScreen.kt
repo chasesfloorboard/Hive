@@ -93,8 +93,8 @@ fun ShareThemeDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val c = Hive.colors
     val currentName by vm.themes.name.collectAsStateWithLifecycle()
-    // "Cover art" and "Custom" are labels, not names: the person names their theme.
-    var name by remember { mutableStateOf(currentName.takeUnless { it == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART || it == com.local.hive.mobile.ui.theme.ThemeStore.CUSTOM } ?: "My theme") }
+    // "Your Hive theme" and "Custom" are labels, not names: the person names their theme.
+    var name by remember { mutableStateOf(currentName.takeUnless { it == com.local.hive.mobile.ui.theme.ThemeStore.YOUR_THEME || it == com.local.hive.mobile.ui.theme.ThemeStore.CUSTOM } ?: "My theme") }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { ThemeGallery.loadBlocked(context) }
     HiveDialog(onDismiss, spacing = 10.dp) {
@@ -105,12 +105,7 @@ fun ShareThemeDialog(vm: MainViewModel, onDismiss: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             HiveButton("Cancel", onClick = onDismiss)
             HiveButton("Share", primary = true, enabled = name.isNotBlank()) {
-                val css = if (currentName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART) {
-                    com.local.hive.mobile.ui.theme.ThemeMaker.css(c.bg, c.accent)
-                } else {
-                    vm.themes.css
-                }
-                val vars = ThemeGallery.varsFromCss(css)
+                val vars = ThemeGallery.varsFromCss(vm.themes.css)
                 if (vars == null) { error = "This theme has no colours Hive can share."; return@HiveButton }
                 runCatching { ThemeGallery.shareUrl(name.trim(), vars) }
                     .onSuccess { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }; onDismiss() }

@@ -1,5 +1,4 @@
 package com.local.hive.mobile.link
-import com.local.hive.mobile.data.TrackMatcher
 import com.local.hive.mobile.data.LinkStore
 import com.local.hive.mobile.data.Pairing
 
@@ -8,7 +7,6 @@ import com.local.hive.mobile.data.LibraryDao
 import com.local.hive.mobile.data.LoveState
 import com.local.hive.mobile.data.Play
 import com.local.hive.mobile.data.Rating
-import com.local.hive.mobile.data.PcMatch
 import com.local.hive.mobile.data.StreamLove
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -285,13 +283,6 @@ class SyncEngine(
                 matchedKey = fallback.first
                 e = fallback.second
             }
-            // Only carry the like onto a file that is provably the same release:
-            // the album must match the one the song was liked from. A like with
-            // no recorded album, or a file on a different album (a deluxe
-            // edition, a later volume, a compilation), is never auto-liked, so
-            // downloading such an album can't add duplicates to Favorites. A
-            // song can still be liked by hand; this only governs auto-apply.
-            if (!com.local.hive.mobile.data.sameAlbum(e.album, t.album)) continue
             done[matchedKey] = e.at
             if ((loved[t.id]?.loved == true) != e.loved) changes += LoveState(t.id, e.loved, now, pending = store.pairing != null)
         }
@@ -318,21 +309,15 @@ class SyncEngine(
         fun step(name: String) { val n = System.currentTimeMillis(); android.util.Log.i("HiveSync", "$name: ${n - t} ms"); t = n }
         val library = client.library(conn)
         step("download ${library.tracks.size} PC tracks")
-        val index = TrackMatcher.Index(library.tracks.map {
-            TrackMatcher.Candidate(it.id, it.title, it.artist, it.albumArtist, it.duration, it.album)
-        })
         val pcById = library.tracks.associateBy { it.id }
         val phone = dao.allTracks()
-        // As song sync pairs files: the same file to the byte (whatever either side reads from its
-        // tags), then the same file name and length, then the tags.
-        val bySize = library.tracks.filter { it.size > 0 }.groupBy { it.size }
-        val byName = library.tracks.filter { it.file.isNotBlank() }.groupBy { it.file.lowercase() }
-        fun close(a: Long, b: Long) = a <= 0 || b <= 0 || kotlin.math.abs(a - b) <= 2_000
-        val matches = phone.mapNotNull { t ->
-            val pc = bySize[t.sizeBytes]?.firstOrNull { close(it.duration, t.durationMs) }
-                ?: byName[t.fileName.lowercase()]?.firstOrNull { it.duration > 0 && t.durationMs > 0 && close(it.duration, t.durationMs) }
-            (pc?.id ?: index.match(t.title, t.artist, t.albumArtist, t.durationMs, t.album, strictAlbum = true)?.key)?.let { PcMatch(t.id, it) }
-        }
+        // Pair phone files to PC files ONE-TO-ONE (same bytes, then same name + length, then tags): no PC
+        // track may be claimed by two phone tracks. A collision used to mis-route a phone track's Love,
+        // plays and ratings onto the wrong PC song and lose them. See MatchAssigner.
+        val matches = MatchAssigner.assign(
+            phone.map { MatchAssigner.Phone(it.id, it.sizeBytes, it.durationMs, it.fileName, it.title, it.artist, it.albumArtist, it.album) },
+            library.tracks,
+        )
         step("match ${phone.size} phone tracks -> ${matches.size}")
         dao.replaceMatches(matches)
         // Each song's play count as Hive has it, so both show the same number.
@@ -476,11 +461,23 @@ class SyncEngine(
     private suspend fun pushRatings(conn: HiveLinkClient.Connection) {
         val pending = dao.ratingsToSend()
         if (pending.isEmpty()) return
+        val staleMatches = mutableListOf<Long>()
         for (chunk in pending.chunked(500)) {
             val answer = client.sendRatings(conn, chunk.map { com.local.hive.mobile.link.RatingOut(it.pcId, it.stars, it.changedAt) })
             // "stale": Hive has a newer rating, which comes here with the next look at its numbers.
-            for (r in chunk) if (answer[r.pcId] in setOf("applied", "unchanged", "not-found", "stale")) dao.ratingSent(r.trackId, r.changedAt)
+            for (r in chunk) when (answer[r.pcId]) {
+                "applied", "unchanged", "stale" -> dao.ratingSent(r.trackId, r.changedAt)
+                // Hive doesn't have this id: the match is wrong/stale. Keep the rating pending, forget the
+                // bad match, and re-pair on the next full sync — the same safety net as Love, instead of
+                // settling it against a song the PC doesn't have (which silently dropped the stars).
+                "not-found" -> staleMatches.add(r.trackId)
+                else -> {} // null / "failed": keep pending and retry next sync
+            }
             if (chunk.any { answer[it.pcId] == "stale" }) store.trackStatsSince = 0
+        }
+        if (staleMatches.isNotEmpty()) {
+            dao.forgetMatches(staleMatches)
+            store.fullSyncDone = false // re-pair the forgotten matches on the next full sync
         }
         dao.forgetClearedRatings()
     }
@@ -501,6 +498,7 @@ class SyncEngine(
         val (matched, phoneOnly) = pending.partition { pcIdFor[it.trackId] != null }
         dao.settleLove(phoneOnly.associate { it.trackId to it.changedAt }, phoneOnly.map { it.copy(pending = false) })
 
+        val staleMatches = mutableListOf<Long>()
         for (chunk in matched.chunked(200)) {
             val response = client.sendLove(conn, chunk.map { LoveChange(it.trackId, pcIdFor.getValue(it.trackId), it.loved, it.changedAt) })
             val byTrack = chunk.associateBy { it.trackId }
@@ -513,12 +511,21 @@ class SyncEngine(
                     // (discarded); settling it early let the next full sync copy Hive's
                     // old state over it and undo the phone's change.
                     "staged" -> null
-                    "applied", "unchanged", "not-found" -> mine.copy(pending = false)
+                    "applied", "unchanged" -> mine.copy(pending = false)
+                    // Hive doesn't have the id we sent: the match is wrong/stale. Do NOT settle it
+                    // (that silently dropped the heart — a mis-match once pinned 13 songs to one PC
+                    // track). Keep it pending, forget the bad match, and re-match next sync so it
+                    // re-pairs to the right song and re-sends.
+                    "not-found" -> { staleMatches.add(mine.trackId); null }
                     "stale" -> LoveState(mine.trackId, r.loved ?: mine.loved, r.at ?: mine.changedAt, pending = false)
                     else -> null // "failed": keep it pending and try again next sync
                 }
             }
             dao.settleLove(chunk.associate { it.trackId to it.changedAt }, resolved)
+        }
+        if (staleMatches.isNotEmpty()) {
+            dao.forgetMatches(staleMatches)
+            store.fullSyncDone = false // re-pair the forgotten matches on the full sync later this cycle
         }
     }
 

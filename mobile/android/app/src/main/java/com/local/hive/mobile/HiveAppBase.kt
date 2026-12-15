@@ -94,13 +94,12 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
         )
     override fun wasRecentlyForeground() = MainActivity.wasRecentlyForeground()
     override fun showLockPlayerIfWanted(context: android.content.Context, hiveForeground: Boolean) = LockPlayerActivity.showIfWanted(context, hiveForeground, freshWake = true)
-    override fun lockScreenChanged(realDisplayOff: Boolean) = LockPlayerActivity.screenChanged(realDisplayOff)
-    override fun dismissLockPlayerForAlarm() = LockPlayerActivity.dismissForAlarm()
+    override fun lockScreenChanged() = LockPlayerActivity.screenChanged()
     /** Coil, with album art read at full quality (see [com.local.hive.mobile.data.AlbumArtFetcher]) and network fetching. */
     override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader = coil3.ImageLoader.Builder(context)
         .components {
             add(com.local.hive.mobile.data.AlbumArtFetcher.Factory(this@HiveAppBase))
-            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { com.local.hive.mobile.data.defaultHttp() }))
+            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory())
         }
         // Room for many full-size covers, so ones already seen come back sharp instead of reloading.
         .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.35).build() }
@@ -243,15 +242,6 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
         com.local.hive.mobile.link.PhoneBackup.applyPending(this)
         // Plays missed between songs before 2.19.4 go back in from Recently played, once.
         scope.launch { runCatching { if (com.local.hive.mobile.data.PlayRepair.runOnce(this@HiveAppBase, database.dao()) > 0) backupSoon(30_000) } }
-        // Songs Hive wrote (synced from the PC or downloaded) whose MediaStore entry got stuck "pending" are
-        // invisible to the library though their bytes are fully on disk. Heal any on each start; the files
-        // then enter the library through the MediaStore-change rescan below.
-        if (canReadMusic) scope.launch(Dispatchers.IO) {
-            runCatching {
-                val n = com.local.hive.mobile.data.MediaStorePending.recover(this@HiveAppBase)
-                if (n > 0) Log.i(TAG, "Recovered $n stuck-pending audio file(s) into the library")
-            }
-        }
         // A playlist made, changed or deleted here reaches Hive a few seconds later, not at the next sync.
         scope.launch {
             database.dao().playlists().map { l -> l.map { it.id to it.updatedAt } }.distinctUntilChanged().drop(1).debounce(3_000)

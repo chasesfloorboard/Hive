@@ -114,8 +114,8 @@ fun hiveGlassBorder(): Color = Hive.colors.let { mix(it.accent, it.border, 0.14f
  */
 @Composable
 fun Modifier.hiveGlass(shape: Shape, strength: Float = 0f): Modifier {
-    val wash by com.local.hive.mobile.ui.theme.animateUiColorAsState(hiveGlassColor(strength), tween(400), label = "glassWash")
-    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(hiveGlassBorder(), tween(400), label = "glassEdge")
+    val wash by com.local.hive.mobile.ui.theme.animateUiColorAsState(hiveGlassColor(strength), tween(900), label = "glassWash")
+    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(hiveGlassBorder(), tween(900), label = "glassEdge")
     val state = LocalHiveHaze.current
     val bg = Hive.colors.bg
     return clip(shape)
@@ -146,13 +146,13 @@ fun HiveGlassLayers(modifier: Modifier = Modifier, content: @Composable BoxScope
 /**
  * Hive's ambient backdrop (#ambient-bg): a radial base lighter toward the top
  * left, two very soft blobs in the cover's colours off the top-left and
- * bottom-right corners that glide to new colours over 400 ms, and 3.5% grain.
+ * bottom-right corners that glide to new colours over 900 ms, and 3.5% grain.
  */
 @Composable
 fun HiveAmbient(blobA: Color, blobB: Color, modifier: Modifier = Modifier, intensity: Float = 1f) {
     val c = Hive.colors
-    val a by com.local.hive.mobile.ui.theme.animateUiColorAsState(blobA, tween(400), label = "blobA")
-    val b by com.local.hive.mobile.ui.theme.animateUiColorAsState(blobB, tween(400), label = "blobB")
+    val a by com.local.hive.mobile.ui.theme.animateUiColorAsState(blobA, tween(900), label = "blobA")
+    val b by com.local.hive.mobile.ui.theme.animateUiColorAsState(blobB, tween(900), label = "blobB")
     val grain = remember { grainTexture() }
     // One tiled shader, not ~100 blended drawImage calls per redraw: the GPU repeats the 160px grain
     // across the whole rect in a single draw op, so each ambient redraw (every song, as the blobs glide)

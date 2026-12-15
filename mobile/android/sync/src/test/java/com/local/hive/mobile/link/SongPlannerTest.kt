@@ -120,29 +120,6 @@ class SongPlannerTest {
         assertEquals("the deleted version isn't copied back, a new one is", listOf("new"), plan.toPhone.map { it.id })
     }
 
-    @Test fun aKnownPairingSurvivesAPhoneEditThatTheHeuristicsNoLongerMatch() {
-        // The phone's MP3 was paired with the PC's FLAC on an earlier sync. The user then retags the
-        // phone copy (new title and album), so size, file name and tags all now differ from the PC file:
-        // every heuristic below would miss it. Without the remembered pairing it is copied to the PC as a
-        // fresh duplicate; with it, it stays paired and the edit flows to the existing PC file instead.
-        val edited = phone(1, "Edited Title", "Band", album = "Edited Album")
-        val pcOriginal = pc("flac", "Original Title", "Band").copy(size = 20_000_000)
-        val without = SongPlanner.plan(listOf(edited), listOf(pcOriginal), emptySet())
-        assertEquals("without the remembered pairing the edit orphans into a duplicate", listOf(1L), without.toPc.map { it.id })
-        val with = SongPlanner.plan(listOf(edited), listOf(pcOriginal), emptySet(), known = mapOf(1L to "flac"))
-        assertTrue("the remembered pairing keeps it one-to-one: nothing copied either way", with.toPc.isEmpty() && with.toPhone.isEmpty())
-        assertTrue(with.phoneKeys.getValue(1L) in with.onBoth && with.pcKeys.getValue("flac") in with.onBoth)
-    }
-
-    @Test fun aKnownPairingWithAMismatchedLengthIsIgnored() {
-        // A remembered id that now points at a different-length PC song (the PC library changed under it)
-        // must not falsely pair them: length never changes when only tags do, so it falls through.
-        val song = phone(1, "Edited Title", "Band", durationMs = 200_000, album = "Edited Album")
-        val differentSong = pc("flac", "Original Title", "Band", durationMs = 120_000).copy(size = 20_000_000)
-        val plan = SongPlanner.plan(listOf(song), listOf(differentSong), emptySet(), known = mapOf(1L to "flac"))
-        assertEquals("a stale id to a different-length song is not trusted", listOf(1L), plan.toPc.map { it.id })
-    }
-
     @Test fun keysIgnoreFormattingButNotTheSong() {
         assertEquals(SongPlanner.keyOf("Together (feat. Nikki Nair)", "The Avalanches", ""), SongPlanner.keyOf("Together", "The Avalanches", ""))
         assertTrue(SongPlanner.keyOf("Black", "Pearl Jam", "") != SongPlanner.keyOf("Black", "Sevdaliza", ""))

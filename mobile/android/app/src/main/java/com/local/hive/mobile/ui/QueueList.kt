@@ -143,9 +143,7 @@ fun QueueList(
     val picking = picked.isNotEmpty()
     androidx.activity.compose.BackHandler(enabled = picking) { picked = emptySet() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    // Key -> queue index, built once (keys are unique), so removing a big selection is O(n), not O(n²).
-    val keyIndex = remember(keys) { HashMap<String, Int>(keys.size).apply { keys.forEachIndexed { i, k -> put(k, i) } } }
-    fun indicesOf(set: Set<String>) = set.mapNotNull { keyIndex[it] }
+    fun indicesOf(set: Set<String>) = set.mapNotNull { k -> keys.indexOf(k).takeIf { it >= 0 } }
     fun dragTo(k: String) {
         val from = order.indexOf(anchor ?: return)
         val to = order.indexOf(k)
@@ -163,7 +161,7 @@ fun QueueList(
     Column(modifier) {
         LazyColumn(
             state = listState, contentPadding = PaddingValues(bottom = 20.dp),
-            modifier = Modifier.weight(1f).hiveScrollbar(listState).pointerInput(Unit) {
+            modifier = Modifier.weight(1f).pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     var speed = 0f
@@ -321,14 +319,14 @@ private fun QueueRowMenu(
     onAddToPlaylist: (Track) -> Unit,
     vm: MainViewModel,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val streamNav = LocalStreamNav.current
-    val shareSong = LocalShareSong.current
     HiveMenu(expanded, onDismiss) {
         SongMenuHeader(item.artworkUri, item.title, item.artist)
         if (track != null) {
             SongMenuQuickRow {
                 SongMenuQuick(if (loved) "Loved" else "Love", if (loved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, active = loved) { onDismiss(); vm.toggleLoved(track.id) }
-                SongMenuQuick("Share", Icons.Rounded.Share) { onDismiss(); shareSong(track) }
+                SongMenuQuick("Share", Icons.Rounded.Share) { onDismiss(); Share.tracks(context, listOf(track)) }
                 SongMenuQuick("Playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { onDismiss(); onAddToPlaylist(track) }
             }
             HiveMenuItem("Go to album", Icons.Rounded.Album) { onDismiss(); onOpenAlbum(track) }

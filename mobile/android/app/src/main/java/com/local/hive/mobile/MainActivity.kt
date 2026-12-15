@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
         }
         val missing = wanted.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray())
+        handleSpotifyReturn(intent)
         handleMusicLink(intent)
         if (savedInstanceState == null) handleVoice(intent)
         // "Hive Mobile x is ready": tapping the notification installs it.
@@ -64,8 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshAudioPermission()   // self-correct the empty state after a trip to system settings
-        // Hive Clean (Play Store) never self-updates; only Hive Mobile pulls from the PC/GitHub.
-        (application as HiveApp).let { if (it.selfUpdates) it.appUpdater.checkAnywhere() }
+        (application as HiveApp).appUpdater.checkAnywhere()
     }
 
     // Whether Hive's own UI was the app in use — so the lock-screen player knows whether unlocking
@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_OPEN_DELETIONS, false)) vm.openDeletions.value = true
         if (intent.getBooleanExtra(EXTRA_GO_HOME, false)) vm.goHome()
         if (intent.getBooleanExtra(EXTRA_INSTALL_UPDATE, false)) (application as HiveApp).appUpdater.install(this)
+        handleSpotifyReturn(intent)
         handleMusicLink(intent)
         handleVoice(intent)
     }
@@ -100,20 +101,22 @@ class MainActivity : ComponentActivity() {
             ?: extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM)?.takeIf { it.isNotBlank() }
             .orEmpty()
         app.scope.launch {
-            val browser = com.local.hive.mobile.playback.LibraryBrowser(app, app.database.dao(), app.youTubeMusic)
-            val tracks = browser.voice(query, intent.extras)
-            // Not on the phone: stream it from YouTube Music (Hive always streams audio from YouTube).
-            val streamed = if (tracks.isEmpty()) browser.streamFallback(query, intent.extras) else null
+            val tracks = com.local.hive.mobile.playback.LibraryBrowser(app, app.database.dao()).voice(query, intent.extras)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                when {
-                    tracks.isNotEmpty() -> app.player.play(tracks)
-                    streamed != null -> app.player.playMedia(listOf(streamed))
-                    else -> {
-                        val cleanQuery = com.local.hive.mobile.playback.VoiceSearch.clean(query).ifBlank { query }
-                        android.widget.Toast.makeText(app, "Couldn't find “$cleanQuery” to play", android.widget.Toast.LENGTH_LONG).show()
-                    }
+                if (tracks.isNotEmpty()) app.player.play(tracks)
+                else {
+                    val cleanQuery = com.local.hive.mobile.playback.VoiceSearch.clean(query).ifBlank { query }
+                    android.widget.Toast.makeText(app, "Nothing on this phone matches “$cleanQuery”", android.widget.Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    private fun handleSpotifyReturn(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "hive-mobile" && data.host == "spotify-auth") {
+            // Spotify OAuth completion lives in the Mobile edition only (see the completeSpotifyReturn seam).
+            com.local.hive.mobile.ui.completeSpotifyReturn(application, data)
         }
     }
 

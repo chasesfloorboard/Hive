@@ -115,41 +115,6 @@ class LoveFiles(
         }
     }
 
-    /**
-     * On-demand library repair: removes star ratings (in the database/PC sync and in the audio files'
-     * embedded POPM/FMPS_Rating tags) from all songs that are not liked. Returns (ratingsCleared, filesCleaned).
-     */
-    suspend fun clearUnlikedRatings(): Pair<Int, Int> = lock.withLock {
-        withContext(Dispatchers.IO) {
-            val now = System.currentTimeMillis()
-            val love = dao.allLove().associateBy { it.trackId }
-            val lovedIds = love.values.asSequence().filter { it.loved }.map { it.trackId }.toHashSet()
-            val unlikedRatings = dao.allRatings().filter { it.stars > 0f && it.trackId !in lovedIds }
-            if (unlikedRatings.isNotEmpty()) {
-                dao.upsertRatings(unlikedRatings.map { Rating(it.trackId, 0f, now, fromPc = false, pending = true) })
-            }
-            val canWrite = android.os.Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
-            var filesCleaned = 0
-            if (canWrite) {
-                val tracks = dao.allTracks().filter { it.id !in lovedIds && TagWriter.canWrite(it) }
-                val paths = paths()
-                val busy = inUse()
-                for (t in tracks) {
-                    if (t.id in busy) continue
-                    val file = paths[t.id]?.let(::File) ?: continue
-                    val tag = runCatching { org.jaudiotagger.audio.AudioFileIO.read(file).tag }.getOrNull() ?: continue
-                    if (LoveTag.hasRating(tag)) {
-                        runCatching {
-                            TagWriter.write(context, t, TagEdit(clearRating = true))
-                            filesCleaned++
-                        }
-                    }
-                }
-            }
-            unlikedRatings.size to filesCleaned
-        }
-    }
-
     private fun paths(): Map<Long, String> {
         val out = HashMap<Long, String>()
         context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA), null, null, null)?.use { c ->

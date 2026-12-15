@@ -24,9 +24,8 @@ import com.local.hive.mobile.ui.theme.HiveText
 import kotlinx.coroutines.launch
 
 /**
- * Hive Mobile's Settings → Accounts page: Scrobbling and Soulseek. (Apple Music and Spotify are
- * browse-and-search only — no account sign-in — so they have no row here.) All of it is absent from
- * Hive Clean (see the Clean no-op of [accountsSettings] / [streamingAccountsAvailable]).
+ * Hive Mobile's Settings → Accounts page: Apple Music, Spotify, Scrobbling and Soulseek. All of it is
+ * absent from Hive Clean (see the Clean no-op of [accountsSettings] / [streamingAccountsAvailable]).
  */
 
 /** Whether the Accounts settings page has anything to show (false in Hive Clean, which hides the entry). */
@@ -45,9 +44,9 @@ private fun SoulseekRows() {
     var signedIn by remember { mutableStateOf(settings.configured) }
     var signIn by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(settings.quality) }
-    if (signedIn) SettingRow("Signed in as ${settings.username}", "Downloads use this account. Soulseek signs it out of any other app while Hive downloads.") {
+    if (signedIn) SettingRow("Signed in as ${settings.username}", "Downloads use this account. Seeker on the same account is signed out while Hive downloads.") {
         HiveButton("Sign out") { settings.password = ""; signedIn = false }
-    } else SettingRow("Not signed in", "Downloads come from Soulseek, a peer-to-peer network. Pick any username and password — a new one is created on first sign-in. Hive only downloads, never shares.") { HiveButton("Sign in", primary = true) { signIn = true } }
+    } else SettingRow("Not signed in", "Your Soulseek account (the one Seeker uses works).") { HiveButton("Sign in", primary = true) { signIn = true } }
     if (signIn) SoulseekSignInDialog(onDismiss = { signIn = false }, onSignedIn = { signIn = false; signedIn = true }, confirm = "Sign in")
     SettingRow("Prefer", if (quality == com.local.hive.mobile.soulseek.Quality.Lossless) "FLAC when someone shares it, else MP3 320." else "MP3 320 (smaller), else FLAC.") {
         HiveToggle(listOf("FLAC", "MP3"), quality.ordinal, { i -> quality = com.local.hive.mobile.soulseek.Quality.entries[i]; settings.quality = quality })

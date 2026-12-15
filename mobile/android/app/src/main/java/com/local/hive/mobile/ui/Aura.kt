@@ -14,24 +14,18 @@ import coil3.size.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Colours taken from album art: two glows for the aura, an accent for highlights, and a full cover-art theme. */
+/** Colours taken from album art: two glows for the aura and an accent for highlights. */
 @Immutable
-data class AuraColors(
-    val primary: Color,
-    val secondary: Color,
-    val accent: Color,
-    val theme: com.local.hive.mobile.ui.theme.HiveColors = com.local.hive.mobile.ui.theme.HiveColors.Default,
-)
+data class AuraColors(val primary: Color, val secondary: Color, val accent: Color)
 
 /**
  * Picks an album's colours with Palette. Glows favour deep, saturated
  * swatches so they read as light behind dark glass; the accent is lifted
- * until it stands out against Hive's background. Also derives a full
- * [com.local.hive.mobile.ui.theme.HiveColors] theme for the Cover art theme mode.
+ * until it stands out against Hive's background.
  */
 object ArtColors {
-    private val cache = object : LinkedHashMap<String, AuraColors>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AuraColors>) = size > 200
+    private val cache = object : LinkedHashMap<String, AuraColors?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AuraColors?>) = size > 200
     }
 
     suspend fun extract(context: Context, model: Any?): AuraColors? {
@@ -41,7 +35,7 @@ object ArtColors {
             is ByteArray -> "bytes:${model.size}:${model.hashCode()}"
             else -> model.toString()
         }
-        synchronized(cache) { cache[key]?.let { return it } }
+        synchronized(cache) { if (cache.containsKey(key)) return cache[key] }
         val colors = withContext(Dispatchers.IO) {
             val result = SingletonImageLoader.get(context).execute(
                 // Reads a sharp cover already in memory, but never puts this 96-pixel copy there in its
@@ -52,11 +46,11 @@ object ArtColors {
             val bitmap = (result.image as? BitmapImage)?.bitmap ?: return@withContext null
             fromBitmap(bitmap)
         }
-        if (colors != null) synchronized(cache) { cache[key] = colors }
+        synchronized(cache) { cache[key] = colors }
         return colors
     }
 
-    /** Extracts AuraColors (and a complete cover-art theme) directly from a Bitmap. */
+    /** Extracts AuraColors directly from a Bitmap. */
     fun fromBitmap(bitmap: android.graphics.Bitmap): AuraColors? {
         val palette = Palette.from(bitmap).maximumColorCount(16).generate()
         val swatches = listOfNotNull(
@@ -67,14 +61,10 @@ object ArtColors {
         val primary = swatches.first().rgb
         val secondary = (listOfNotNull(palette.darkVibrantSwatch, palette.mutedSwatch, palette.darkMutedSwatch, palette.lightMutedSwatch, palette.dominantSwatch)
             .firstOrNull { it.rgb != primary } ?: swatches.last()).rgb
-        val coverSwatches = palette.swatches.map {
-            com.local.hive.mobile.ui.theme.CoverSwatch(Color(it.rgb), it.population)
-        }
         return AuraColors(
             primary = Color(glow(primary)),
             secondary = Color(glow(secondary)),
             accent = Color(readableAccent(palette.lightVibrantSwatch?.rgb ?: palette.vibrantSwatch?.rgb ?: primary)),
-            theme = com.local.hive.mobile.ui.theme.CoverThemeMaker.fromSwatches(coverSwatches),
         )
     }
 

@@ -69,3 +69,6 @@ fun OnlineSearchIcon(tint: androidx.compose.ui.graphics.Color, modifier: Modifie
 
 @Composable
 fun OnlineSearchResults(vm: MainViewModel, query: String, showAlbums: Boolean, onOpen: (String) -> Unit) {}
+
+/** No Spotify OAuth in Clean. */
+fun completeSpotifyReturn(app: android.app.Application, data: android.net.Uri) {}

@@ -40,7 +40,6 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
@@ -281,8 +280,6 @@ fun PlaylistScreen(vm: MainViewModel, id: Long, actions: TrackActions, bottomPad
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val toast = LocalToast.current
-    // "Download streamed songs" fetches ONLY this playlist's own streamed songs (not on the phone yet).
-    val downloadStreamed = rememberStreamDownloader(vm)
     // The playlist's picture: a photo from the phone, copied into Hive's files.
     val photo = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { vm.removePlaylistImage(com.local.hive.mobile.data.PlaylistImages.user(id)); vm.setPlaylistPhoto(id, uri) } }
     val exporter = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
@@ -358,8 +355,7 @@ fun PlaylistScreen(vm: MainViewModel, id: Long, actions: TrackActions, bottomPad
         AlbumBackdrop(colors)
         // Hold a song and drag to pick the ones between (not while reordering).
         val dragRows = remember(listed, byKey, editing) { if (editing) emptyMap() else listed.mapNotNull { k -> byKey[k]?.let { r -> (r.track ?: r.stream)?.let { k as Any to (it as Any) } } }.toMap() }
-        RestoreScroll(list, itemCount = listed.size)
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(search.connection).songDragSelect(list, dragRows, dragRows.values.toList()).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(search.connection).songDragSelect(list, dragRows, dragRows.values.toList()), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val images by vm.playlistImages.collectAsStateWithLifecycle()
@@ -483,9 +479,6 @@ fun PlaylistScreen(vm: MainViewModel, id: Long, actions: TrackActions, bottomPad
                     HiveMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { menu = false; vm.playNextRows(shown) }
                     HiveMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { menu = false; vm.addToQueueRows(shown) }
                     HiveMenuItem("Add to another playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; actions.onAddToPlaylist(shown.mapNotNull { it.track }) }
-                    // Only the streamed (Apple Music/Spotify) songs in THIS playlist, and only those not here yet.
-                    val streamSongs = remember(saved) { saved.mapNotNull { it.stream }.filter { !it.key.startsWith("pc:") } }
-                    if (streamSongs.isNotEmpty()) HiveMenuItem("Download streamed songs", Icons.Rounded.CloudDownload) { menu = false; downloadStreamed(streamSongs) }
                     HiveMenuDivider()
                     HiveMenuItem("Export as M3U", Icons.Rounded.SaveAlt) { menu = false; exporter.launch("$name.m3u8") }
                     HiveMenuItem("Rename", Icons.Rounded.Edit) { menu = false; renaming = true }
@@ -538,8 +531,7 @@ fun HistoryScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, o
         PageBar("", 0f, onBack)
         val historyList = androidx.compose.foundation.lazy.rememberLazyListState()
         val dragRows: Map<Any, Any> = remember(rows) { rows.mapNotNull { r -> (r.track ?: r.stream)?.let { (r.entry.streamKey.ifBlank { r.entry.trackId.toString() } as Any) to (it as Any) } }.toMap() }
-        RestoreScroll(historyList, itemCount = rows.size)
-        LazyColumn(Modifier.fillMaxSize().songDragSelect(historyList, dragRows, dragRows.values.toList()).hiveScrollbar(historyList), state = historyList, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().songDragSelect(historyList, dragRows, dragRows.values.toList()), state = historyList, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item { PanelHeader("Recently played") }
             if (rows.isEmpty()) item { EmptyState("Nothing here yet", "Songs show here after a few seconds of listening.") }
             else {

@@ -193,9 +193,7 @@ class DriveImportWorker(context: Context, params: WorkerParameters) : CoroutineW
         val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(settings.volumeNow(applicationContext)), values) ?: throw IOException("Couldn't save $name")
         try {
             resolver.openOutputStream(uri)!!.use { out -> part.inputStream().use { it.copyTo(out) } }
-            // Clear IS_PENDING AND rescan from disk: the clear alone can leave the item stuck pending and
-            // invisible to the library though its bytes are on disk. See MediaStorePending.
-            com.local.hive.mobile.data.MediaStorePending.finalize(applicationContext, uri)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
         return uri
     }
