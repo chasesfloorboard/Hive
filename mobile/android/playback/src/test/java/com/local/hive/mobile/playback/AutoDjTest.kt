@@ -69,6 +69,37 @@ class AutoDjTest {
         assertEquals(0.0, AutoDj.genreAffinity("New Wave", setOf("new age")), 0.0)
     }
 
+    @Test fun aChristmasSeedPullsChristmasSongsAcrossEveryArtistAndGenre() {
+        val seed = song("Last Christmas", "Wham!", genre = "Pop")
+        val xmas = listOf(
+            song("A Christmas Fucking Miracle", "Run The Jewels", genre = "Hip-Hop"),
+            song("Father Christmas", "The Kinks", genre = "Rock"),
+            song("Christmas Wrapping", "The Waitresses", genre = "New Wave"),
+            song("Feliz Navidad", "Jose Feliciano", genre = "Latin"),
+        )
+        // Same artist and same (Pop) genre as the seed, but not Christmas: these must NOT lead.
+        val decoys = (1..12).map { song("Wham Hit $it", "Wham!", genre = "Pop") } +
+            (1..12).map { song("Pop Tune $it", "Pop Star $it", genre = "Pop") }
+        val lib = listOf(seed) + xmas + decoys
+        val q = AutoDj.build(listOf(seed), lib, random = Random(7))
+        // Every cross-genre Christmas song joins in, though it shares neither artist nor genre with Wham!.
+        xmas.forEach { assertTrue("${it.title} should be pulled in", it in q) }
+        // ...and they lead, right after the seed, ahead of the plain Wham!/Pop decoys.
+        assertEquals(xmas.map { it.id }.toSet(), q.drop(1).take(4).map { it.id }.toSet())
+    }
+
+    @Test fun aPlainSeedDoesNotPullChristmasSongsByThemeAlone() {
+        val seed = song("Blue in Green", "Miles Davis", genre = "Jazz", year = 1959)
+        val lib = listOf(
+            seed,
+            song("So What", "Miles Davis", genre = "Jazz", year = 1959),
+            song("Last Christmas", "Wham!", genre = "Pop"), // themed, but unrelated to a jazz seed
+        )
+        val q = AutoDj.build(listOf(seed), lib, random = Random(8))
+        assertTrue("same-artist jazz comes in", q.any { it.title == "So What" })
+        assertTrue("an unrelated Christmas song is not dragged in", q.none { it.title == "Last Christmas" })
+    }
+
     @Test fun anAmbientSeedReachesDroneButNotMetal() {
         val seeds = listOf(song("1/1", "Biosphere", genre = "Ambient"), song("Substrata", "Biosphere", genre = "Ambient"))
         val library = seeds + listOf(

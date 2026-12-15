@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only: a tiny activity that renders the real Hive Tile layout so it can be screenshotted on
+     the emulator (ProtoLayout compiles even when it would render wrong). Not in the release build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".tile.TilePreviewActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault" />
+    </application>
+</manifest>

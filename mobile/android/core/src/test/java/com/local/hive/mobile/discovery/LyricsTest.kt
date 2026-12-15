@@ -55,4 +55,20 @@ class LyricsTest {
         assertEquals("Song", lyricsSearchTitle("Song (feat. Someone)"))
         assertEquals("Song (Live)", lyricsSearchTitle("Song (Live)"))
     }
+
+    // Some crowd-sourced LRCLIB entries have their apostrophes mangled to "? " at upload
+    // (seen on Ministry – Flashback: "I? m gonna", "I? ll fall"). Repair the contractions.
+    @Test fun repairs_lrclib_apostrophe_corruption_in_contractions() {
+        server.enqueue(MockResponse().setBody(
+            """{"syncedLyrics":"","plainLyrics":"I? m gonna rip\nAnd then I? ll fall\nyou? re it? s don? t we? ve I? d"}"""))
+        val l = lrclib().exact("Ministry", "Flashback", "", 0)!!
+        assertEquals("I'm gonna rip\nAnd then I'll fall\nyou're it's don't we've I'd", l.text)
+    }
+
+    @Test fun leaves_a_genuine_question_mark_alone() {
+        server.enqueue(MockResponse().setBody(
+            """{"syncedLyrics":"","plainLyrics":"Why? Because I said so\nWhere? Over there"}"""))
+        val l = lrclib().exact("A", "B", "", 0)!!
+        assertEquals("Why? Because I said so\nWhere? Over there", l.text)
+    }
 }

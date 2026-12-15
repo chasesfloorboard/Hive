@@ -73,6 +73,35 @@ class LoveTagTest {
         assertTrue(LoveTag.read(tag))
         assertTrue(LoveTag.read(tag.getID3Tag()))
     }
+
+    @Test fun id3PopmAndFmpsRatingAreClearedLeavingOtherTags() {
+        val tag = ID3v23Tag()
+        tag.setField(FieldKey.TITLE, "Track")
+        tag.addField(tag.createFrame("POPM").apply { body = org.jaudiotagger.tag.id3.framebody.FrameBodyPOPM("MusicBee", 255, 12) })
+        tag.addField(tag.createFrame("TXXX").apply { body = FrameBodyTXXX(0, "FMPS_Rating", "1.0") })
+        tag.addField(tag.createFrame("TXXX").apply { body = FrameBodyTXXX(0, "REPLAYGAIN_TRACK_GAIN", "-5.0 dB") })
+        assertTrue(LoveTag.hasRating(tag))
+        assertTrue(LoveTag.clearRating(tag))
+        assertFalse(LoveTag.hasRating(tag))
+        assertEquals(0, tag.getFields("POPM").size)
+        assertEquals(listOf("REPLAYGAIN_TRACK_GAIN" to "-5.0 dB"), txxx(tag))
+        assertEquals("Track", tag.getFirst(FieldKey.TITLE))
+    }
+
+    @Test fun vorbisAndMp4RatingsAreCleared() {
+        val vorbis = VorbisCommentTag.createNewTag()
+        vorbis.addField(VorbisCommentTagField("FMPS_RATING", "1.0"))
+        vorbis.addField(VorbisCommentTagField("RATING", "100"))
+        assertTrue(LoveTag.hasRating(vorbis))
+        assertTrue(LoveTag.clearRating(vorbis))
+        assertFalse(LoveTag.hasRating(vorbis))
+
+        val mp4 = Mp4Tag()
+        mp4.addField(Mp4TagReverseDnsField("----:com.apple.iTunes:FMPS_Rating", "com.apple.iTunes", "FMPS_Rating", "1.0"))
+        assertTrue(LoveTag.hasRating(mp4))
+        assertTrue(LoveTag.clearRating(mp4))
+        assertFalse(LoveTag.hasRating(mp4))
+    }
 }
 
 /**

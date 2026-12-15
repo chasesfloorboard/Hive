@@ -77,6 +77,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             StreamTrack(key, if (key.startsWith("am:")) "Apple Music" else "Spotify", e.title, e.artist, e.album, (e.duration * 1000).toLong(), e.artworkUrl, "", "") to e.at
         }
     }.state(emptyList())
+    /**
+     * Of a given collection's streamed songs (a playlist's, or Favorites'), the Apple Music / Spotify ones
+     * this phone doesn't already have — what that collection's "Download streamed songs" action fetches with
+     * Soulseek. Scoped to the songs passed in, never the whole library: "pc:" songs are excluded (your own PC
+     * files come down through sync, not Soulseek), as is anything already here (a local file matches).
+     * Evaluated at tap time against the current library, so a finished download no longer counts.
+     */
+    fun streamsNotOnDevice(streams: List<StreamTrack>): List<StreamTrack> =
+        streams.distinctBy { it.key }.filter { !it.key.startsWith("pc:") && localMatch(it) == null }
     val lovedIds: StateFlow<Set<Long>> = dao.loveStates().map { list -> list.filter { it.loved }.mapTo(HashSet()) { it.trackId } }.state(emptySet())
     val favoriteAlbumKeys: StateFlow<Set<String>> = dao.favoriteAlbums().map { list -> list.mapTo(HashSet()) { it.key } }.state(emptySet())
     val albums: StateFlow<List<AlbumSummary>> = dao.albums().map { list -> LibrarySort.sorted(list) { it.album } }.flowOn(Dispatchers.Default).state(emptyList())
@@ -129,6 +138,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val recentlyAdded = dao.recentlyAdded(AUTO_PLAYLIST_SIZE).state(emptyList())
     val mostPlayed = dao.mostPlayed(AUTO_PLAYLIST_SIZE).state(emptyList())
     val topMostPlayed = dao.mostPlayed(25).state(emptyList())
+    /** The single most-played album and most-played artist, independent of each other, for the Most Played header.
+     *  Resolved to the same summaries the Albums/Artists tabs use, so the tiles and their navigation match. */
+    val mostPlayedAlbum: StateFlow<AlbumSummary?> =
+        dao.mostPlayedAlbum().combine(albums) { top, list -> top?.let { t -> list.firstOrNull { it.albumId == t.id } } }
+            .flowOn(Dispatchers.Default).state(null)
+    val mostPlayedArtist: StateFlow<ArtistSummary?> =
+        dao.mostPlayedArtist().combine(artists) { top, list -> top?.let { t -> list.firstOrNull { it.artist == t.name } } }
+            .flowOn(Dispatchers.Default).state(null)
     /** Recently played, library and streamed songs alike (see [com.local.hive.mobile.data.HistoryEntry]). */
     val recentlyPlayed = dao.history(AUTO_PLAYLIST_SIZE).state(emptyList())
 
@@ -138,11 +155,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Installed plugins & per-plugin settings (Visualizer, verified & community plugins). */
     val plugins = app.plugins
 
-    /** Colours of what is playing now, for the aura and the accent. */
+    /** Live cover URI for what is playing now (reconciled with Room so tag edits / rescans never leave a stale cover). */
+    val nowArtworkUri: StateFlow<String?> = combine(
+        nowPlaying.map { it.trackId to it.artworkUri }.distinctUntilChanged(),
+        tracks,
+        app.albumCovers.hidden,
+    ) { (trackId, playerArt), allTracks, hidden ->
+        val track = trackId?.let { id -> allTracks.firstOrNull { it.id == id } }
+        com.local.hive.mobile.data.NowArtworkResolver.resolve(playerArt, track, hidden)
+    }.distinctUntilChanged().state(null)
+
+    /** Colours of what is playing now, for the aura, the accent, and the Cover art theme. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val aura: StateFlow<AuraColors?> = nowPlaying
-        .map { it.artworkUri }
-        .distinctUntilChanged()
+    val aura: StateFlow<AuraColors?> = combine(
+        nowArtworkUri,
+        com.local.hive.mobile.data.AlbumArtFetcher.onlineCoverVersion,
+    ) { uri, _ -> uri }
         .mapLatest { uri -> ArtColors.extract(app, uri?.let(android.net.Uri::parse)) }
         .state(null)
 
@@ -152,7 +180,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val loader = coil3.SingletonImageLoader.get(app)
         val px = app.resources.displayMetrics.widthPixels.coerceIn(480, 1440)
         viewModelScope.launch {
-            nowPlaying.map { s -> listOfNotNull(s.artworkUri, s.nextArtworkUri, s.previousArtworkUri) }
+            combine(
+                nowArtworkUri,
+                nowPlaying.map { s -> listOfNotNull(s.nextArtworkUri, s.previousArtworkUri) }.distinctUntilChanged(),
+            ) { cur, neighbors -> listOfNotNull(cur) + neighbors }
                 .distinctUntilChanged()
                 .collect { uris ->
                     uris.forEach { uri ->
@@ -217,6 +248,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var searchIndex: Pair<List<Track>, List<String>>? = null
     suspend fun playStats(trackId: Long) = dao.playStats(trackId)
 
+    /** Every song's play count, keyed by track id — for plugins granted `library.read`. */
+    suspend fun allPlayCounts(): Map<Long, Int> = dao.playCounts().associate { it.trackId to it.plays }
+
     // ---- ratings ----
     val ratings: StateFlow<Map<Long, Float>> = dao.ratings().map { list -> list.associate { it.trackId to it.stars } }.state(emptyMap())
     val topRated = dao.ratedAtLeast(4f).state(emptyList())
@@ -225,6 +259,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Kept to send to Hive on the PC (a cleared one too, as 0 stars), then synced at once.
         dao.upsertRatings(listOf(com.local.hive.mobile.data.Rating(trackId, stars.coerceAtLeast(0f), System.currentTimeMillis(), pending = true)))
         if (app.linkStore.pairing != null) app.sync.syncNow()
+    }
+    /** On-demand repair: removes star ratings (and embedded POPM/FMPS rating tags) from all songs that aren't liked. */
+    fun clearUnlikedRatings(onDone: (String) -> Unit) = viewModelScope.launch {
+        val (cleared, files) = runCatching { app.loveFiles.clearUnlikedRatings() }.getOrDefault(0 to 0)
+        if (app.linkStore.pairing != null) app.sync.syncNow()
+        val msg = when {
+            cleared == 0 && files == 0 -> "No unliked songs had ratings"
+            files > 0 -> "Cleared ratings on $cleared unliked song(s) ($files file(s) updated)"
+            else -> "Cleared ratings on $cleared unliked song(s)"
+        }
+        onDone(msg)
     }
     // Artist photos from Deezer (keyless, compliant), or the artist's own album covers — both editions.
     suspend fun artistImage(name: String) = app.artistImages.lookup(name)
@@ -241,8 +286,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- playback ----
 
-    fun play(tracks: List<Track>, index: Int = 0) = app.player.play(tracks, index)
-    fun shuffle(tracks: List<Track>) = app.player.play(tracks, shuffle = true)
+    fun play(tracks: List<Track>, index: Int = 0, fromSearch: Boolean = false) = app.player.play(tracks, index, fromSearch = fromSearch)
+    fun shuffle(tracks: List<Track>, fromSearch: Boolean = false) = app.player.play(tracks, shuffle = true, fromSearch = fromSearch)
     fun playNext(tracks: List<Track>) = app.player.playNext(tracks)
     fun addToQueue(tracks: List<Track>) = app.player.addToQueue(tracks)
     val player get() = app.player
@@ -411,9 +456,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Library songs play from the phone; a streamed song plays through the PC or as a preview. Songs with neither are skipped. */
     private fun mediaFor(row: PlaylistRow): MediaItem? =
         row.track?.toMediaItem() ?: row.stream?.let { s -> streamUri(s)?.let { s.toMediaItem(it) } }
-    fun playRows(rows: List<PlaylistRow>, index: Int = 0, shuffle: Boolean = false) {
+    fun playRows(rows: List<PlaylistRow>, index: Int = 0, shuffle: Boolean = false, fromSearch: Boolean = false) {
         val items = rows.map(::mediaFor)
-        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle)
+        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle, fromSearch = fromSearch)
     }
     fun playNextRows(rows: List<PlaylistRow>) = app.player.playNextMedia(rows.mapNotNull(::mediaFor))
     fun addToQueueRows(rows: List<PlaylistRow>) = app.player.addToQueueMedia(rows.mapNotNull(::mediaFor))
@@ -447,11 +492,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Where "Go to artist" takes a streamed song: the artist's songs on the phone, or null when there are none. */
+    /** Where "Go to artist" takes a streamed song: the service's own artist page (Apple Music or Spotify),
+     *  else that artist's songs on the phone, or null when there are none. */
     suspend fun streamArtistRoute(s: StreamTrack): String? {
-        // A song playing from Apple Music goes to that artist's Apple Music page. (Spotify has no artist
-        // screen yet, so a Spotify song falls through to the artist's own songs on the phone, if any.)
+        // A song playing from a service goes to that service's own artist page.
         if (s.key.startsWith("am:")) app.streamingGateway.appleArtistOf(s.key.removePrefix("am:"))?.let { return "apple/a?url=" + android.net.Uri.encode(it) }
+        if (s.key.startsWith("sp:")) app.streamingGateway.spotifyArtistOf(s.key.removePrefix("sp:"))?.let { return "spotify/a?url=" + android.net.Uri.encode(it) }
         val name = s.artist.split(", ", " & ", " feat. ", " ft. ").first().trim()
         val artists = dao.artists().first()
         val hit = artists.firstOrNull { it.artist.equals(s.artist, true) } ?: artists.firstOrNull { it.artist.equals(name, true) } ?: return null
@@ -464,13 +510,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val fullSongs = combine(app.sync.streams, app.youTubeMusic.enabled) { pc, yt -> pc?.songs == true || yt }.state(false)
 
     /** A streamed song plays in full through the PC when it can, else from YouTube Music (never a preview). */
-    private fun streamUri(s: StreamTrack): String? = when {
-        // A library song of Hive's own, kept in a copied playlist, streams as itself.
-        s.key.startsWith("pc:") -> app.pcLibrary.trackUrl(s.key.removePrefix("pc:"))
-        pcStreams.value?.songs == true -> pcStreams.value!!.songUrl(s)
-        app.youTubeMusic.enabled.value -> com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(s.key, s.title, s.artist, s.album, s.durationMs))
-        else -> null
-    }
+    private fun streamUri(s: StreamTrack): String? =
+        when (com.local.hive.mobile.data.streamAudioSource(s.key, app.youTubeMusic.enabled.value, pcStreams.value?.songs == true)) {
+            // A library song of Hive's own, kept in a copied playlist, streams as itself from the PC.
+            com.local.hive.mobile.data.StreamAudioSource.PcTrack -> app.pcLibrary.trackUrl(s.key.removePrefix("pc:"))
+            // Apple Music / Spotify results in Browse stream their audio from YouTube Music too, even with
+            // the PC on — Hive only ever uses Apple/Spotify for playlist data, never for audio.
+            com.local.hive.mobile.data.StreamAudioSource.YouTubeMusic -> com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(s.key, s.title, s.artist, s.album, s.durationMs))
+            com.local.hive.mobile.data.StreamAudioSource.PcResolve -> pcStreams.value!!.songUrl(s)
+            com.local.hive.mobile.data.StreamAudioSource.None -> null
+        }
     private var matchIndex: Triple<List<Track>, TrackMatcher.Index, Map<String, Track>>? = null
 
     /** The library song a streamed song is, when the phone has it. */
@@ -499,9 +548,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: streamUri(song)?.let { song.toMediaItem(it) }
         }
     }
-    fun playStreams(songs: List<StreamTrack>, index: Int = 0, shuffle: Boolean = false) = viewModelScope.launch {
+    fun playStreams(songs: List<StreamTrack>, index: Int = 0, shuffle: Boolean = false, fromSearch: Boolean = false) = viewModelScope.launch {
         val items = streamMedia(songs)
-        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle)
+        app.player.playMedia(items.filterNotNull(), items.take(index).count { it != null }, shuffle, fromSearch = fromSearch)
     }
     fun playNextStreams(songs: List<StreamTrack>) = viewModelScope.launch { app.player.playNextMedia(streamMedia(songs).filterNotNull()) }
     fun addToQueueStreams(songs: List<StreamTrack>) = viewModelScope.launch { app.player.addToQueueMedia(streamMedia(songs).filterNotNull()) }
@@ -769,11 +818,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
     private val _betaUpdates = MutableStateFlow(app.linkStore.betaUpdates)
     val betaUpdates: StateFlow<Boolean> = _betaUpdates.asStateFlow()
+    /** Whether this edition updates itself (Hive Mobile) or not (Hive Clean, the Play Store build). */
+    val selfUpdates: Boolean get() = app.selfUpdates
     fun setBetaUpdates(on: Boolean) {
         app.linkStore.betaUpdates = on
         _betaUpdates.value = on
         // Check straight away so turning it on finds a newer beta build (or turning it off re-checks stable).
-        app.appUpdater.checkAnywhere(force = true)
+        if (app.selfUpdates) app.appUpdater.checkAnywhere(force = true)
     }
     fun setAutoConnect(on: Boolean) {
         app.linkStore.autoConnect = on
@@ -839,7 +890,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val themeName = app.themes.name
     val themes get() = app.themes
     val themePacks get() = app.themes.packs
-    fun applyTheme(p: com.local.hive.mobile.ui.theme.ThemePack) = if (p.name == com.local.hive.mobile.ui.theme.ThemeStore.YOUR_THEME) app.themes.reset() else app.themes.apply(p.css, p.name)
+    fun applyTheme(p: com.local.hive.mobile.ui.theme.ThemePack) = if (p.name == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART) app.themes.reset() else app.themes.apply(p.css, p.name)
 
     companion object {
         const val AUTO_PLAYLIST_SIZE = 100

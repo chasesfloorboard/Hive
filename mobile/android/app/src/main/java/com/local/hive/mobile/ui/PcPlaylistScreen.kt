@@ -83,7 +83,7 @@ fun PcPlaylistScreen(vm: MainViewModel, id: String, actions: TrackActions, botto
     val veil by list.pageVeil()
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         AlbumBackdrop(null)
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             if (p == null) item { Box(Modifier.statusBarsPadding().padding(top = 100.dp).fillMaxWidth()) { EmptyState("Playlist not found", "It may have been removed on the PC.") } }
             else {
                 item {

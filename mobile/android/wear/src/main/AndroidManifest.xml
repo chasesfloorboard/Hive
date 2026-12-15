@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The Ongoing Activity posts a notification so Hive shows on the watch face while playing. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lets the watch app install its own updates (WearUpdater), so it never falls behind the phone again. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <uses-library
+            android:name="com.google.android.wearable"
+            android:required="false" />
+
+        <!-- Not standalone: today the watch app is a remote for Hive on the phone (it shows what's playing
+             and drives it) — there's no on-watch library or playback yet, so it needs the phone app. Flip to
+             true once the watch can play music on its own. -->
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="false" />
+
+        <!-- Pin to the watch's natural (upright) orientation: a square display rotates the whole UI
+             sideways on an orientation change, so ignore the sensor and always render upright. -->
+        <activity
+            android:name=".WearMainActivity"
+            android:exported="true"
+            android:screenOrientation="nosensor"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Wakes on every Data Layer change (no Activity needed) to keep the Tile + Ongoing Activity live. -->
+        <service
+            android:name=".link.HiveWearListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/hive/now_playing" />
+            </intent-filter>
+        </service>
+
+        <!-- The Hive media Tile: swipe to see what's playing and drive the phone, without opening the app. -->
+        <service
+            android:name=".tile.HiveTileService"
+            android:label="@string/app_name"
+            android:icon="@drawable/ic_hive_mono"
+            android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_hive_mono" />
+        </service>
+
+        <!-- The Hive icon pinned on the watch face (complication): shows the playing track, taps into Hive. -->
+        <service
+            android:name=".complication.HiveComplicationService"
+            android:label="@string/app_name"
+            android:icon="@drawable/ic_hive_mono"
+            android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,MONOCHROMATIC_IMAGE,SMALL_IMAGE" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="0" />
+        </service>
+
+        <!-- Android's package-installer calls back here when the watch app installs its own update. -->
+        <receiver
+            android:name=".update.WearUpdater$InstallResult"
+            android:exported="false" />
+    </application>
+</manifest>

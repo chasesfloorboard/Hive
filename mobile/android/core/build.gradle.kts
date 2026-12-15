@@ -26,6 +26,7 @@ dependencies {
     implementation(libs.jaudiotagger)
     implementation(libs.okhttp)
     implementation(libs.okhttp.sse)
+    implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
     implementation(libs.coil.network)

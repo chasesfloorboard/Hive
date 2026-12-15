@@ -288,6 +288,10 @@ data class ArtistSummary(
 
 data class NamedCount(val name: String, val trackCount: Int)
 
+/** An album (by id) or artist (by name) with how many plays its songs have in all. */
+data class IdPlays(val id: Long, val plays: Int)
+data class NamePlays(val name: String, val plays: Int)
+
 /** An album in a genre (or by an artist: [genre] is then the artist), with how often its songs were played and how many it has. */
 data class GenreAlbum(val genre: String, val albumId: Long, val plays: Int, val tracks: Int)
 
@@ -555,6 +559,10 @@ interface LibraryDao {
     @Query("SELECT * FROM stream_tracks WHERE `key` IN (:keys)")
     suspend fun streamTracks(keys: List<String>): List<StreamTrack>
 
+    /** Streamed songs (Apple Music / Spotify) referenced by any imported playlist — not library files. */
+    @Query("SELECT DISTINCT s.* FROM stream_tracks s JOIN playlist_entries e ON e.streamKey = s.`key` WHERE e.streamKey != ''")
+    fun playlistStreamTracks(): Flow<List<StreamTrack>>
+
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlistId = :id")
     suspend fun lastPosition(id: Long): Int
 
@@ -687,10 +695,6 @@ interface LibraryDao {
     @Query("DELETE FROM pc_match")
     suspend fun clearMatches()
 
-    /** Forgets specific matches (e.g. a pcId Hive no longer has), so the next full sync re-pairs them. */
-    @Query("DELETE FROM pc_match WHERE trackId IN (:trackIds)")
-    suspend fun forgetMatches(trackIds: List<Long>)
-
     @Upsert
     suspend fun upsertMatches(matches: List<PcMatch>)
 
@@ -794,6 +798,14 @@ interface LibraryDao {
             "WHERE p.c > 0 ORDER BY p.c DESC, l.lastPlayed DESC LIMIT :limit"
     )
     fun mostPlayed(limit: Int): Flow<List<Track>>
+
+    /** The album whose songs have the most plays in all (local plays + Hive's counts), or null if nothing's been played. */
+    @Query("SELECT t.albumId AS id, SUM(" + PLAYS_OF_T + ") AS plays FROM tracks t WHERE t.albumId > 0 GROUP BY t.albumId HAVING plays > 0 ORDER BY plays DESC LIMIT 1")
+    fun mostPlayedAlbum(): Flow<IdPlays?>
+
+    /** The artist whose songs have the most plays in all — independent of the most-played album. */
+    @Query("SELECT t.artist AS name, SUM(" + PLAYS_OF_T + ") AS plays FROM tracks t WHERE t.artist != '' GROUP BY t.artist HAVING plays > 0 ORDER BY plays DESC LIMIT 1")
+    fun mostPlayedArtist(): Flow<NamePlays?>
 
     /** Hive's play count for a song and how many of this phone's plays it had counted then. */
     @Query("UPDATE pc_match SET pcPlays = :plays, pcBaseline = (SELECT COUNT(*) FROM plays WHERE trackId = :trackId AND fromPc = 0 AND synced = 1) WHERE trackId = :trackId")

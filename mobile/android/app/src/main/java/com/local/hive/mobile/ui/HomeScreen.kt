@@ -349,7 +349,8 @@ private fun AlbumsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
     val rows = remember(sections) { sections.flatMap { (_, l) -> l.chunked(2) }.associate { row -> "r${row.first().albumId}" as Any to row.map { it.albumId } } }
     val order = remember(sections) { sections.flatMap { (_, l) -> l.map { it.albumId } } }
     PickableList(albums = order)
-    LazyColumn(Modifier.fillMaxSize().albumDragSelect(list, rows, order), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
+    RestoreScroll(list, "albums", albums.size)
+    LazyColumn(Modifier.fillMaxSize().albumDragSelect(list, rows, order).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
         item { ListHeader(AlbumSort.entries, sort, { it.label }, { sort = it }, countOf(albums.size, "album")) }
         if (albums.isEmpty()) item {
             val canRead by vm.hasAudioPermission.collectAsStateWithLifecycle()
@@ -358,7 +359,16 @@ private fun AlbumsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
                 "Let Hive read the audio on this phone and your albums show up here.",
                 icon = Icons.Rounded.LibraryMusic,
                 action = "Allow music access" to { vm.requestAudioPermission() },
-            ) else EmptyState("No albums yet", "Albums appear once Hive finds music on this phone, or pair with your PC in Settings.", icon = Icons.Rounded.LibraryMusic)
+            ) else if (streamingSearchAvailable()) EmptyState(
+                "No music yet",
+                "Nothing on this phone yet — search Apple Music and Spotify to start listening, or pair with your PC in Settings to sync your library.",
+                icon = Icons.Rounded.LibraryMusic,
+                action = "Find music" to nav.openSearch,
+            ) else EmptyState(
+                "No music yet",
+                "Add music to this phone, or pair with your PC in Settings to sync your library here.",
+                icon = Icons.Rounded.LibraryMusic,
+            )
         }
         sections.forEach { (heading, list) ->
             if (heading.isNotBlank()) item(key = "y$heading") { YearHeading(heading) }
@@ -459,6 +469,8 @@ fun TrackList(
     dimFrom: Int? = null,
     /** Tapping a dimmed (non-matching) row clears the search instead of playing — the next tap hits a clear row. */
     onDimTap: (() -> Unit)? = null,
+    /** This list is a search result (e.g. Favorites search): a queue played from it may fill out when dry. */
+    fromSearch: Boolean = false,
 ) {
     val loved by vm.lovedIds.collectAsStateWithLifecycle()
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
@@ -474,16 +486,17 @@ fun TrackList(
     val dimBlur by animateDpAsState(if (!restRevealed && dimFrom != null) 3.dp else 0.dp, tween(260), label = "dimBlur")
     val dimAlpha by animateFloatAsState(if (!restRevealed && dimFrom != null) 0.45f else 1f, tween(260), label = "dimAlpha")
     if (rows == null) PickableList(tracks = tracks) else PickableList(tracks = rows.mapNotNull { it.track }, streams = rows.filter { it.track == null }.mapNotNull { it.stream })
-    val play = { if (rows == null) vm.play(tracks) else vm.playRows(rows) }
-    val shuffle = { if (rows == null) vm.shuffle(tracks) else vm.playRows(rows, shuffle = true) }
+    val play = { if (rows == null) vm.play(tracks, fromSearch = fromSearch) else vm.playRows(rows, fromSearch = fromSearch) }
+    val shuffle = { if (rows == null) vm.shuffle(tracks, fromSearch = fromSearch) else vm.playRows(rows, shuffle = true, fromSearch = fromSearch) }
     // Hold a song and drag: the songs between are picked (keys as the rows below use them).
     val dragRows: Map<Any, Any> = remember(tracks, rows) {
         if (rows == null) tracks.associateBy<Track, Any> { it.id }
         else rows.mapNotNull { r -> r.track?.let { t -> (t.id.toString() as Any) to (t as Any) } ?: r.stream?.let { st -> (st.key as Any) to (st as Any) } }.toMap()
     }
     val dragOrder: List<Any> = remember(tracks, rows) { rows?.mapNotNull { it.track ?: it.stream } ?: tracks }
+    RestoreScroll(list, itemCount = titles.size)
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, dragRows, dragOrder), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp, end = if (showIndex) 14.dp else 0.dp)) {
+        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, dragRows, dragOrder).hiveScrollbar(list, endInset = if (showIndex) 16.dp else 2.dp), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp, end = if (showIndex) 14.dp else 0.dp)) {
             if (header != null) item { header() }
             if (titles.isEmpty()) { if (loaded) item { EmptyState(emptyTitle, emptyBody) } }
             else {
@@ -500,7 +513,7 @@ fun TrackList(
                         val rowModifier = if (isRest) {
                             if (dimBlur > 0.dp) Modifier.blur(dimBlur).alpha(dimAlpha) else Modifier.alpha(dimAlpha)
                         } else Modifier
-                        Box(rowModifier) { TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.play(tracks, i) }) }
+                        Box(rowModifier) { TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.play(tracks, i, fromSearch = fromSearch) }) }
                         // Tapping the blurred rest fades away the blur and reveals the tracks underneath without jumping or clearing search
                         if (isRest && !restRevealed) {
                             Box(Modifier.matchParentSize().clickable {
@@ -517,8 +530,8 @@ fun TrackList(
                         } else Modifier
                         Box(rowModifier) {
                             val t = r.track
-                            if (t != null) TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.playRows(rows, i) })
-                            else r.stream?.let { st -> StreamRow(st, now.mediaId == st.key, now.isPlaying, full, onClick = { vm.playRows(rows, i) }, vm = vm) }
+                            if (t != null) TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.playRows(rows, i, fromSearch = fromSearch) })
+                            else r.stream?.let { st -> StreamRow(st, now.mediaId == st.key, now.isPlaying, full, onClick = { vm.playRows(rows, i, fromSearch = fromSearch) }, vm = vm) }
                         }
                         if (isRest && !restRevealed) {
                             Box(Modifier.matchParentSize().clickable {
@@ -713,7 +726,7 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
             items(smartLists, key = { "smart" + it.id }) { p ->
                 // Its own picture, else the cover of the first song it holds now.
                 val first by remember(p.id) { vm.smartTracks(p.id).map { it.firstOrNull()?.songArtUri } }.collectAsStateWithLifecycle(null)
-                LibraryRow(images[com.local.hive.mobile.data.PlaylistImages.smart(p.id)] ?: first, Icons.Rounded.AutoAwesome, p.name, "Smart · " + countOf(p.rules.size, "rule"), modifier = Modifier.animateItem(),
+                LibraryRow(images[com.local.hive.mobile.data.PlaylistImages.smart(p.id)] ?: first, Icons.Rounded.AutoAwesome, p.name, "Smart · " + countOf(p.ruleCount, "rule"), modifier = Modifier.animateItem(),
                     onLongClick = { nav.collection(AutoDjRequest(p.name) { vm.smartTracks(p.id).first() }) }) { nav.open("smart/${p.id}") }
             }
             items(mine, key = { it.id }) { p ->

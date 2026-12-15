@@ -18,15 +18,11 @@ class StreamingVm(private val app: HiveApp) {
     // ---- Apple Music and Spotify ----
     val appleMusic get() = app.appleMusic
     val spotify get() = app.spotify
-    val spotifyAccount get() = app.spotifyAccount
-    val appleAccount get() = app.appleAccount
-    val appleUser = app.appleAccount.user
-    val spotifyUser = app.spotifyAccount.user
 
     /** Spotify search: uses the open streaming catalogue to find playlists, albums and songs. */
-    suspend fun searchSpotify(q: String): com.local.hive.mobile.stream.SpotifyAccount.Results {
+    suspend fun searchSpotify(q: String): com.local.hive.mobile.stream.SpotifyResults {
         val am = app.appleMusic.search(q)
-        return com.local.hive.mobile.stream.SpotifyAccount.Results(
+        return com.local.hive.mobile.stream.SpotifyResults(
             playlists = am.playlists.map { com.local.hive.mobile.stream.SpCard("playlist", it.id, it.name, it.curator, it.artwork, sourceUrl = it.url) },
             albums = am.albums.map { com.local.hive.mobile.stream.SpCard("album", it.id, it.name, it.curator, it.artwork, sourceUrl = it.url.ifBlank { "https://music.apple.com/us/album/x/${it.id}" }) },
             songs = am.songs.map { com.local.hive.mobile.stream.SpSong(it.appleId, it.title, it.artist, it.album, it.durationMs, it.artwork, it.previewUrl) },

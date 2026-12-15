@@ -10,8 +10,12 @@ import java.io.File
 
 /**
  * Local persistence for installed Hive Mobile plugins and their per-plugin settings.
- * Seeds the bundled Monstercat Visualizer plugin (enabled by default) from core assets so
- * the Visualizer tab works out of the box and can be configured or toggled like any plugin.
+ * Seeds the bundled built-in plugins (the Monstercat Visualizer, the Deep Cuts game) from core
+ * assets so they work out of the box and can be configured or toggled like any plugin.
+ *
+ * Seeding is tracked per plugin id in [SavedState.seededIds]: a built-in is installed once, the
+ * first time Hive ships it. That way a NEW built-in added in an update reaches existing installs,
+ * while one the user deliberately removed is not forced back on every launch.
  */
 class PluginStore(private val context: Context) {
     @Serializable
@@ -22,8 +26,9 @@ class PluginStore(private val context: Context) {
     )
 
     @Serializable
-    private data class SavedState(
+    internal data class SavedState(
         val seededBuiltin: Boolean = false,
+        val seededIds: List<String> = emptyList(),
         val items: List<InstalledPlugin> = emptyList(),
     )
 
@@ -31,6 +36,7 @@ class PluginStore(private val context: Context) {
     private val file = File(context.filesDir, "hive-plugins.json")
     private val _installed = MutableStateFlow<List<InstalledPlugin>>(emptyList())
     val installed: StateFlow<List<InstalledPlugin>> = _installed.asStateFlow()
+    private var seededIds: List<String> = emptyList()
 
     init {
         loadOrSeed()
@@ -43,40 +49,10 @@ class PluginStore(private val context: Context) {
             PluginGallery.parse(context.assets.open("plugin-store.json").bufferedReader().readText(), verified = true)
         }.getOrDefault(emptyList())
 
-        if (loaded == null || !loaded.seededBuiltin) {
-            val existing = loaded?.items.orEmpty().associateBy { it.plugin.id }.toMutableMap()
-            for (p in bundled.filter { it.builtin }) {
-                if (p.id !in existing) {
-                    existing[p.id] = InstalledPlugin(plugin = p, enabled = true, settings = defaultSettings(p))
-                }
-            }
-            val next = existing.values.toList()
-            _installed.value = next
-            persist(SavedState(seededBuiltin = true, items = next))
-        } else {
-            // Keep bundled plugins updated to latest bundled version while preserving user enabled & settings.
-            val bundledById = bundled.associateBy { it.id }
-            var changed = false
-            val updated = loaded.items.map { item ->
-                val fresh = bundledById[item.plugin.id]
-                if (fresh != null && fresh.builtin && fresh.version != item.plugin.version) {
-                    changed = true
-                    item.copy(plugin = fresh)
-                } else item
-            }
-            _installed.value = updated
-            if (changed) persist(loaded.copy(items = updated))
-        }
-    }
-
-    private fun defaultSettings(p: PluginGallery.StorePlugin): Map<String, String> = buildMap {
-        for (s in p.settings) {
-            when (s.type) {
-                "boolean" -> put(s.id, (s.defaultBool ?: false).toString())
-                "number" -> put(s.id, (s.defaultNum ?: 0.0).toString())
-                else -> put(s.id, s.defaultStr.orEmpty())
-            }
-        }
+        val plan = planSeed(loaded, bundled.filter { it.builtin })
+        seededIds = plan.seededIds
+        _installed.value = plan.items
+        if (plan.changed) persist(SavedState(seededBuiltin = true, seededIds = seededIds, items = plan.items))
     }
 
     private fun persist(state: SavedState) {
@@ -85,7 +61,7 @@ class PluginStore(private val context: Context) {
 
     private fun commit(next: List<InstalledPlugin>) {
         _installed.value = next
-        persist(SavedState(seededBuiltin = true, items = next))
+        persist(SavedState(seededBuiltin = true, seededIds = seededIds, items = next))
     }
 
     fun isEnabled(id: String): Boolean = _installed.value.any { it.plugin.id == id && it.enabled }
@@ -101,6 +77,8 @@ class PluginStore(private val context: Context) {
         } else {
             current += InstalledPlugin(plugin = plugin, enabled = true, settings = defaultSettings(plugin))
         }
+        // A built-in installed by hand still counts as seeded, so it is not force-re-added later.
+        if (plugin.builtin && plugin.id !in seededIds) seededIds = seededIds + plugin.id
         commit(current)
     }
 
@@ -129,4 +107,59 @@ class PluginStore(private val context: Context) {
 
     fun intSetting(id: String, key: String, fallback: Int): Int =
         find(id)?.settings?.get(key)?.toDoubleOrNull()?.toInt() ?: fallback
+
+    companion object {
+        fun defaultSettings(p: PluginGallery.StorePlugin): Map<String, String> = buildMap {
+            for (s in p.settings) {
+                when (s.type) {
+                    "boolean" -> put(s.id, (s.defaultBool ?: false).toString())
+                    "number" -> put(s.id, (s.defaultNum ?: 0.0).toString())
+                    else -> put(s.id, s.defaultStr.orEmpty())
+                }
+            }
+        }
+
+        internal data class SeedPlan(
+            val items: List<InstalledPlugin>,
+            val seededIds: List<String>,
+            val changed: Boolean,
+        )
+
+        /**
+         * Merge the bundled built-ins into the saved state. Pure, so it is unit-testable without Android.
+         * A built-in is seeded (installed enabled) exactly once — the first launch its id is seen — and
+         * its id is remembered. Already-seeded built-ins are only version-bumped if still installed, so a
+         * removed one stays removed. Old saved states (pre-[seededIds]) migrate: their installed built-ins
+         * are treated as already seeded, so a new one still gets added but existing ones aren't disturbed.
+         */
+        internal fun planSeed(loaded: SavedState?, bundledBuiltins: List<PluginGallery.StorePlugin>): SeedPlan {
+            val existing = loaded?.items.orEmpty()
+            val byId = LinkedHashMap<String, InstalledPlugin>()
+            for (it in existing) byId[it.plugin.id] = it
+
+            val seeded: LinkedHashSet<String> = when {
+                loaded == null -> linkedSetOf()
+                loaded.seededIds.isNotEmpty() -> LinkedHashSet(loaded.seededIds)
+                loaded.seededBuiltin -> existing.filter { it.plugin.builtin }.mapTo(LinkedHashSet()) { it.plugin.id }
+                else -> linkedSetOf()
+            }
+            // Persist whenever we had no record yet or are migrating an old state to the id set.
+            var changed = loaded == null || (loaded.seededIds.isEmpty() && loaded.seededBuiltin)
+
+            for (p in bundledBuiltins) {
+                if (p.id !in seeded) {
+                    if (p.id !in byId) byId[p.id] = InstalledPlugin(plugin = p, enabled = true, settings = defaultSettings(p))
+                    seeded.add(p.id)
+                    changed = true
+                } else {
+                    val cur = byId[p.id]
+                    if (cur != null && cur.plugin.version != p.version) {
+                        byId[p.id] = cur.copy(plugin = p)
+                        changed = true
+                    }
+                }
+            }
+            return SeedPlan(byId.values.toList(), seeded.toList(), changed)
+        }
+    }
 }

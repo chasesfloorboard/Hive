@@ -1,5 +1,6 @@
 package com.local.hive.mobile.ui
 
+import androidx.compose.ui.graphics.luminance
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.LocalHiveColors
 import com.local.hive.mobile.ui.theme.withAccent
@@ -20,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -177,8 +179,9 @@ fun PlayerSheet(
     // The cover follows a sideways swipe on Now Playing; let go far or fast enough and the song changes.
     val swipe = remember { Animatable(0f) }
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
-    val frame = rotatingCover(now.artworkUri, now.trackId)
+    val frame = rotatingCover(nowArt, now.trackId)
     val activeAura = frame.aura ?: aura
     val density = LocalDensity.current
     val progress = remember { Animatable(if (open) 1f else 0f) }
@@ -187,6 +190,9 @@ fun PlayerSheet(
     var dragStart by remember { mutableFloatStateOf(0f) }
     var settleMs by remember { mutableStateOf<Int?>(null) }
     var artTarget by remember { mutableStateOf<Rect?>(null) }
+    // True only while a finger is dragging the cover sideways — so the pan and the peeking neighbour
+    // covers answer the drag, not the button-skip slide that also animates [swipe].
+    var coverDragging by remember { mutableStateOf(false) }
     // A song changed by the buttons (or anything but a swipe) slides its cover in from the side it
     // comes from, as a swipe does; a swipe already animates itself, so it's left alone.
     val screenPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
@@ -232,10 +238,10 @@ fun PlayerSheet(
         }
     }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val glass by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.panelStrong.copy(alpha = 0.78f), 0.09f), tween(900), label = "barGlass")
+    val glass by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.panelStrong.copy(alpha = 0.78f), 0.09f), tween(400), label = "barGlass")
     // Frosted like Hive's player bar: what scrolls under the bar is blurred, not just tinted.
     val haze = LocalHiveHaze.current
-    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.border, 0.14f), tween(900), label = "barEdge")
+    val edge by com.local.hive.mobile.ui.theme.animateUiColorAsState(mix(c.accent, c.border, 0.14f), tween(400), label = "barEdge")
 
     LaunchedEffect(open) {
         val spec = settleMs?.let { tween<Float>(it, easing = Motion.Open) } ?: if (open) Motion.open() else Motion.close()
@@ -327,6 +333,7 @@ fun PlayerSheet(
                         onOpenArtist = onOpenArtist,
                         onToast = onToast,
                         onArtPlaced = { artTarget = it },
+                        onCoverDrag = { coverDragging = it },
                     )
                 }
                 if (p < 0.3f) {
@@ -372,9 +379,32 @@ fun PlayerSheet(
             val r = androidx.compose.ui.geometry.lerp(from, to, eased)
             val animatedGlow by androidx.compose.animation.animateColorAsState(
                 activeAura?.primary ?: c.accentGlow,
-                animationSpec = Motion.recolor(),
+                animationSpec = tween(600),
                 label = "coverGlow"
             )
+            // While a finger drags the cover, the neighbour songs peek in from the side it's heading
+            // toward: the next song from the right, the previous from the left, each one cover-width
+            // out so they sit flush off-screen at rest and slide in with the drag.
+            if (coverDragging) {
+                val gap = with(density) { 16.dp.toPx() }
+                val peekCorner = RoundedCornerShape(lerpDp(8.dp, 18.dp, eased))
+                @Composable fun Peek(uri: String?, slot: Int) {
+                    if (uri == null) return
+                    Artwork(
+                        uri,
+                        Modifier
+                            .offset { IntOffset((r.left + swipe.value * p + slot * (r.width + gap)).roundToInt(), r.top.roundToInt()) }
+                            .requiredSize(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+                            .graphicsLayer { alpha = (abs(swipe.value) / (r.width * 0.5f)).coerceIn(0f, 1f) },
+                        peekCorner,
+                        if (now.isLive) Icons.Rounded.Radio else Icons.Rounded.MusicNote,
+                        elevation = lerpDp(0.dp, 24.dp, eased),
+                        highQuality = true,
+                    )
+                }
+                Peek(now.nextArtworkUri, 1)      // to the right of the cover: revealed by a left drag
+                Peek(now.previousArtworkUri, -1) // to the left: revealed by a right drag
+            }
             Artwork(
                 frame.current,
                 Modifier
@@ -463,13 +493,14 @@ private fun Playbar(vm: MainViewModel, now: NowPlaying, showArt: Boolean, modifi
         Row(Modifier.fillMaxSize().padding(start = 11.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).fillMaxHeight()
-                    .songSwipe(shift, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
+                    .songSwipe(shift, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previousTrack() })
                     .graphicsLayer { translationX = shift.value; alpha = 1f - (abs(shift.value) / size.width).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val barFrame = rotatingCover(now.artworkUri, now.trackId)
-                Crossfade(now.artworkUri, animationSpec = Motion.swap(), modifier = Modifier.alpha(if (showArt) 1f else 0f), label = "barArt") { art ->
-                    Artwork(if (art == now.artworkUri) barFrame.current else art, Modifier.size(MiniArt), RoundedCornerShape(8.dp), if (now.isLive) Icons.Rounded.Radio else Icons.Rounded.MusicNote, replacing = barFrame.previous)
+                val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
+                val barFrame = rotatingCover(nowArt, now.trackId)
+                Crossfade(nowArt, animationSpec = Motion.swap(), modifier = Modifier.alpha(if (showArt) 1f else 0f), label = "barArt") { art ->
+                    Artwork(if (art == nowArt) barFrame.current else art, Modifier.size(MiniArt), RoundedCornerShape(8.dp), if (now.isLive) Icons.Rounded.Radio else Icons.Rounded.MusicNote, replacing = barFrame.previous)
                 }
                 Crossfade(now.title to now.artist, animationSpec = Motion.swap(), modifier = Modifier.weight(1f), label = "barText") { (title, artist) ->
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -492,20 +523,27 @@ private fun Playbar(vm: MainViewModel, now: NowPlaying, showArt: Boolean, modifi
  * flick) and comes back in from the other side with the new song, or springs
  * back.
  */
-internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coroutines.CoroutineScope, onNext: () -> Unit, onPrevious: () -> Unit): Modifier = composed {
+internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coroutines.CoroutineScope, onNext: () -> Unit, onPrevious: () -> Unit, onActive: (Boolean) -> Unit = {}, onPan: (Float) -> Unit = {}): Modifier = composed {
     val next by rememberUpdatedState(onNext)
     val previous by rememberUpdatedState(onPrevious)
+    val active by rememberUpdatedState(onActive)
+    // Panning the audio and skipping the song share this one sideways drag: the drag pans (and the
+    // neighbour cover peeks), and only a flick or a drag past [CoverSwipe.SKIP_FRACTION] of the width
+    // commits the skip — a shorter drag pans and springs back, recentring the sound.
+    val pan by rememberUpdatedState(onPan)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     pointerInput(Unit) {
         val tracker = VelocityTracker()
+        var lastPan = Float.NaN
         detectHorizontalDragGestures(
-            onDragStart = { tracker.resetTracking(); scope.launch { shift.stop() } },
+            onDragStart = { tracker.resetTracking(); lastPan = Float.NaN; active(true); scope.launch { shift.stop() } },
             onDragEnd = {
+                active(false); pan(0f); lastPan = Float.NaN
                 val v = tracker.calculateVelocity().x
                 val w = size.width.toFloat()
                 val go = when {
-                    shift.value < -w / 3 || v < -1_200f -> -1
-                    shift.value > w / 3 || v > 1_200f -> 1
+                    shift.value < -w * CoverSwipe.SKIP_FRACTION || v < -1_200f -> -1
+                    shift.value > w * CoverSwipe.SKIP_FRACTION || v > 1_200f -> 1
                     else -> 0
                 }
                 scope.launch {
@@ -517,11 +555,16 @@ internal fun Modifier.songSwipe(shift: Animatable<Float, *>, scope: kotlinx.coro
                     shift.animateTo(0f, tween(Motion.SWAP_MS, easing = Motion.Open))
                 }
             },
-            onDragCancel = { scope.launch { shift.animateTo(0f) } },
+            onDragCancel = { active(false); pan(0f); lastPan = Float.NaN; scope.launch { shift.animateTo(0f) } },
         ) { change, dx ->
             change.consume()
             tracker.addPosition(change.uptimeMillis, change.position)
-            scope.launch { shift.snapTo(shift.value + dx) }
+            val at = shift.value + dx
+            scope.launch { shift.snapTo(at) }
+            // Pan the sound to follow the cover, sent only when it moves enough to matter so a fast drag
+            // doesn't flood the session with commands.
+            val b = CoverSwipe.balance(at, size.width.toFloat())
+            if (lastPan.isNaN() || abs(b - lastPan) > 0.02f || (b == 0f && lastPan != 0f)) { lastPan = b; pan(b) }
         }
     }
 }
@@ -554,25 +597,29 @@ private fun FullPlayerContent(
     onOpenSettings: () -> Unit = {},
     onToast: (String) -> Unit,
     onArtPlaced: (Rect) -> Unit,
+    onCoverDrag: (Boolean) -> Unit = {},
 ) {
     val c = Hive.colors
+    val themeName by vm.themeName.collectAsStateWithLifecycle()
+    val isCoverTheme = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART
+    val isLightBg = c.bg.luminance() > 0.4f
     val activeAura = frame.aura ?: aura
-    val animatedPrimary by androidx.compose.animation.animateColorAsState(
-        activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA,
-        animationSpec = Motion.recolor(),
+    val animatedPrimary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientA else (activeAura?.primary?.copy(alpha = 0.7f) ?: c.ambientA),
+        spec = tween(400),
         label = "playerAmbientA"
     )
-    val animatedSecondary by androidx.compose.animation.animateColorAsState(
-        activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB,
-        animationSpec = Motion.recolor(),
+    val animatedSecondary by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme || isLightBg) c.ambientB else (activeAura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
+        spec = tween(400),
         label = "playerAmbientB"
     )
-    val animatedAccent by androidx.compose.animation.animateColorAsState(
-        activeAura?.accent ?: c.accent,
-        animationSpec = Motion.recolor(),
+    val animatedAccent by com.local.hive.mobile.ui.theme.animateUiColorAsState(
+        if (isCoverTheme) c.accent else (activeAura?.accent ?: c.accent),
+        spec = tween(400),
         label = "playerAccent"
     )
-    val playerColors = remember(c, animatedAccent) { c.withAccent(animatedAccent) }
+    val playerColors = remember(c, isCoverTheme, animatedAccent) { if (isCoverTheme) c else c.withAccent(animatedAccent) }
 
     CompositionLocalProvider(LocalHiveColors provides playerColors) {
         var current by remember { mutableStateOf<Track?>(null) }
@@ -584,25 +631,27 @@ private fun FullPlayerContent(
         var signIn by remember { mutableStateOf(false) }
         val sleep by vm.sleep.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
+        val shareSong = LocalShareSong.current
         if (signIn) SoulseekSignInDialog(onDismiss = { signIn = false }, onSignedIn = { signIn = false; downloadStreams(context, listOf(nowStream(now)), onToast) })
         val scope = rememberCoroutineScope()
         val queueShown by androidx.compose.animation.core.animateFloatAsState(if (queueOpen) 1f else 0f, if (queueOpen) Motion.open() else Motion.close(), label = "queue")
         LaunchedEffect(now.trackId, now.queueIndex, now.queue.size) {
             current = now.trackId?.let { vm.tracksById(listOf(it)).firstOrNull() }
         }
+        val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
         val nowLoved by vm.nowLoved.collectAsStateWithLifecycle()
         val isLoved = nowLoved == true
 
         // Hold the cover to see it full size and save it; a tap shows the lyrics (below).
         val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
         var viewingCover by remember { mutableStateOf(false) }
-        if (viewingCover) CoverViewer(vm, listOfNotNull(current), now.artworkUri, now.title.ifBlank { now.artist }) { viewingCover = false }
+        if (viewingCover) CoverViewer(vm, listOfNotNull(current), nowArt, now.title.ifBlank { now.artist }) { viewingCover = false }
 
         HiveGlassLayers(Modifier.fillMaxSize(), content = {
             HiveAmbient(animatedPrimary, animatedSecondary, Modifier.fillMaxSize(), intensity = 1.25f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Blur a quarter-size copy of the active rotating cover and scale it up from the center to cover edge-to-edge
-                Crossfade(frame.current ?: now.artworkUri, modifier = Modifier.fillMaxSize(), animationSpec = tween(600), label = "blurredBackdrop") { artModel ->
+                Crossfade(frame.current ?: nowArt, modifier = Modifier.fillMaxSize(), animationSpec = tween(400), label = "blurredBackdrop") { artModel ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         BlurredBackdropArt(artModel, Modifier.fillMaxSize(0.25f).graphicsLayer { scaleX = 4.5f; scaleY = 4.5f; alpha = 0.22f }.blur(24.dp))
                     }
@@ -628,7 +677,7 @@ private fun FullPlayerContent(
                             if (current != null) {
                                 HiveMenuItem("Song info", Icons.Rounded.Info) { menu = false; current?.let(onInfo) }
                                 HiveMenuItem("Add to playlist", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu = false; current?.let(onAddToPlaylist) }
-                                HiveMenuItem("Share", Icons.Rounded.Share) { menu = false; current?.let { Share.tracks(context, listOf(it)) } }
+                                HiveMenuItem("Share", Icons.Rounded.Share) { menu = false; current?.let { shareSong(it) } }
                                 HiveMenuItem("Go to album", Icons.Rounded.Album) { menu = false; current?.let(onOpenAlbum) }
                                 HiveMenuItem("Go to artist", Icons.Rounded.Person) { menu = false; current?.let(onOpenArtist) }
                                 // Songs like this one after it, in the queue: the song keeps playing.
@@ -706,13 +755,13 @@ private fun FullPlayerContent(
                             .size(size)
                             .onGloballyPositioned { co -> onArtPlaced(Rect(co.localToRoot(Offset.Zero), co.localToRoot(Offset(co.size.width.toFloat(), co.size.height.toFloat())))) }
                             // Swipe the cover to change songs; tap it for the lyrics; hold it to view and save it.
-                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previous() })
-                                .pointerInput(now.isLive) {
+                            .then(if (!queueOpen) Modifier.songSwipe(swipe, scope, onNext = { vm.player.next() }, onPrevious = { vm.player.previousTrack() }, onActive = onCoverDrag, onPan = { vm.player.setBalance(it) })
+                                .pointerInput(now.isLive, nowArt) {
                                     detectTapGestures(
                                         onTap = { if (!now.isLive) onOpenLyrics() },
                                         // Hold any cover with a picture — including a streaming song's (Apple Music, etc.),
                                         // which reads as "live" but still has art to view and save.
-                                        onLongPress = { if (now.artworkUri != null) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); viewingCover = true } },
+                                        onLongPress = { if (nowArt != null) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); viewingCover = true } },
                                     )
                                 } else Modifier.clickable { onQueueChange(false) }),
                     )
@@ -805,7 +854,7 @@ internal fun TransportButton(icon: ImageVector, label: String, iconSize: Dp, act
     val shown by com.local.hive.mobile.ui.theme.animateUiColorAsState(tint ?: when (active) { null -> c.text; true -> c.accent; false -> c.textDim }, tween(150), label = "tint")
     Box(Modifier.size(56.dp).clip(CircleShape).pressable(onClick, 0.86f), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = shown, modifier = Modifier.size(iconSize))
-        if (active == true) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(4.dp).clip(CircleShape).background(c.accent))
+        if (active == true) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(4.dp).clip(CircleShape).background(shown))
     }
 }
 
@@ -865,10 +914,11 @@ internal fun RepeatButton(mode: Int, onClick: () -> Unit) = when (mode) {
 
 /** Hive's seek row: the control track, accent progress, a thumb that grows under the finger, tabular times. */
 @Composable
-internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlow<Long>, onSeek: (Long) -> Unit, tapToSeek: Boolean = true) {
+internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlow<Long>, onSeek: (Long) -> Unit, tapToSeek: Boolean = true, holdToSeek: Boolean = false) {
     val c = Hive.colors
     if (now.isLive) { LiveBar(now); return }
     val positionMs by position.collectAsStateWithLifecycle()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var scrub by remember { mutableStateOf<Float?>(null) }
     val fraction = (scrub ?: if (now.durationMs > 0) positionMs.toFloat() / now.durationMs else 0f).coerceIn(0f, 1f)
     val thumb by animateDpAsState(if (scrub != null) 18.dp else 12.dp, spring(stiffness = 700f), label = "thumb")
@@ -876,16 +926,33 @@ internal fun SeekBar(now: NowPlaying, position: kotlinx.coroutines.flow.StateFlo
     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp).padding(top = 18.dp)) {
         Canvas(
             Modifier.fillMaxWidth().height(28.dp)
-                // Tap-to-seek is off on the lock screen: the Pixel's under-display fingerprint
-                // sensor sits behind this bar, so a press to unlock used to register as a tap and
-                // jump the song's time. Drag-only means a stationary fingerprint press does nothing.
+                // Tap-to-seek is off on the lock screen: the Pixel's under-display fingerprint sensor
+                // sits behind this bar, so a press to unlock used to register as a tap and jump the
+                // song's time. Drag-only means a stationary fingerprint press does nothing.
                 .then(if (tapToSeek) Modifier.pointerInput(now.durationMs) { detectTapGestures { onSeek(((it.x / size.width).coerceIn(0f, 1f) * now.durationMs).toLong()) } } else Modifier)
-                .pointerInput(now.durationMs) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { scrub = (it.x / size.width).coerceIn(0f, 1f) },
-                        onDragEnd = { scrub?.let { onSeek((it * now.durationMs).toLong()) }; scrub = null },
-                        onDragCancel = { scrub = null },
-                    ) { change, _ -> scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                .pointerInput(now.durationMs, holdToSeek) {
+                    if (holdToSeek) {
+                        // Lock screen: the Pixel's under-display fingerprint sensor sits behind this
+                        // bar. Arm scrubbing only after a deliberate long press, with a haptic bump to
+                        // say "unlocked", and only commit a seek if the finger actually moved — so even
+                        // resting a finger on the sensor to unlock can never jump the song's time.
+                        var dragged = false
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                dragged = false
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                scrub = (it.x / size.width).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = { if (dragged) scrub?.let { onSeek((it * now.durationMs).toLong()) }; scrub = null },
+                            onDragCancel = { scrub = null },
+                        ) { change, _ -> dragged = true; scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                    } else {
+                        detectHorizontalDragGestures(
+                            onDragStart = { scrub = (it.x / size.width).coerceIn(0f, 1f) },
+                            onDragEnd = { scrub?.let { onSeek((it * now.durationMs).toLong()) }; scrub = null },
+                            onDragCancel = { scrub = null },
+                        ) { change, _ -> scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                    }
                 },
         ) {
             val h = track.toPx()

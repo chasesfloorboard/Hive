@@ -14,7 +14,7 @@ data class ThemeSchedule(
     val enabled: Boolean = false,
     val dayStart: String = "06:00",
     val nightStart: String = "17:30",
-    val dayTheme: String = ThemeStore.YOUR_THEME,
+    val dayTheme: String = ThemeStore.COVER_ART,
     val nightTheme: String = RANDOM,
 ) {
     enum class Period { Day, Night }

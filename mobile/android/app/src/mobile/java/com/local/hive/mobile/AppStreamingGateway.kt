@@ -12,6 +12,7 @@ import com.local.hive.mobile.stream.Spotify
  */
 class AppStreamingGateway(private val spotify: Spotify, private val appleMusic: AppleMusic) : StreamingGateway {
     override suspend fun spotifyAlbumOf(spTrackId: String): String? = spotify.albumOf(spTrackId)
+    override suspend fun spotifyArtistOf(spTrackId: String): String? = spotify.artistOf(spTrackId)
     override suspend fun spotifyCovers(spTrackIds: List<String>): Map<String, String> = spotify.covers(spTrackIds)
     override suspend fun appleAlbumOf(appleSongId: String): String? = appleMusic.songLinks(appleSongId).first
     override suspend fun appleArtistOf(appleSongId: String): String? = appleMusic.songLinks(appleSongId).second

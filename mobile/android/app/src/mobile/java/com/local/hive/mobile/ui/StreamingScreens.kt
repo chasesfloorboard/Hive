@@ -129,7 +129,9 @@ fun AppleMusicScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, o
 
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, "apple:browse", when (val r = results) { is Load.Ready -> r.value.run { artists.size + songs.size + albums.size + playlists.size }; else -> when (val b = browse) { is Load.Ready -> b.value.size; else -> 0 } })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             item {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)) {
                     HiveLabel("Browse")
@@ -147,7 +149,7 @@ fun AppleMusicScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, o
                     is Load.Failed -> item { Failed(b.message) { attempt++ } }
                     is Load.Ready -> b.value.forEach { shelf ->
                         item(key = "h" + shelf.title) { YearHeading(shelf.title.ifBlank { "More" }) }
-                        if (shelf.cards.isNotEmpty()) item(key = "c" + shelf.title) { CardShelf(shelf.cards.map { it.card() }, onOpen) }
+                        if (shelf.cards.isNotEmpty()) item(key = "c" + shelf.title) { CardShelf(shelf.cards.map { it.card() }, onOpen, hero = shelf.hero) }
                         else item(key = "s" + shelf.title) { SongShelf(vm, shelf.songs.take(10)) }
                     }
                     }
@@ -193,7 +195,9 @@ fun AppleArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack:
     vm.tracks.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, url, when (val p = page) { is Load.Ready -> p.value.run { songs.size + shelves.size + similar.size }; else -> 0 })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             when (val p = page) {
                 Load.Loading -> item { Busy("Loading the artist…") }
                 is Load.Failed -> item { Failed(p.message) { attempt++ } }
@@ -224,6 +228,46 @@ fun AppleArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack:
 
 
 
+/** A Spotify artist: their picture and name, Play and Shuffle, and top tracks. Spotify's public embed shares
+ *  no album list or related artists without signing in, so the page stops at top tracks. */
+@Composable
+fun SpotifyArtistScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit) {
+    val svm = rememberStreamingVm()
+    val c = Hive.colors
+    var attempt by remember { mutableStateOf(0) }
+    val page by androidx.compose.runtime.produceState<Load<com.local.hive.mobile.stream.SpArtist>>(Load.Loading, url, attempt) {
+        value = runCatching { svm.spotify.artist(url) }.fold({ Load.Ready(it) }, { Load.Failed(it.friendly("Spotify")) })
+    }
+    vm.tracks.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        PageBar("", 0f, onBack)
+        val list = rememberLazyListState()
+        RestoreScroll(list, url, when (val p = page) { is Load.Ready -> p.value.songs.size; else -> 0 })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+            when (val p = page) {
+                Load.Loading -> item { Busy("Loading the artist…") }
+                is Load.Failed -> item { Failed(p.message) { attempt++ } }
+                is Load.Ready -> {
+                    val a = p.value
+                    val songs = a.songs.map { it.toStream() }
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Artwork(a.artwork.ifBlank { null }, Modifier.fillMaxWidth(0.6f).aspectRatio(1f), CircleShape, Icons.Rounded.Person, elevation = 26.dp)
+                            Text(a.name, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp))
+                            Text("Artist", style = HiveText.small, color = c.textDim)
+                            if (songs.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PillButton("Play", HiveIcons.Play, accent = true, modifier = Modifier.weight(1f)) { vm.playStreams(songs) }
+                                PillButton("Shuffle", HiveIcons.Shuffle, accent = false, modifier = Modifier.weight(1f)) { vm.playStreams(songs.shuffled()) }
+                            }
+                        }
+                    }
+                    if (songs.isNotEmpty()) { item { YearHeading("Top songs") }; item { StreamSongRows(vm, songs) } }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Failed(message: String, onRetry: () -> Unit) {
     val c = Hive.colors
@@ -234,30 +278,36 @@ private fun Failed(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun CardShelf(cards: List<ServiceCard>, onOpen: (String) -> Unit) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(cards, key = { it.url }) { card -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(150.dp), Icons.AutoMirrored.Rounded.QueueMusic) { onOpen(card.url) } }
-    }
+private fun CardShelf(cards: List<ServiceCard>, onOpen: (String) -> Unit, hero: Boolean = false) {
+    // Square covers scroll as tiles; the Featured hero fills the bar and pages one banner at a time, while
+    // other wide shelves (charts) become square tiles, 4 across (CoverShelf/shelfLayout).
+    CoverShelf(cards, cardWidth = 150.dp, hero = hero) { onOpen(it.url) }
 }
 
 /** A playlist or album card from any service. */
 // ServiceCard moved to Components.kt (common) — both editions' Browse tab use it.
 
-private fun AmCard.card() = ServiceCard(name, curator, artwork, url.ifBlank { "https://music.apple.com/us/$kind/x/$id" })
+private fun AmCard.card() = ServiceCard(name, curator, artwork, url.ifBlank { "https://music.apple.com/us/$kind/x/$id" }, aspect)
 private fun SpCard.card() = ServiceCard(name, subtitle, artwork, url)
 
 
 @Composable
 private fun SongShelf(vm: MainViewModel, songs: List<AmSong>) {
     val svm = rememberStreamingVm()
-    val now by vm.nowPlaying.collectAsStateWithLifecycle()
-    val library by vm.tracks.collectAsStateWithLifecycle()
     var list by remember(songs) { mutableStateOf(songs.map { it.toStream() }) }
     LaunchedEffect(songs) { list = runCatching { svm.appleMusic.withPreviews(songs) }.getOrDefault(songs).map { it.toStream() } }
-    val matches = remember(list, library) { list.map { vm.localMatch(it) } }
-    PickableList(streams = list)
+    StreamSongRows(vm, list)
+}
+
+/** A panel of streamed-song rows (Apple Music or Spotify): each with its "In library"/"Preview" badge and ⋯ menu. */
+@Composable
+private fun StreamSongRows(vm: MainViewModel, songs: List<StreamTrack>) {
+    val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val library by vm.tracks.collectAsStateWithLifecycle()
+    val matches = remember(songs, library) { songs.map { vm.localMatch(it) } }
+    PickableList(streams = songs)
     Column(Modifier.padding(horizontal = 8.dp).hiveGlass(HiveShape.panel).padding(vertical = 6.dp)) {
-        list.forEachIndexed { i, s -> ServiceSongRow(vm, s, matches[i], now.mediaId, now.isPlaying, null) { vm.playStreams(list, i) } }
+        songs.forEachIndexed { i, s -> ServiceSongRow(vm, s, matches[i], now.mediaId, now.isPlaying, null) { vm.playStreams(songs, i) } }
     }
 }
 
@@ -267,6 +317,8 @@ private fun ServiceSongRow(vm: MainViewModel, s: StreamTrack, local: Track?, now
     val context = LocalContext.current
     val selection = LocalSelection.current
     val toast = LocalToast.current
+    val shareSong = LocalShareSong.current
+    val shareStream = LocalShareStream.current
     var signIn by remember { mutableStateOf(false) }
     val full by vm.fullSongs.collectAsStateWithLifecycle()
     val loved by vm.streamLikes.collectAsStateWithLifecycle()
@@ -290,8 +342,12 @@ private fun ServiceSongRow(vm: MainViewModel, s: StreamTrack, local: Track?, now
             val go = LocalStreamNav.current
             HiveMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { dismiss(); vm.playNextStreams(listOf(s)) }
             HiveMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { dismiss(); vm.addToQueueStreams(listOf(s)) }
-            // A streaming song (search, Browse) can open its album's page too — resolved through the service.
+            HiveMenuItem("Share", Icons.Rounded.Share) { dismiss(); local?.let { shareSong(it) } ?: shareStream(s) }
+            // A streaming song (search, Browse) can open its album's and artist's pages too — resolved
+            // through the service (Apple Music opens the artist's Apple page; others fall back to that
+            // artist's songs on the phone).
             if (s.album.isNotBlank()) HiveMenuItem("Go to album", Icons.Rounded.Album) { dismiss(); go.album(s) }
+            if (s.artist.isNotBlank()) HiveMenuItem("Go to artist", Icons.Rounded.Person) { dismiss(); go.artist(s) }
             val liked = loved[com.local.hive.mobile.link.StreamLoves.key(s.artist, s.title)]?.loved == true
             if (local == null) HiveMenuItem(if (liked) "Remove from Favorites" else "Add to Favorites", if (liked) Icons.Rounded.FavoriteBorder else Icons.Rounded.Favorite) { dismiss(); vm.setStreamLiked(s, !liked) }
             if (local == null) HiveMenuItem("Download", Icons.Rounded.Download) {
@@ -359,20 +415,15 @@ private fun SpCollection.page() = ServicePage("Spotify", kind, name, owner, "", 
 @Composable
 fun AppleCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit) {
     val svm = rememberStreamingVm()
-    ServiceCollectionScreen(vm, url, "Apple Music", { if (com.local.hive.mobile.stream.AppleAccount.isLibrary(url)) svm.appleAccount.collection(url).page() else svm.appleMusic.collection(url).page() }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast)
+    ServiceCollectionScreen(vm, url, "Apple Music", { svm.appleMusic.collection(url).page() }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast)
 }
-
-const val LIKED_SONGS_URL = "https://open.spotify.com/collection/tracks"
 
 @Composable
 fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit = {}, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit) {
     val svm = rememberStreamingVm()
     val cleanUrl = url.removePrefix("spotify:")
     ServiceCollectionScreen(vm, cleanUrl, "Spotify", {
-        val signedIn = svm.spotifyUser.value.signedIn
-        if (cleanUrl == LIKED_SONGS_URL) {
-            ServicePage("Spotify", "playlist", "Liked Songs", svm.spotifyUser.value.name, "", "", cleanUrl, svm.spotifyAccount.likedSongs().map { it.toStream() })
-        } else if ("music.apple.com" in cleanUrl) {
+        if ("music.apple.com" in cleanUrl) {
             val amPage = svm.appleMusic.collection(cleanUrl).page()
             amPage.copy(
                 source = "Spotify",
@@ -385,11 +436,7 @@ fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, o
                 more = amPage.more.map { it.copy() }
             )
         } else {
-            val p = runCatching { svm.spotify.collection(cleanUrl).page() }.getOrElse { failure ->
-                // Private playlists aren't on Spotify's public pages; the signed-in API has them (without previews).
-                val ref = Spotify.parseLink(cleanUrl)
-                if (signedIn && ref?.first == "playlist") svm.spotifyAccount.playlist(ref.second).page() else throw failure
-            }
+            val p = svm.spotify.collection(cleanUrl).page()
             // Spotify's public pages carry no release year; borrow the album's from Apple Music's catalogue (same album + artist).
             if (p.kind == "album" && p.year.isBlank()) p.copy(year = runCatching { svm.appleMusic.albumYear(p.songs.firstOrNull()?.artist.orEmpty(), p.name) }.getOrElse { "" }) else p
         }
@@ -474,6 +521,7 @@ private fun ServiceCollectionScreen(
 
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         AlbumBackdrop(colors)
+        RestoreScroll(list, key, when (val pg = page) { is Load.Ready -> pg.value.songs.size; else -> 0 })
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             when (val p = page) {
                 Load.Loading -> item { Box(Modifier.statusBarsPadding().padding(top = 80.dp)) { Busy("Loading…") } }
@@ -496,7 +544,15 @@ private fun ServiceCollectionScreen(
                                 orElse = col.artwork.replace(Regex("""/\d+x\d+bb\.jpg$"""), "/600x600bb.jpg").takeIf { it != col.artwork })
                             if (viewing) CoverViewer(vm, emptyList(), col.artwork, col.name) { viewing = false }
                             Text(col.name, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 22.dp))
-                            if (col.curator.isNotBlank()) Text(col.curator, style = HiveText.rowStrong, color = c.accent, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                            if (col.curator.isNotBlank()) {
+                                // On an album, the artist's name opens their Apple Music / Spotify artist page
+                                // (via the first track). A playlist's "curator" isn't an artist, so it's plain text.
+                                val go = LocalStreamNav.current
+                                val firstSong = col.songs.firstOrNull()
+                                val openArtist = album && firstSong != null && col.source in setOf("Apple Music", "Spotify")
+                                Text(col.curator, style = HiveText.rowStrong, color = c.accent, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 6.dp).then(if (openArtist) Modifier.clickable { go.artist(firstSong!!) } else Modifier))
+                            }
                             // The service shows as a small emblem (not a text label), with the release year
                             // leading where the service gives one, then the song count, length and how many
                             // are already in the library. Clutter (import/download/share) moves to the ⋯ menu.
@@ -780,7 +836,7 @@ fun SpotifyScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, onOp
     var submitted by rememberSaveable { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
     var picks by remember { mutableStateOf<Load<List<SpCard>>>(Load.Loading) }
-    var results by remember { mutableStateOf<Load<com.local.hive.mobile.stream.SpotifyAccount.Results>?>(null) }
+    var results by remember { mutableStateOf<Load<com.local.hive.mobile.stream.SpotifyResults>?>(null) }
     var attempt by remember { mutableStateOf(0) }
     LaunchedEffect(attempt) { picks = runCatching { svm.spotify.picks() }.fold({ if (it.isEmpty()) Load.Failed("Couldn't load Spotify's playlists.") else Load.Ready(it) }, { Load.Failed(it.friendly("Spotify")) }) }
     LaunchedEffect(submitted, attempt) {
@@ -796,7 +852,9 @@ fun SpotifyScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, onOp
     }
     Column(Modifier.fillMaxSize()) {
         PageBar("", 0f, onBack)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+        val list = rememberLazyListState()
+        RestoreScroll(list, "spotify:browse", when (val r = results) { is Load.Ready -> r.value.run { playlists.size + albums.size + songs.size }; else -> when (val p = picks) { is Load.Ready -> p.value.size; else -> 0 } })
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             item {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)) {
                     HiveLabel("Browse")
@@ -844,7 +902,7 @@ fun SpotifyScreen(vm: MainViewModel, bottomPadding: Dp, onBack: () -> Unit, onOp
 private fun CardGrid(cards: List<ServiceCard>, onOpen: (String) -> Unit) {
     Column {
         cards.chunked(2).forEach { row ->
-            CoverRow(row) { card, m -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, m, Icons.AutoMirrored.Rounded.QueueMusic) { onOpen(card.url) } }
+            CoverRow(row) { card, m -> CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, m, Icons.AutoMirrored.Rounded.QueueMusic, aspect = card.aspect) { onOpen(card.url) } }
         }
     }
 }
@@ -881,7 +939,7 @@ fun OnlineSearchResults(vm: MainViewModel, query: String, showAlbums: Boolean, o
             fun key(artist: String, title: String) = com.local.hive.mobile.link.StreamLoves.key(artist, title)
             // Apple's subtitles start with what the item is ("Album · Artist"): the artist is what's wanted.
             fun artistOf(curator: String) = curator.replace(Regex("""^(Album|Single|EP|Playlist|Song|Music Video|Compilation)\s*·\s*"""), "")
-            val albums = (a?.albums.orEmpty().map { ServiceCard(it.name, listOf(artistOf(it.curator), "Apple Music").filter(String::isNotBlank).joinToString(" · "), it.artwork, it.url.ifBlank { "https://music.apple.com/us/${it.kind}/x/${it.id}" }) to key(artistOf(it.curator), it.name) } +
+            val albums = (a?.albums.orEmpty().map { ServiceCard(it.name, listOf(artistOf(it.curator), "Apple Music").filter(String::isNotBlank).joinToString(" · "), it.artwork, it.url.ifBlank { "https://music.apple.com/us/${it.kind}/x/${it.id}" }, it.aspect) to key(artistOf(it.curator), it.name) } +
                 s?.albums.orEmpty().map { ServiceCard(it.name, listOf(it.subtitle, "Spotify").filter(String::isNotBlank).joinToString(" · "), it.artwork, if ("open.spotify.com" in it.url) it.url else "spotify:" + it.url) to key(it.subtitle, it.name) })
                 .distinctBy { it.second }.map { it.first }
             val songs = (appleSongs.map { it.toStream() } + s?.songs.orEmpty().take(25).map { it.toStream() }).distinctBy { key(it.artist, it.title) }

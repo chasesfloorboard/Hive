@@ -19,7 +19,9 @@ import androidx.media3.common.audio.AudioProcessor
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.LibraryResult
@@ -46,6 +48,8 @@ import kotlinx.coroutines.withContext
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+    /** Publishes now-playing + up-next to Hive on the watch (see [WearPublisher]). */
+    private val wearPublisher by lazy { WearPublisher(this) }
     private val scope = MainScope()
     private lateinit var memory: PlaybackMemory
     private val equaliser = EqualiserProcessor()
@@ -77,6 +81,7 @@ class PlaybackService : MediaLibraryService() {
     }
     private var screenOff: android.content.BroadcastReceiver? = null
     private var displayListener: android.hardware.display.DisplayManager.DisplayListener? = null
+    private var alarmPlaybackCallback: android.media.AudioManager.AudioPlaybackCallback? = null
     private var keyguardLockedListener: Any? = null
     private var lastKeyguardLocked: Boolean = false
     private var lastDefaultDisplayState: Int = android.view.Display.STATE_UNKNOWN
@@ -88,6 +93,8 @@ class PlaybackService : MediaLibraryService() {
     private var lastPlayingAt = 0L
     /** Set as a controller replaces the queue, so the new queue's shuffle starts from its first song. */
     private var newQueue = false
+    /** Stops a burst of self-abandoning songs (errors, or near-instant ends) racing through the queue. */
+    private val skipGuard = RapidSkipGuard()
 
     private fun shuffleFromCurrent(player: ExoPlayer) {
         val count = player.mediaItemCount
@@ -164,7 +171,8 @@ class PlaybackService : MediaLibraryService() {
         // sink gets its own cap instance; the equaliser then configures at the capped rate.
         fun renderers(processor: EqualiserProcessor) = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor())).build()
+                // BalanceProcessor sits last so the cover-swipe stereo pan doesn't skew the visualiser's reading.
+                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor(), BalanceProcessor())).build()
         }
         val musicAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         // Plays once a second is buffered (not ExoPlayer's 2.5): streamed songs start sooner, files are instant anyway.
@@ -221,34 +229,57 @@ class PlaybackService : MediaLibraryService() {
                 if (upNext.firstOrNull() == mediaItem?.mediaId) upNext.removeAt(0) else if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) upNext.clear()
             }
         })
-        // Auto DJ for streamed songs: when an Apple Music or Spotify song is the last in the queue,
-        // similar songs (YouTube Music's radio from it) are added after it, so the music carries on.
+        // Auto DJ: when the queue reaches its last song with nothing after it, the music carries on —
+        // after one of the phone's own songs, similar songs grown from the library (and Favorites once
+        // nothing is close enough); after a streamed Apple Music or Spotify song, YouTube Music's radio.
+        // So a single song — say the one result of a search — never just stops.
         player.addListener(object : Player.Listener {
             private var seeded: String? = null
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) return
-                if (player.repeatMode != Player.REPEAT_MODE_OFF || player.hasNextMediaItem()) return
+                if (!QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem(), queueFromSearch(player))) return
                 val item = player.currentMediaItem ?: return
-                val song = item.localConfiguration?.uri?.let { com.local.hive.mobile.data.wantedFrom(it) }
-                if (song == null) { android.util.Log.i("Hive", "Auto DJ: last song isn't streamed (${item.localConfiguration?.uri?.scheme})"); return }
                 if (seeded == item.mediaId) return
+                val streamed = item.localConfiguration?.uri?.let { com.local.hive.mobile.data.wantedFrom(it) }
+                val localId = item.mediaId.substringAfterLast('|').toLongOrNull()
+                if (streamed == null && localId == null) {
+                    android.util.Log.i("Hive", "Auto DJ: last song isn't a library or streamed song (${item.localConfiguration?.uri?.scheme})"); return
+                }
                 seeded = item.mediaId
+                // Read off the player on its own thread (this callback) before going to IO for the picks.
+                val inQueueIds = (0 until player.mediaItemCount).mapNotNullTo(HashSet()) { player.getMediaItemAt(it).mediaId.substringAfterLast('|').toLongOrNull() }
                 scope.launch(Dispatchers.IO) {
-                    val tracks = runCatching { app.youTubeMusic.radio(song) }.onFailure { android.util.Log.w("Hive", "Auto DJ: ${it.message}") }.getOrNull().orEmpty()
-                    android.util.Log.i("Hive", "Auto DJ: ${tracks.size} songs like ${song.title}")
-                    if (tracks.isEmpty()) return@launch
-                    runCatching { app.dao.upsertStreamTracks(tracks) }
-                    val items = tracks.map { t -> t.toMediaItem(com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(t.key, t.title, t.artist, t.album, t.durationMs))) }
+                    val items = if (streamed != null) streamedRadio(streamed) else localRefill(localId!!, inQueueIds)
+                    if (items.isEmpty()) { seeded = null; return@launch }
                     kotlinx.coroutines.withContext(Dispatchers.Main) {
                         // Only if the queue still ends at that song (nothing was picked meanwhile).
-                        if (player.currentMediaItem?.mediaId != item.mediaId || player.hasNextMediaItem()) { seeded = null; return@withContext }
+                        if (player.currentMediaItem?.mediaId != item.mediaId || !QueueRefill.shouldGrow(player.repeatMode, player.mediaItemCount, player.hasNextMediaItem(), queueFromSearch(player))) { seeded = null; return@withContext }
                         val inQueue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
                         player.addMediaItems(items.filter { it.mediaId !in inQueue })
-                        seeded = null // done: the same song picked again later grows its own queue
+                        seeded = null // done: the same song reached again later grows its own queue
                         // A song that had already ended (or failed) with nothing after it: carry on now.
                         if (player.playbackState == Player.STATE_ENDED || player.playerError != null) { player.seekToNextMediaItem(); player.prepare(); player.play() }
                     }
                 }
+            }
+
+            private suspend fun streamedRadio(song: com.local.hive.mobile.data.WantedSong): List<MediaItem> {
+                val tracks = runCatching { app.youTubeMusic.radio(song) }.onFailure { android.util.Log.w("Hive", "Auto DJ: ${it.message}") }.getOrNull().orEmpty()
+                android.util.Log.i("Hive", "Auto DJ: ${tracks.size} songs like ${song.title}")
+                if (tracks.isEmpty()) return emptyList()
+                runCatching { app.dao.upsertStreamTracks(tracks) }
+                return tracks.map { t -> t.toMediaItem(com.local.hive.mobile.data.ytmUriFor(com.local.hive.mobile.data.WantedSong(t.key, t.title, t.artist, t.album, t.durationMs))) }
+            }
+
+            private suspend fun localRefill(trackId: Long, inQueueIds: Set<Long>): List<MediaItem> {
+                val library = runCatching { app.dao.allTracks() }.getOrNull().orEmpty()
+                val seed = library.firstOrNull { it.id == trackId } ?: return emptyList()
+                val plays = runCatching { app.dao.playCounts().associate { it.trackId to it.plays } }.getOrDefault(emptyMap())
+                val favorites = runCatching { app.dao.lovedTracks().first() }.getOrNull().orEmpty()
+                val mix = AutoDj.build(listOf(seed), library, plays, favorites.mapTo(HashSet()) { it.id })
+                val chosen = QueueRefill.next(seed.id, mix, favorites, inQueueIds)
+                android.util.Log.i("Hive", "Auto DJ: ${chosen.size} library songs after ${seed.title}")
+                return chosen.map { it.toMediaItem() }
             }
         })
         // The next 20 streamed songs are found on YouTube Music while this one plays, so they start at once:
@@ -311,11 +342,37 @@ class PlaybackService : MediaLibraryService() {
                 schedulePostWakeLockCheck(source)
             }
         }
+        fun refreshNextAlarm() {
+            val trigger = runCatching {
+                (getSystemService(ALARM_SERVICE) as? android.app.AlarmManager)?.nextAlarmClock?.triggerTime ?: 0L
+            }.getOrDefault(0L)
+            LockPlayerPolicy.updateScheduledAlarm(trigger, System.currentTimeMillis())
+        }
+        refreshNextAlarm()
+        val audioManagerForAlarms = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager
+        if (audioManagerForAlarms != null) {
+            val cb = object : android.media.AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>) {
+                    val ringing = configs.any { it.audioAttributes.usage == android.media.AudioAttributes.USAGE_ALARM }
+                    val wasRinging = LockPlayerPolicy.alarmAudioActive
+                    LockPlayerPolicy.alarmAudioActive = ringing
+                    if (ringing && !wasRinging) {
+                        cancelPostWakeLockCheck()
+                        CarLog.lockPlayer(this@PlaybackService, "alarm audio started (USAGE_ALARM); dismissing lock player")
+                        bridge.dismissLockPlayerForAlarm()
+                    }
+                }
+            }
+            alarmPlaybackCallback = cb
+            runCatching { audioManagerForAlarms.registerAudioPlaybackCallback(cb, mainHandler) }
+        }
         screenOff = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         LockPlayerPolicy.isDreaming = false
+                        if (!LockPlayerPolicy.alarmAudioActive) LockPlayerPolicy.alarmAlertBroadcastActive = false
+                        refreshNextAlarm()
                         cancelPostWakeLockCheck()
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "screen OFF received; wants=${wantsLockPlayer(player)}")
@@ -323,6 +380,7 @@ class PlaybackService : MediaLibraryService() {
                     Intent.ACTION_SCREEN_ON -> handleWakeSignal("screen ON received")
                     Intent.ACTION_DREAMING_STARTED -> {
                         LockPlayerPolicy.isDreaming = true
+                        refreshNextAlarm()
                         cancelPostWakeLockCheck()
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "dreaming STARTED; wants=${wantsLockPlayer(player)}")
@@ -330,8 +388,36 @@ class PlaybackService : MediaLibraryService() {
                     Intent.ACTION_DREAMING_STOPPED -> handleWakeSignal("dreaming STOPPED")
                     Intent.ACTION_USER_PRESENT -> {
                         LockPlayerPolicy.isDreaming = false
+                        LockPlayerPolicy.clearFiredAlarmWindow()
                         cancelPostWakeLockCheck()
                         CarLog.lockPlayer(this@PlaybackService, "user PRESENT received")
+                    }
+                    android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> {
+                        refreshNextAlarm()
+                        if (LockPlayerPolicy.isAlarmActive(this@PlaybackService)) {
+                            cancelPostWakeLockCheck()
+                            CarLog.lockPlayer(this@PlaybackService, "scheduled alarm fired; dismissing lock player")
+                            bridge.dismissLockPlayerForAlarm()
+                        }
+                    }
+                    "com.android.deskclock.ALARM_ALERT",
+                    "com.google.android.deskclock.ALARM_ALERT",
+                    "com.samsung.sec.android.clockpackage.alarm.ALARM_ALERT",
+                    "com.samsung.sec.android.clockpackage.alarm.ALARM_STARTED_IN_ALERT" -> {
+                        LockPlayerPolicy.alarmAlertBroadcastActive = true
+                        cancelPostWakeLockCheck()
+                        CarLog.lockPlayer(this@PlaybackService, "alarm alert broadcast (${intent.action}); dismissing lock player")
+                        bridge.dismissLockPlayerForAlarm()
+                    }
+                    "com.android.deskclock.ALARM_DONE",
+                    "com.android.deskclock.ALARM_DISMISS",
+                    "com.android.deskclock.ALARM_SNOOZE",
+                    "com.google.android.deskclock.ALARM_DONE",
+                    "com.google.android.deskclock.ALARM_DISMISS",
+                    "com.google.android.deskclock.ALARM_SNOOZE",
+                    "com.samsung.sec.android.clockpackage.alarm.ALARM_STOPPED_IN_ALERT" -> {
+                        LockPlayerPolicy.clearFiredAlarmWindow()
+                        refreshNextAlarm()
                     }
                 }
             }
@@ -344,6 +430,18 @@ class PlaybackService : MediaLibraryService() {
                 addAction(Intent.ACTION_DREAMING_STARTED)
                 addAction(Intent.ACTION_DREAMING_STOPPED)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+                addAction("com.android.deskclock.ALARM_ALERT")
+                addAction("com.google.android.deskclock.ALARM_ALERT")
+                addAction("com.samsung.sec.android.clockpackage.alarm.ALARM_ALERT")
+                addAction("com.samsung.sec.android.clockpackage.alarm.ALARM_STARTED_IN_ALERT")
+                addAction("com.android.deskclock.ALARM_DONE")
+                addAction("com.android.deskclock.ALARM_DISMISS")
+                addAction("com.android.deskclock.ALARM_SNOOZE")
+                addAction("com.google.android.deskclock.ALARM_DONE")
+                addAction("com.google.android.deskclock.ALARM_DISMISS")
+                addAction("com.google.android.deskclock.ALARM_SNOOZE")
+                addAction("com.samsung.sec.android.clockpackage.alarm.ALARM_STOPPED_IN_ALERT")
             },
             androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
@@ -392,7 +490,9 @@ class PlaybackService : MediaLibraryService() {
                     when (LockPlayerPolicy.classifyDisplayTransition(prev, state)) {
                         DisplayTransition.TURNED_OFF -> {
                             cancelPostWakeLockCheck()
-                            bridge.lockScreenChanged()
+                            // The phone's own screen genuinely powered off (not an AOD "dreaming" flap that
+                            // keeps Display 0 on): this is the real sleep that lets the lock player come back.
+                            bridge.lockScreenChanged(realDisplayOff = true)
                             CarLog.lockPlayer(this@PlaybackService, "display 0 OFF (${LockPlayerPolicy.displayStateName(prev)}->${LockPlayerPolicy.displayStateName(state)}); wants=${wantsLockPlayer(player)}")
                         }
                         DisplayTransition.TURNED_ON -> {
@@ -434,9 +534,11 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             private var retried: String? = null
 
-            // A full song that fails tries again: through the PC, then YouTube Music
-            // directly (once with a fresh link). Never a 30-second preview: a song that still
-            // won't play is skipped.
+            // A full song that fails tries again: through the PC, then YouTube Music directly (once
+            // with a fresh link). Never a 30-second preview. Whatever happens, the player never stays
+            // wedged on a song it can't play: a broken song with a next skips, and a broken song with
+            // nothing after it is dropped (see PlaybackRecovery) so the scrubber, play button and car
+            // all recover instead of freezing on it.
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val item = player.currentMediaItem ?: return
                 val uri = item.localConfiguration?.uri ?: return
@@ -448,18 +550,38 @@ class PlaybackService : MediaLibraryService() {
                     player.play()
                 }
                 val ytm = com.local.hive.mobile.data.wantedFrom(uri)
-                if (ytm != null && retried != item.mediaId) {
-                    retried = item.mediaId
-                    app.youTubeMusic.invalidate(ytm.key)
-                    return retry(uri)
-                }
                 val fromPc = app.sync.isPcStream(uri) == true || uri.path == "/api/stream/song"
-                if (fromPc && app.youTubeMusic.enabled.value) {
-                    val m = item.mediaMetadata
-                    val song = com.local.hive.mobile.data.WantedSong(item.mediaId, m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.albumTitle?.toString().orEmpty(), m.durationMs ?: 0)
-                    return retry(android.net.Uri.parse(com.local.hive.mobile.data.ytmUriFor(song)))
+                val action = PlaybackRecovery.decide(
+                    isYtm = ytm != null,
+                    isPcStream = fromPc,
+                    ytmEnabled = app.youTubeMusic.enabled.value,
+                    retriedYtm = retried == item.mediaId,
+                    hasNext = player.hasNextMediaItem(),
+                )
+                // Persisted so a recurring "keeps skipping after an update" burst names its own cause in car-log.txt.
+                CarLog.note(this@PlaybackService, "playback", "error ${error.errorCodeName} on \"${item.mediaMetadata.title}\" (${uri.scheme}) at ${position}ms -> $action")
+                // A storm of failures one after another: stop on this song rather than tear through the queue.
+                if ((action == PlaybackRecovery.Action.SkipToNext || action == PlaybackRecovery.Action.DropBroken) &&
+                    skipGuard.recordSkip(System.currentTimeMillis())
+                ) {
+                    CarLog.note(this@PlaybackService, "playback", "rapid-skip guard tripped — pausing on \"${item.mediaMetadata.title}\"")
+                    skipGuard.reset()
+                    player.pause()
+                    return
                 }
-                if (ytm != null && player.hasNextMediaItem()) { player.seekToNextMediaItem(); player.prepare(); player.play() }
+                when (action) {
+                    PlaybackRecovery.Action.RetryFreshYtm -> { retried = item.mediaId; app.youTubeMusic.invalidate(ytm!!.key); retry(uri) }
+                    PlaybackRecovery.Action.RetryViaYtm -> {
+                        val m = item.mediaMetadata
+                        val song = com.local.hive.mobile.data.WantedSong(item.mediaId, m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.albumTitle?.toString().orEmpty(), m.durationMs ?: 0)
+                        retry(android.net.Uri.parse(com.local.hive.mobile.data.ytmUriFor(song)))
+                    }
+                    PlaybackRecovery.Action.SkipToNext -> { player.seekToNextMediaItem(); player.prepare(); player.play() }
+                    PlaybackRecovery.Action.DropBroken -> {
+                        val i = player.currentMediaItemIndex
+                        if (player.mediaItemCount <= 1) player.clearMediaItems() else player.removeMediaItem(i)
+                    }
+                }
             }
             override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) { genre.value = mediaMetadata.genre?.toString().orEmpty() }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { replayGainTags.value = ReplayGain.tagsOf(tracks); queueTick.value++ }
@@ -473,16 +595,24 @@ class PlaybackService : MediaLibraryService() {
                 // Playing a finished episode again starts it over.
                 else if (id != null && saved == com.local.hive.mobile.data.PodcastStorePort.FINISHED) app.podcastStore.setProgress(id, 0)
 
-                if (mediaItem != null && CarLog.carConnected) {
+                if (mediaItem != null) {
                     val artUri = mediaItem.mediaMetadata.artworkUri
                     val carUri = if (artUri != null && artUri.toString().startsWith("content://media/")) {
                         val albumId = artUri.lastPathSegment?.toLongOrNull() ?: mediaItem.mediaId.substringAfterLast('|').toLongOrNull()
                         if (albumId != null) CoverProvider.uriFor(this@PlaybackService, albumId) else artUri
                     } else artUri
                     if (carUri != null) {
-                        CoverProvider.grant(this@PlaybackService, CarLog.ANDROID_AUTO, listOf(
-                            mediaItem.buildUpon().setMediaMetadata(mediaItem.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
-                        ))
+                        val granted = mediaItem.buildUpon().setMediaMetadata(mediaItem.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
+                        if (CarLog.carConnected) CoverProvider.grant(this@PlaybackService, CarLog.ANDROID_AUTO, listOf(granted))
+                        // The watch's media card shows art only if the Wear companion can read the cover URI;
+                        // grant it on every song so art follows playback (the car gate above doesn't apply here).
+                        CoverProvider.grantToWear(this@PlaybackService, listOf(granted))
+                    }
+                    // Warm the cover-bytes cache so the watch's media card has art ready for this song
+                    // and the next one (embedded as artworkData in getMediaMetadata).
+                    ArtworkDataCache.preload(this@PlaybackService, scope, mediaItem.mediaMetadata.artworkUri)
+                    player.nextMediaItemIndex.takeIf { it != androidx.media3.common.C.INDEX_UNSET }?.let {
+                        ArtworkDataCache.preload(this@PlaybackService, scope, player.getMediaItemAt(it).mediaMetadata.artworkUri)
                     }
                 }
             }
@@ -499,12 +629,36 @@ class PlaybackService : MediaLibraryService() {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED)) refreshWidget(player)
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) memory.saveCursor(player)
+                // Keep Hive on the watch in step: current song + up-next, on any change that alters either.
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED,
+                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) wearPublisher.publishFrom(player)
+            }
+        })
+        // Runaway-skip guard, auto-advance side: errors are counted in onPlayerError; here we catch tracks
+        // that END almost as soon as they start (reason AUTO with a tiny dwell) and stop the storm too.
+        player.addListener(object : Player.Listener {
+            private var lastChangeAt = System.currentTimeMillis()
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val now = System.currentTimeMillis()
+                val dwell = now - lastChangeAt
+                lastChangeAt = now
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && dwell < 2_000L) {
+                    CarLog.note(this@PlaybackService, "playback", "auto-advanced after only ${dwell}ms on \"${mediaItem?.mediaMetadata?.title}\"")
+                    if (skipGuard.recordSkip(now)) {
+                        CarLog.note(this@PlaybackService, "playback", "rapid-skip guard tripped on auto-advance — pausing")
+                        skipGuard.reset()
+                        player.pause()
+                    }
+                } else if (dwell >= 2_000L) skipGuard.reset()
             }
         })
         scope.launch {
             while (isActive) {
                 delay(5_000)
-                if (player.isPlaying) { memory.saveCursor(player); lastPodcast?.let { savePodcast(player, it) } }
+                if (player.isPlaying) {
+                    memory.saveCursor(player); lastPodcast?.let { savePodcast(player, it) }
+                    if (player.currentPosition > 3_000) skipGuard.reset() // a song genuinely playing clears the run
+                }
             }
         }
         // The curve follows the settings, and for "Auto-Select by Genre" the playing song's genre.
@@ -523,7 +677,7 @@ class PlaybackService : MediaLibraryService() {
         // Pick up where the last session left off, paused, unless something was queued meanwhile.
         scope.launch { ensureRestored(player) }
         val open = bridge.sessionActivityIntent(this)
-        libraryBrowser = LibraryBrowser(this, app.dao)
+        libraryBrowser = LibraryBrowser(this, app.dao, app.youTubeMusic)
         fun <T> future(block: suspend () -> T): ListenableFuture<T> = SettableFuture.create<T>().also { f ->
             scope.launch { runCatching { withContext(Dispatchers.IO) { block() } }.fold({ f.set(it) }, { f.setException(it) }) }
         }
@@ -559,11 +713,19 @@ class PlaybackService : MediaLibraryService() {
                     if (albumId != null) CoverProvider.uriFor(this@PlaybackService, albumId) else rawArt
                 } else rawArt
 
+                // The Wear OS companion can't resolve the private cover URI, so the watch's media card
+                // gets no art. Embed the cover bytes too: media3 turns artworkData into the platform
+                // ALBUM_ART bitmap the watch actually receives. Bytes come from a warm cache (loads happen
+                // off this thread on song change); if not ready yet, start a load for the next read.
+                val artBytes = ArtworkDataCache.bytesFor(rawArt)
+                if (artBytes == null) ArtworkDataCache.preload(this@PlaybackService, scope, rawArt)
+
                 return meta.buildUpon()
                     .setTitle(title)
                     .setArtist(artist)
                     .setAlbumTitle(album)
                     .setArtworkUri(carArt)
+                    .apply { if (artBytes != null) setArtworkData(artBytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
                     .build()
             }
         }
@@ -584,9 +746,11 @@ class PlaybackService : MediaLibraryService() {
                                     if (albumId != null) CoverProvider.uriFor(this@PlaybackService, albumId) else artUri
                                 } else artUri
                                 if (carUri != null) {
-                                    CoverProvider.grant(this@PlaybackService, controller.packageName, listOf(
-                                        item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
-                                    ))
+                                    val granted = item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(carUri).build()).build()
+                                    CoverProvider.grant(this@PlaybackService, controller.packageName, listOf(granted))
+                                    // So the watch's media card can show art for whatever's already playing
+                                    // when it starts bridging, not only after the next song change.
+                                    CoverProvider.grantToWear(this@PlaybackService, listOf(granted))
                                 }
                             }
                         }
@@ -594,10 +758,14 @@ class PlaybackService : MediaLibraryService() {
                     }
                     .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                         .add(CMD_SHUFFLE).add(CMD_REPEAT).add(CMD_SKIP)
-                        // CMD_LOVE writes to the library and HIVE_PLAY_NEXT rewrites the queue. The session is
-                        // exported, so expose these mutating commands only to Hive's own UI — not to any app
-                        // that connects as a controller. Plain transport (shuffle/repeat/skip) stays open.
-                        .apply { if (controller.packageName == this@PlaybackService.packageName) { add(CMD_LOVE); add(HIVE_PLAY_NEXT) } }
+                        // CMD_LOVE is exposed to Hive's own UI, Android Auto, Automotive OS, SystemUI,
+                        // and trusted media controllers so the car/lock-screen heart button works.
+                        // HIVE_PLAY_NEXT rewrites the queue and stays strictly restricted to Hive's own UI.
+                        .apply {
+                            if (SessionCommandPolicy.canLove(session, controller, this@PlaybackService.packageName)) add(CMD_LOVE)
+                            // HIVE_BALANCE (cover-swipe stereo pan) is Hive's own UI only, like the queue commands.
+                            if (SessionCommandPolicy.canMutateQueue(controller.packageName, this@PlaybackService.packageName)) { add(HIVE_PLAY_NEXT); add(HIVE_BALANCE) }
+                        }
                         .build())
                     .build()
 
@@ -605,18 +773,41 @@ class PlaybackService : MediaLibraryService() {
                 CarLog.car(this@PlaybackService, controller.packageName, connected = false)
 
             override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle): ListenableFuture<androidx.media3.session.SessionResult> {
-                // Defence in depth: even though the mutating commands aren't advertised to other apps, re-check
-                // the caller here so a hand-rolled controller can't send CMD_LOVE/HIVE_PLAY_NEXT directly.
-                val ownUi = controller.packageName == this@PlaybackService.packageName
+                // Defence in depth: re-check caller policy on dispatch so untrusted apps cannot invoke mutating commands.
+                val canLove = SessionCommandPolicy.canLove(session, controller, this@PlaybackService.packageName)
+                val ownUi = SessionCommandPolicy.canMutateQueue(controller.packageName, this@PlaybackService.packageName)
                 when (customCommand.customAction) {
-                    CMD_LOVE.customAction -> if (ownUi) toggleLove(player)
+                    CMD_LOVE.customAction -> {
+                        if (!canLove) return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
+                        CarLog.note(this@PlaybackService, controller.packageName, "love toggle")
+                        toggleLove(player)
+                    }
                     // Hive's own skip button: what the player does is reported back, instead of the app
                     // guessing the next song at once (it showed for a moment, then the crossfade's song).
                     CMD_SKIP.customAction -> if (!crossfader.skip()) player.seekToNext()
                     CMD_SHUFFLE.customAction -> player.shuffleModeEnabled = !player.shuffleModeEnabled
-                    HIVE_PLAY_NEXT.customAction -> if (ownUi) placeNext(player, args.getInt("count"), args.getString("first").orEmpty())
+                    HIVE_PLAY_NEXT.customAction -> {
+                        if (!ownUi) return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
+                        placeNext(player, args.getInt("count"), args.getString("first").orEmpty())
+                    }
+                    // A sideways drag on the Now Playing cover pans the audio; 0 recentres on release.
+                    HIVE_BALANCE.customAction -> {
+                        if (!ownUi) return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
+                        BalanceProcessor.balance = args.getFloat("value", 0f)
+                    }
                     CMD_REPEAT.customAction -> player.repeatMode = when (player.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
                 }
+                return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
+            }
+
+            override fun onSetRating(session: MediaSession, controller: MediaSession.ControllerInfo, rating: androidx.media3.common.Rating): ListenableFuture<androidx.media3.session.SessionResult> {
+                if (!SessionCommandPolicy.canLove(session, controller, this@PlaybackService.packageName)) {
+                    return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val target = SessionCommandPolicy.ratingToLoved(rating)
+                    ?: return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_NOT_SUPPORTED))
+                CarLog.note(this@PlaybackService, controller.packageName, "rating love=$target")
+                setLove(player, target)
                 return com.google.common.util.concurrent.Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS))
             }
 
@@ -718,9 +909,21 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { app.dao.loveStates().collect { list -> lovedIds.value = list.filter { it.loved }.mapTo(HashSet()) { it.trackId }; refreshButtons(player) } }
         scope.launch { app.streamLoves.loves.collect { refreshButtons(player) } }
         scope.launch { app.remoteMedia.lovedIds.collect { refreshButtons(player) } }
+        // When the phone UI's accent changes (new cover or theme), push it to the watch so Hive there
+        // wears the identical colour. Debounced: in the cover-art theme the accent animates frame-by-frame
+        // during a cross-fade, and without this each frame would fire a full state+art push and flood the
+        // watch's message channel. Publish once it settles.
+        scope.launch { WearAccentBus.accent.debounce(300).collect { wearPublisher.publishFrom(player) } }
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) refreshButtons(player)
+                if (events.containsAny(
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_TIMELINE_CHANGED,
+                        Player.EVENT_MEDIA_METADATA_CHANGED,
+                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                        Player.EVENT_REPEAT_MODE_CHANGED,
+                    )
+                ) refreshButtons(player)
             }
         })
         refreshButtons(player)
@@ -741,6 +944,7 @@ class PlaybackService : MediaLibraryService() {
 
     private lateinit var libraryBrowser: LibraryBrowser
     private val lovedIds = MutableStateFlow<Set<Long>>(emptySet())
+    private var lastButtonState: Triple<Boolean?, Boolean, Int>? = null
 
     /**
      * The heart, shuffle and repeat buttons beside the transport controls in
@@ -754,24 +958,39 @@ class PlaybackService : MediaLibraryService() {
     private fun heart(player: Player): Boolean? {
         val item = player.currentMediaItem ?: return null
         if (item.mediaId.startsWith(hive.remoteMedia.mediaPrefix)) scope.launch { hive.remoteMedia.load() }
-        return com.local.hive.mobile.data.heartFor(item.mediaId, item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty(),
+        val title = (item.mediaMetadata.title ?: player.mediaMetadata.title)?.toString().orEmpty()
+        val artist = (item.mediaMetadata.artist ?: player.mediaMetadata.artist)?.toString().orEmpty()
+        return com.local.hive.mobile.data.heartFor(item.mediaId, title, artist,
             lovedIds.value, hive.streamLoves.loves.value, hive.remoteMedia.lovedIds.value)
     }
 
-    private fun toggleLove(player: Player) {
+    private fun setLove(player: Player, targetLoved: Boolean) {
         val item = player.currentMediaItem ?: return
-        val loved = heart(player) ?: return
+        if (heart(player) == null) return
         val id = item.mediaId.substringAfterLast('|').toLongOrNull()
-        if (id != null) scope.launch { hive.sync.setLoved(listOf(id), !loved) }
-        else item.mediaMetadata.let { m ->
-            hive.sync.setStreamLoved(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.albumTitle?.toString().orEmpty(),
-                player.duration.coerceAtLeast(0), m.artworkUri?.toString().orEmpty(), item.mediaId, !loved)
+        if (id != null) scope.launch { hive.sync.setLoved(listOf(id), targetLoved) }
+        else {
+            val m = item.mediaMetadata
+            val title = (m.title ?: player.mediaMetadata.title)?.toString().orEmpty()
+            val artist = (m.artist ?: player.mediaMetadata.artist)?.toString().orEmpty()
+            val album = (m.albumTitle ?: player.mediaMetadata.albumTitle)?.toString().orEmpty()
+            val durationMs = player.duration.takeIf { it > 0 } ?: m.durationMs ?: 0L
+            val art = (m.artworkUri ?: player.mediaMetadata.artworkUri)?.toString().orEmpty()
+            hive.sync.setStreamLoved(title, artist, album, durationMs, art, item.mediaId, targetLoved)
         }
+    }
+
+    private fun toggleLove(player: Player) {
+        val loved = heart(player) ?: return
+        setLove(player, !loved)
     }
 
     private fun refreshButtons(player: Player) {
         val session = session ?: return
         val loved = heart(player)
+        val state = Triple(loved, player.shuffleModeEnabled, player.repeatMode)
+        if (state == lastButtonState) return
+        lastButtonState = state
         fun button(icon: Int, name: String, command: androidx.media3.session.SessionCommand) =
             androidx.media3.session.CommandButton.Builder(icon).setDisplayName(name).setSessionCommand(command).setSlots(androidx.media3.session.CommandButton.SLOT_OVERFLOW).build()
         val buttons = listOfNotNull(
@@ -882,7 +1101,12 @@ class PlaybackService : MediaLibraryService() {
             runCatching { (getSystemService(DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)?.unregisterDisplayListener(dl) }
         }
         displayListener = null
+        alarmPlaybackCallback?.let { cb ->
+            runCatching { (getSystemService(AUDIO_SERVICE) as? android.media.AudioManager)?.unregisterAudioPlaybackCallback(cb) }
+        }
+        alarmPlaybackCallback = null
         LockPlayerPolicy.isDreaming = false
+        LockPlayerPolicy.alarmAudioActive = false
         session?.player?.let { memory.saveCursor(it) }
         if (::crossfader.isInitialized) crossfader.close()
         scope.cancel()
@@ -1017,8 +1241,19 @@ val HIVE_SKIP = androidx.media3.session.SessionCommand("hive.skip", android.os.B
 /** Songs just added at the end of the queue to play next (see PlaybackService.placeNext). */
 val HIVE_PLAY_NEXT = androidx.media3.session.SessionCommand("hive.playNext", android.os.Bundle.EMPTY)
 
+/** Stereo balance for the Now Playing cover swipe: a float "value" in [-1, 1] (see PlayerConnection.setBalance). */
+val HIVE_BALANCE = androidx.media3.session.SessionCommand("hive.balance", android.os.Bundle.EMPTY)
+
 /** The playing song's notification channel (no icon badge). */
 const val PLAYBACK_CHANNEL = "hive-playback"
 
 /** Library songs the player has open now, so their files aren't rewritten under it. */
 object OpenSongs { @Volatile var ids: Set<Long> = emptySet() }
+
+/**
+ * Whether the current queue was started from a search (the search bar or Favorites search) and so may
+ * fill out when it runs dry. The mark rides on the queue's first item (see [EXTRA_FROM_SEARCH]); a chosen
+ * album, EP, playlist or single song carries no mark and is left exactly as set.
+ */
+private fun queueFromSearch(player: Player): Boolean =
+    player.mediaItemCount > 0 && player.getMediaItemAt(0).requestMetadata.extras?.getBoolean(EXTRA_FROM_SEARCH, false) == true

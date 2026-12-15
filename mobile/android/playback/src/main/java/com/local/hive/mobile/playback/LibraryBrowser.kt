@@ -7,6 +7,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaConstants
 import com.local.hive.mobile.data.LibraryDao
 import com.local.hive.mobile.data.Track
+import com.local.hive.mobile.data.WantedSong
+import com.local.hive.mobile.data.YouTubeMusicPort
+import com.local.hive.mobile.data.ytmUriFor
 import kotlinx.coroutines.flow.first
 import kotlin.random.Random
 
@@ -19,7 +22,7 @@ import kotlin.random.Random
  * added and Auto DJ mixes grown from the most-played artists. A song is
  * listed as "<list>|<track id>" so choosing it plays the whole list from there.
  */
-class LibraryBrowser(private val context: Context, private val dao: LibraryDao) {
+class LibraryBrowser(private val context: Context, private val dao: LibraryDao, private val youTubeMusic: YouTubeMusicPort) {
     fun root(): MediaItem = folder(ROOT, "Hive")
 
     /** The root's defaults: folders as grids of covers, songs as lists. */
@@ -120,6 +123,8 @@ class LibraryBrowser(private val context: Context, private val dao: LibraryDao) 
                 if (results.isNotEmpty()) {
                     return results.map { it.toMediaItem() } to 0
                 }
+                // Not on the phone: stream it from YouTube Music (Hive always streams audio from YouTube).
+                streamFallback(query.orEmpty(), extras)?.let { return listOf(it) to 0 }
             }
         }
         if (items.size == 1 && '|' in items[0].mediaId) {
@@ -142,18 +147,35 @@ class LibraryBrowser(private val context: Context, private val dao: LibraryDao) 
     /** What to play for a spoken request (see [VoiceSearch]); [extras] may name the artist, album, song or genre. */
     suspend fun voice(query: String, extras: Bundle?): List<Track> {
         val loved = runCatching { dao.loveStates().first().filter { it.loved }.mapTo(HashSet()) { it.trackId } }.getOrDefault(emptySet())
-        return VoiceSearch.pick(
-            tracks = dao.allTracks(),
-            query = query,
-            hint = VoiceSearch.Hint(
-                artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST) ?: extras?.getString("artist").orEmpty(),
-                album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM) ?: extras?.getString("album").orEmpty(),
-                title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE) ?: extras?.getString("title").orEmpty(),
-                genre = extras?.getString("android.intent.extra.genre") ?: extras?.getString("genre").orEmpty(),
-            ),
-            favorites = loved,
-        )
+        return VoiceSearch.pick(tracks = dao.allTracks(), query = query, hint = hintFrom(extras), favorites = loved)
     }
+
+    /** What the assistant said the spoken words name, from the intent's extras. */
+    private fun hintFrom(extras: Bundle?) = VoiceSearch.Hint(
+        artist = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST) ?: extras?.getString("artist").orEmpty(),
+        album = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM) ?: extras?.getString("album").orEmpty(),
+        title = extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_TITLE) ?: extras?.getString("title").orEmpty(),
+        genre = extras?.getString("android.intent.extra.genre") ?: extras?.getString("genre").orEmpty(),
+    )
+
+    /**
+     * A spoken/typed request the library didn't have, as a YouTube Music item to stream, or null
+     * (YouTube Music off, or the words name nothing specific). Used by both voice entry points — the
+     * media session ("Hey Google, play …" / Android Auto) and the app launched by a search intent.
+     */
+    fun streamFallback(query: String, extras: Bundle?): MediaItem? {
+        if (!youTubeMusic.enabled.value) return null
+        return VoiceSearch.streamFallback(query, hintFrom(extras))?.let { ytmItem(it) }
+    }
+
+    private fun ytmItem(song: WantedSong): MediaItem = MediaItem.Builder()
+        .setMediaId(song.key)
+        .setUri(ytmUriFor(song))
+        .setMediaMetadata(
+            MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist.ifBlank { null })
+                .setIsPlayable(true).setIsBrowsable(false).build(),
+        )
+        .build()
 
     /** Songs matching a voice or typed search. */
     suspend fun search(query: String): List<MediaItem> {

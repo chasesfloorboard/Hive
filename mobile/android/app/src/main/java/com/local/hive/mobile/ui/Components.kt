@@ -25,6 +25,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -70,7 +75,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.gestures.scrollBy
@@ -424,6 +431,9 @@ fun CoverCard(
     modifier: Modifier,
     fallback: ImageVector = Icons.Rounded.LibraryMusic,
     artModifier: Modifier = Modifier,
+    /** The art's shape (width / height). 1f is a square cover; a ripped service card (e.g. Apple's
+     *  "Essentials") keeps its own wider/taller shape instead of being forced into a square. */
+    aspect: Float = 1f,
     picked: Boolean = false,
     /** A "perfect" album (every track loved): shows the loved-album badge in the corner. */
     perfect: Boolean = false,
@@ -436,7 +446,7 @@ fun CoverCard(
     val c = Hive.colors
     Column(modifier.pressable(onClick = onClick, onLongClick = onLongClick)) {
         Box {
-            Artwork(art, artModifier.fillMaxWidth().aspectRatio(1f), HiveShape.art, fallback, elevation = 14.dp)
+            Artwork(art, artModifier.fillMaxWidth().aspectRatio(if (aspect.isFinite() && aspect > 0f) aspect else 1f), HiveShape.art, fallback, elevation = 14.dp)
             if (perfect && !picked) PerfectBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
             if (picked) {
                 Box(Modifier.matchParentSize().clip(HiveShape.art).background(c.accentSoft.copy(alpha = 0.32f)))
@@ -448,6 +458,148 @@ fun CoverCard(
         }
         Text(title, style = HiveText.cardTitle, color = c.text, maxLines = 2, minLines = minTitleLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
         if (subtitle.isNotBlank()) Text(subtitle, style = HiveText.cardSub, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * A shelf is "wide" when most of its cards' art is landscape (Apple's editorial banners and chart art),
+ * rather than the square covers of albums and playlists. Pure, so the choice is unit-tested.
+ */
+fun shelfIsWide(cards: List<ServiceCard>): Boolean =
+    cards.isNotEmpty() && cards.count { it.aspect.isFinite() && it.aspect > 1.2f } * 2 >= cards.size
+
+/** A proper square cover, not a wide editorial/chart banner — same 1.2 cutoff as [shelfIsWide]. The
+ *  "Popular playlists" home row keeps only these, so its tiles stay uniform (a wide chart's art would
+ *  otherwise be cropped mid-title into a square). */
+fun isSquareCover(aspect: Float): Boolean = !(aspect.isFinite() && aspect > 1.2f)
+
+/** How many square tiles a wide shelf shows across the bar's width (the user's "4 squares in the spot of
+ *  one bar"). */
+const val WIDE_TILES_PER_ROW = 4
+
+/** How long each Featured hero banner stays up before the carousel advances to the next. */
+const val HERO_ROTATE_MS = 5_000L
+
+/** The next banner the Featured hero auto-advances to, wrapping back to the first after the last. Pure, so
+ *  the loop-around is unit-tested. */
+fun nextBanner(current: Int, count: Int): Int = if (count <= 1) current else (current + 1) % count
+
+/** The three ways a shelf lays out. Pure, so [shelfLayout] is unit-tested. */
+enum class ShelfLayout {
+    /** The Featured hero: one wide banner at a time, swiped. Only the single hero shelf gets this. */
+    HERO_BANNER,
+    /** Wide chart/editorial art that ISN'T the hero: its art centre-cropped into square tiles, [WIDE_TILES_PER_ROW]
+     *  across — so a whole row of charts is browsable at once, not one big bar you swipe. */
+    WIDE_TILES,
+    /** Albums and playlists: their own square covers scroll as a row of tiles. */
+    COVER_TILES,
+}
+
+/**
+ * Which layout a shelf uses. The full-width swipe banner is reserved for the one [hero] shelf (Apple's
+ * "Featured" flowcase); every other wide shelf (charts, editorial rows) becomes a row of square tiles
+ * instead of a bar you page through one card at a time.
+ */
+fun shelfLayout(cards: List<ServiceCard>, hero: Boolean): ShelfLayout = when {
+    hero && shelfIsWide(cards) -> ShelfLayout.HERO_BANNER
+    shelfIsWide(cards) -> ShelfLayout.WIDE_TILES
+    else -> ShelfLayout.COVER_TILES
+}
+
+/**
+ * A row of service cards. The Featured [hero] shelf fills the whole bar one banner at a time, swiped from
+ * one to the next — the way Apple Music shows its hero. Every other shelf is a scrolling row of square
+ * tiles: albums and playlists keep their own square covers; wide chart/editorial art is centre-cropped
+ * into squares, [WIDE_TILES_PER_ROW] across the bar.
+ */
+@Composable
+fun CoverShelf(
+    cards: List<ServiceCard>,
+    modifier: Modifier = Modifier,
+    cardWidth: Dp = 150.dp,
+    edgePadding: Dp = 16.dp,
+    minTitleLines: Int = 1,
+    hero: Boolean = false,
+    fallback: ImageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+    onOpen: (ServiceCard) -> Unit,
+) {
+    if (cards.isEmpty()) return
+    when (shelfLayout(cards, hero)) {
+        ShelfLayout.HERO_BANNER -> {
+            val pager = rememberPagerState(pageCount = { cards.size })
+            // The carousel advances itself every HERO_ROTATE_MS, looping back to the first after the last —
+            // but it waits out any swipe in progress so it never fights the reader's own finger.
+            if (cards.size > 1) LaunchedEffect(pager, cards.size) {
+                while (true) {
+                    delay(HERO_ROTATE_MS)
+                    if (!pager.isScrollInProgress) pager.animateScrollToPage(nextBanner(pager.currentPage, cards.size))
+                }
+            }
+            // One banner at a time, nothing of the next one showing — clean, like Apple Music's desktop hero
+            // shelves. The page spacing equals the side margin so the neighbour sits exactly off-screen
+            // (peek = contentPadding − pageSpacing = 0); it only slides in as you swipe.
+            Column(modifier.fillMaxWidth()) {
+                HorizontalPager(
+                    state = pager,
+                    contentPadding = PaddingValues(horizontal = edgePadding),
+                    pageSpacing = edgePadding,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { i ->
+                    val card = cards[i]
+                    CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.fillMaxWidth(), fallback, aspect = card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+                }
+                // A handful of banners get page dots; a long chart row (10, 20…) leans on the peek instead of a
+                // centred "1 / 20" counter, which read as misaligned under the left-aligned caption.
+                if (cards.size in 2..8) PageDots(pager.currentPage, cards.size, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp))
+            }
+        }
+        ShelfLayout.WIDE_TILES -> {
+            // Wide art, cropped to squares, WIDE_TILES_PER_ROW across the bar — a row of browsable tiles in
+            // the space one banner used to fill. The tile width is derived from the bar's real width so the
+            // count holds on any screen.
+            val gap = 14.dp
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+                val tile = (maxWidth - edgePadding * 2 - gap * (WIDE_TILES_PER_ROW - 1)) / WIDE_TILES_PER_ROW
+                CoverTileRow(cards, tile, edgePadding, gap, minTitleLines, fallback, squareCrop = true, onOpen = onOpen)
+            }
+        }
+        ShelfLayout.COVER_TILES ->
+            CoverTileRow(cards, cardWidth, edgePadding, 14.dp, minTitleLines, fallback, squareCrop = false, modifier = modifier, onOpen = onOpen)
+    }
+}
+
+/** The scrolling tile row shared by [ShelfLayout.WIDE_TILES] and [ShelfLayout.COVER_TILES]. When [squareCrop]
+ *  the art is forced to a square (wide chart art centre-cropped); otherwise each cover keeps its own shape. */
+@Composable
+private fun CoverTileRow(
+    cards: List<ServiceCard>,
+    cardWidth: Dp,
+    edgePadding: Dp,
+    gap: Dp,
+    minTitleLines: Int,
+    fallback: ImageVector,
+    squareCrop: Boolean,
+    modifier: Modifier = Modifier,
+    onOpen: (ServiceCard) -> Unit,
+) {
+    LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(gap)) {
+        items(cards, key = { it.url }) { card ->
+            CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(cardWidth), fallback, aspect = if (squareCrop) 1f else card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
+        }
+    }
+}
+
+/** Which banner of a wide [CoverShelf] is showing, as a small row of dots (only for a handful of banners;
+ *  a long chart row shows none and leans on the peeking neighbour instead). */
+@Composable
+private fun PageDots(current: Int, count: Int, modifier: Modifier = Modifier) {
+    val c = Hive.colors
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(count) { i ->
+            val on = i == current
+            Box(Modifier.size(if (on) 7.dp else 6.dp).clip(CircleShape).background(if (on) c.accent else c.textDim.copy(alpha = 0.35f)))
+        }
     }
 }
 
@@ -479,7 +631,7 @@ val Track.isYouTubeDownload: Boolean get() = folder.trim('/').equals("Music/Hive
 // (mobile) / its Clean no-op, so Soulseek is absent from the Play build.
 
 /** A small cover card for a service's playlist/album in the Browse tab (shared by both editions). */
-data class ServiceCard(val name: String, val subtitle: String, val artwork: String, val url: String)
+data class ServiceCard(val name: String, val subtitle: String, val artwork: String, val url: String, val aspect: Float = 1f)
 
 /** A–Z index for long lists: touch or drag along it to jump. */
 @Composable

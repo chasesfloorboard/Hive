@@ -111,7 +111,9 @@ import androidx.compose.ui.layout.layout
 @Composable
 internal fun NamedTab(source: kotlinx.coroutines.flow.StateFlow<List<NamedCount>>, icon: ImageVector, empty: String, bottom: Dp, open: (String) -> Unit) {
     val items by source.collectAsStateWithLifecycle()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    RestoreScroll(list, itemCount = items.size)
+    LazyColumn(Modifier.fillMaxSize().hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
         item { ListHeader(emptyList<Unit>(), null, { "" }, {}, countOf(items.size, if (icon == Icons.Rounded.Folder) "folder" else "genre")) }
         if (items.isEmpty()) item { EmptyState(empty, "") }
         items(items, key = { it.name }) { g ->

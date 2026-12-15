@@ -52,13 +52,29 @@ class CoverProvider : ContentProvider() {
         fun uriFor(context: Context, albumId: Long): Uri = Uri.parse("content://${context.packageName}.covers/album/$albumId")
         fun songUriFor(context: Context, songId: Long): Uri = Uri.parse("content://${context.packageName}.covers/song/$songId")
 
-        /** Lets [packageName] (the car) read the covers among [items]. */
+        /**
+         * The Wear OS / Pixel Watch companion apps. The watch's own media card can't read a phone-private
+         * cover URI; the companion (running on the phone) resolves it and bridges the bitmap to the watch,
+         * so it needs the same read grant the car gets — otherwise the card shows the song but no art.
+         */
+        val WEAR_COMPANIONS = listOf(
+            "com.google.android.apps.wear.companion",
+            "com.google.android.wearable.app",
+            "com.google.android.apps.wearables.maestro.companion",
+        )
+
+        /** Lets [packageName] (the car, or the watch companion) read the covers among [items]. */
         fun grant(context: Context, packageName: String, items: List<androidx.media3.common.MediaItem>) {
             val prefix = "content://${context.packageName}.covers/"
             for (item in items) {
                 val art = item.mediaMetadata.artworkUri ?: continue
                 if (art.toString().startsWith(prefix)) runCatching { context.grantUriPermission(packageName, art, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             }
+        }
+
+        /** Grants the covers among [items] to every Wear companion, so the watch's media card can show art. */
+        fun grantToWear(context: Context, items: List<androidx.media3.common.MediaItem>) {
+            for (pkg in WEAR_COMPANIONS) grant(context, pkg, items)
         }
     }
 }

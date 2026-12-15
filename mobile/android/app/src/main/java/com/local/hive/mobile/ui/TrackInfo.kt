@@ -1,6 +1,5 @@
 package com.local.hive.mobile.ui
 
-import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.text.format.DateUtils
@@ -87,6 +86,7 @@ private suspend fun readFormat(context: android.content.Context, track: Track): 
 fun TrackInfoSheet(vm: MainViewModel, track: Track, onDismiss: () -> Unit, onOpenAlbum: (Track) -> Unit) {
     val c = Hive.colors
     val context = LocalContext.current
+    val shareSong = LocalShareSong.current
     val loved by vm.lovedIds.collectAsStateWithLifecycle()
     val format by produceState<AudioFormat?>(null, track.id) { value = readFormat(context, track) }
     val stats by produceState<PlayStats?>(null, track.id) { value = vm.playStats(track.id) }
@@ -133,10 +133,7 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track, onDismiss: () -> Unit, onOpe
                 val editor = LocalEditor.current
                 InfoAction("Auto-tag", Icons.Rounded.AutoFixHigh) { onDismiss(); editor.autoTag(listOf(track)) }
                 InfoAction("Edit tags", Icons.Rounded.Edit) { onDismiss(); editor.editTags(listOf(track)) }
-                InfoAction("Share", Icons.Rounded.Share) {
-                    val send = Intent(Intent.ACTION_SEND).setType("audio/*").putExtra(Intent.EXTRA_STREAM, track.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    runCatching { context.startActivity(Intent.createChooser(send, track.title)) }
-                }
+                InfoAction("Share", Icons.Rounded.Share) { onDismiss(); shareSong(track) }
             }
             InfoGroup("Song") {
                 InfoRow("Album", track.album)

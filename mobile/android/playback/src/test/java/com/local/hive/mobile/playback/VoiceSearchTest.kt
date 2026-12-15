@@ -2,6 +2,7 @@ package com.local.hive.mobile.playback
 
 import com.local.hive.mobile.data.Track
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -91,6 +92,25 @@ class VoiceSearchTest {
     @Test fun plainMusicShufflesEverythingAndNothingFoundIsEmpty() {
         assertEquals(lib.size, VoiceSearch.pick(lib, "play some music").size)
         assertTrue(VoiceSearch.pick(lib, "nonexistent band").isEmpty())
+    }
+
+    @Test fun aSongNotInTheLibraryBecomesAYouTubeMusicStream() {
+        // "Hit 'Em Up 2Pac" isn't in the mini library, so the library pick finds nothing...
+        assertTrue(VoiceSearch.pick(lib, "play Hit 'Em Up 2Pac").isEmpty())
+        // ...and it falls back to a song to stream from YouTube Music, named from the spoken words.
+        assertEquals("Hit 'Em Up 2Pac", VoiceSearch.streamFallback("play Hit 'Em Up 2Pac")!!.title)
+        // The assistant's own title/artist hints win when it supplies them.
+        val hinted = VoiceSearch.streamFallback("play hit em up", VoiceSearch.Hint(artist = "2Pac", title = "Hit 'Em Up"))!!
+        assertEquals("Hit 'Em Up", hinted.title)
+        assertEquals("2Pac", hinted.artist)
+        // "<song> by <artist>" is split into the two.
+        val split = VoiceSearch.streamFallback("ms jackson by outkast")!!
+        assertEquals("ms jackson", split.title)
+        assertEquals("outkast", split.artist)
+        // The key is stable for the same words (so its matched YouTube link caches).
+        assertEquals(VoiceSearch.streamFallback("ms jackson by outkast")!!.key, split.key)
+        // Blank words name nothing to stream.
+        assertNull(VoiceSearch.streamFallback("   "))
     }
 
     @Test fun anAlbumByAnArtistWithDotsPlaysHoweverItIsSpelled() {

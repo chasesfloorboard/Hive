@@ -51,7 +51,14 @@ fun lyricsSearchTitle(title: String): String {
 fun lyricsNormalize(value: String) = Normalizer.normalize(value.lowercase(), Normalizer.Form.NFKD)
     .replace(Regex("""\p{M}+"""), "").replace(Regex("""[^a-z0-9]+"""), " ").trim()
 
-private fun String.clean() = removePrefix("﻿").trim()
+// Some crowd-sourced LRCLIB entries have their apostrophes mangled to "? " at upload
+// ("I? m", "don? t", "I? ll"): the original ’ was lost to a charset that could not
+// hold it. Repair the common contraction forms; a genuine "? " is followed by a new
+// word or sentence, never a lone contraction suffix, so real questions are untouched.
+private val lrcApostrophe = Regex("""(\p{L})\?\s(m|re|ve|ll|d|s|t)\b""", RegexOption.IGNORE_CASE)
+private fun String.clean() = removePrefix("\uFEFF")
+    .replace(lrcApostrophe) { m -> "${m.groupValues[1]}'${m.groupValues[2]}" }
+    .trim()
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
 /**

@@ -28,6 +28,25 @@ class TrackMatcherTest {
         assertTrue(index.match("Music", "underscores", "", 180_000) != null)
     }
 
+    @Test fun strictAlbumNeverPairsAcrossADifferentRelease() {
+        // The bug: downloading "King of the Mischievous South" paired its tracks to the loved+rated
+        // "...Vol. 2" copies (same title, artist and length), so Vol. 2's loves/ratings bled across.
+        val vol2 = TrackMatcher.Candidate("vol2", "COLE PIMP", "Denzel Curry", "Denzel Curry", 200_000, "King Of The Mischievous South Vol. 2")
+        val index = TrackMatcher.Index(listOf(vol2))
+        // Lenient (default) still matches across albums — history mapping and streamed lookups rely on it.
+        assertEquals("vol2", index.match("COLE PIMP", "Denzel Curry", "", 200_000, "KING OF THE MISCHIEVOUS SOUTH")?.key)
+        // Sync pairing is release-scoped: a KNOWN-different album never pairs.
+        assertNull(index.match("COLE PIMP", "Denzel Curry", "", 200_000, "KING OF THE MISCHIEVOUS SOUTH", strictAlbum = true))
+        assertTrue(index.matches("COLE PIMP", "Denzel Curry", "", 200_000, "KING OF THE MISCHIEVOUS SOUTH", strictAlbum = true).isEmpty())
+        // The same release still pairs (case/punctuation/diacritics folded).
+        assertEquals("vol2", index.match("COLE PIMP", "Denzel Curry", "", 200_000, "king of the mischievous south vol 2", strictAlbum = true)?.key)
+        // A blank album on either side can't be proven different, so it still pairs (untagged files sync).
+        assertEquals("vol2", index.match("COLE PIMP", "Denzel Curry", "", 200_000, "", strictAlbum = true)?.key)
+        assertTrue(TrackMatcher.differentAlbum("OK Computer", "OK NOT OK"))
+        assertTrue(!TrackMatcher.differentAlbum("OK Computer", ""))
+        assertTrue(!TrackMatcher.differentAlbum("OK Computer", "ok computer"))
+    }
+
     @Test fun matchesAcrossFeatCreditsAndPunctuation() {
         val index = TrackMatcher.Index(listOf(c("pc1", "Together (feat. Nikki Nair, Jessy Lanza & Prentiss)", "The Avalanches")))
         assertEquals("pc1", index.match("Together", "The Avalanches", "", 201_000)?.key)
@@ -118,8 +137,22 @@ class TrackMatcherTest {
         assertTrue(hasCleanKeywords("All Eyes on Me (Clean Version)"))
         assertTrue(hasCleanKeywords("All Eyes on Me (Radio Edit)"))
         assertTrue(hasCleanKeywords("All Eyes on Me [Censored]"))
+        // The iTunes/Qobuz label that used to slip through (a clean copy downloaded in its place).
+        assertTrue(hasCleanKeywords("Wheatus - Teenage Dirtbag (Clean Album Version)"))
+        assertTrue(hasCleanKeywords("Teenage Dirtbag (clean album version)"))
+        assertTrue(hasCleanKeywords("Teenage Dirtbag (Radio Version)"))
         assertTrue(!hasCleanKeywords("All Eyes on Me"))
         assertTrue(!hasCleanKeywords("Clean Bandit"))
+        assertTrue(!hasCleanKeywords("Teenage Dirtbag"))
+
+        // The explicit cut, so the picker can prefer it. The (Album Version) tag alone is not explicit.
+        assertTrue(hasExplicitKeywords("Teenage Dirtbag (Explicit)"))
+        assertTrue(hasExplicitKeywords("Teenage Dirtbag (Explicit Album Version)"))
+        assertTrue(hasExplicitKeywords("03 - Teenage Dirtbag [E]"))
+        assertTrue(hasExplicitKeywords("Wheatus - Teenage Dirtbag - Explicit Content"))
+        assertTrue(!hasExplicitKeywords("Teenage Dirtbag"))
+        assertTrue(!hasExplicitKeywords("Teenage Dirtbag (Album Version)"))
+        assertTrue(!hasExplicitKeywords("Teenage Dirtbag (Clean Album Version)"))
 
         // When standard/explicit is wanted, clean candidate is a mismatch
         assertTrue(isCleanMismatch("All Eyes on Me", "All Eyes on Me (Clean)"))

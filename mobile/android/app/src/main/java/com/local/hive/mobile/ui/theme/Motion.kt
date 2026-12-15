@@ -33,14 +33,6 @@ object Motion {
     const val SWAP_MS = 250
 
     /**
-     * A cover/accent recolour: short, and the SAME for every tinted surface, so
-     * the whole app lands the new colour together in one quick wash instead of
-     * each element fading at its own speed (which read as a slow, staggered
-     * recolour). Used by [animateUiColorAsState] when only the accent changes.
-     */
-    const val RECOLOR_MS = 150
-
-    /**
      * How long the player takes to settle after a drag, as Samsung Music's
      * SlideGestureController computes it: 350 ms, shortened by flick speed
      * (clamped to 5,000–15,000 px/s) and never under 50 ms.
@@ -57,7 +49,5 @@ object Motion {
     fun <T> back() = tween<T>(BACK_MS, easing = Back)
     fun <T> underFade() = tween<T>(UNDER_FADE_MS, easing = LinearEasing)
     fun <T> swap() = tween<T>(SWAP_MS, easing = SineInOut33)
-    /** The one shared spec every colour uses for an accent/cover recolour. */
-    fun <T> recolor() = tween<T>(RECOLOR_MS, easing = SineInOut33)
     fun <T> move(ms: Int = 350) = tween<T>(ms, easing = SineInOut80)
 }

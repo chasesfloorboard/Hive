@@ -52,6 +52,26 @@ class LockPlayerPolicyTest {
     }
 
     @Test
+    fun aDeliberateAppCoverIsDistinguishedFromSystemUisBriefWakeTransitionCover() {
+        // SystemUI's own wake-transition cover lands within the re-assert window (measured ~28-125 ms on
+        // device): that is NOT a foreground-app cover, so it may still be re-asserted.
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = false, elapsedSinceOpenMs = 66L))
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = false, elapsedSinceOpenMs = LockPlayerPolicy.REASSERT_WINDOW_MS))
+        assertTrue(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 66L, reassertAttempts = 0))
+
+        // The user opening the camera (double-press power) or tapping a notification comes only after the
+        // player has been visible a while (681 ms in the real bug report): that IS a foreground-app cover,
+        // dismissed like Back/Home and never re-asserted.
+        assertTrue(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = false, elapsedSinceOpenMs = 681L))
+        assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 681L, reassertAttempts = 0))
+
+        // Only while locked, with the screen awake, and not already leaving.
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = false, displayAwake = true, leaving = false, elapsedSinceOpenMs = 681L))
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = false, leaving = false, elapsedSinceOpenMs = 681L))
+        assertFalse(LockPlayerPolicy.isForegroundAppCover(isLocked = true, displayAwake = true, leaving = true, elapsedSinceOpenMs = 681L))
+    }
+
+    @Test
     fun reassertRefusedWhenDisplayOffUnlockedDismissedInCallOrPastWindow() {
         assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = true, displayOn = false, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
         assertFalse(LockPlayerPolicy.shouldReassertOnStop(isLocked = false, displayOn = true, leaving = false, sentAway = false, inCall = false, elapsedSinceOpenMs = 100L, reassertAttempts = 0))
@@ -84,5 +104,78 @@ class LockPlayerPolicyTest {
         // Keyguard locking right after DREAMING_STOPPED (awake & not dreaming) MUST raise the player.
         assertTrue(LockPlayerPolicy.shouldShowOnKeyguardLocked(wantsLockPlayer = true, displayOn = true, dreaming = false))
         assertFalse(LockPlayerPolicy.shouldShowOnKeyguardLocked(wantsLockPlayer = false, displayOn = true, dreaming = false))
+    }
+
+    @Test
+    fun activeAlarmBlocksReassertAndDetectsAudioBroadcastAndScheduledTriggerWindows() {
+        val alarmAt = 1_000_000L
+        // Hours before alarm: not active.
+        assertFalse(LockPlayerPolicy.isAlarmActive(false, false, alarmAt, 0L, nowMs = alarmAt - 600_000L))
+        // Pre-wake window (e.g. sunrise screen 2s before alarm): active.
+        assertTrue(LockPlayerPolicy.isAlarmActive(false, false, alarmAt, 0L, nowMs = alarmAt - 2_000L))
+        // Alarm audio playing even outside any scheduled window (e.g. timer or long-ringing alarm): active.
+        assertTrue(LockPlayerPolicy.isAlarmActive(true, false, 0L, 0L, nowMs = alarmAt + 500_000L))
+        // Clock broadcast alert active (e.g. vibrate-only alarm): active.
+        assertTrue(LockPlayerPolicy.isAlarmActive(false, true, 0L, 0L, nowMs = alarmAt + 500_000L))
+
+        // Re-assert onStop MUST be refused when an alarm is active.
+        assertFalse(
+            LockPlayerPolicy.shouldReassertOnStop(
+                isLocked = true,
+                displayOn = true,
+                leaving = false,
+                sentAway = false,
+                inCall = false,
+                elapsedSinceOpenMs = 150L,
+                reassertAttempts = 0,
+                alarmActive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun scheduledAlarmRolloverRetainsFiredWindowWhileEarlyCancelDoesNot() {
+        LockPlayerPolicy.scheduledAlarmTriggerAtMs = 0L
+        LockPlayerPolicy.recentlyFiredAlarmAtMs = 0L
+        LockPlayerPolicy.alarmAlertBroadcastActive = false
+
+        val morningAlarm = 2_000_000L
+        val tomorrowAlarm = morningAlarm + 86_400_000L
+
+        // Alarm scheduled for morning.
+        LockPlayerPolicy.updateScheduledAlarm(morningAlarm, nowMs = morningAlarm - 3_600_000L)
+        assertEquals(morningAlarm, LockPlayerPolicy.scheduledAlarmTriggerAtMs)
+        assertEquals(0L, LockPlayerPolicy.recentlyFiredAlarmAtMs)
+
+        // Cancelling the alarm 5 minutes early should NOT arm the fired window.
+        LockPlayerPolicy.updateScheduledAlarm(0L, nowMs = morningAlarm - 300_000L)
+        assertEquals(0L, LockPlayerPolicy.recentlyFiredAlarmAtMs)
+
+        // Re-schedule morning alarm, then let AlarmManager roll it over to tomorrow right as it fires.
+        LockPlayerPolicy.updateScheduledAlarm(morningAlarm, nowMs = morningAlarm - 60_000L)
+        LockPlayerPolicy.updateScheduledAlarm(tomorrowAlarm, nowMs = morningAlarm + 50L)
+        assertEquals(tomorrowAlarm, LockPlayerPolicy.scheduledAlarmTriggerAtMs)
+        assertEquals(morningAlarm, LockPlayerPolicy.recentlyFiredAlarmAtMs)
+        assertTrue(
+            LockPlayerPolicy.isAlarmActive(
+                alarmAudioActive = false,
+                alarmAlertBroadcastActive = false,
+                scheduledAlarmTriggerAtMs = LockPlayerPolicy.scheduledAlarmTriggerAtMs,
+                recentlyFiredAlarmAtMs = LockPlayerPolicy.recentlyFiredAlarmAtMs,
+                nowMs = morningAlarm + 5_000L,
+            ),
+        )
+
+        // Dismiss/unlock clears the transient fired window.
+        LockPlayerPolicy.clearFiredAlarmWindow()
+        assertFalse(
+            LockPlayerPolicy.isAlarmActive(
+                alarmAudioActive = false,
+                alarmAlertBroadcastActive = false,
+                scheduledAlarmTriggerAtMs = LockPlayerPolicy.scheduledAlarmTriggerAtMs,
+                recentlyFiredAlarmAtMs = LockPlayerPolicy.recentlyFiredAlarmAtMs,
+                nowMs = morningAlarm + 5_000L,
+            ),
+        )
     }
 }

@@ -1,0 +1,191 @@
+package com.local.hive.mobile.playback
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.Asset
+import com.google.android.gms.wearable.PutDataMapRequest
+import com.google.android.gms.wearable.Wearable
+import com.local.hive.mobile.wearlink.WearLink
+import com.local.hive.mobile.wearlink.WearSong
+import com.local.hive.mobile.wearlink.WearState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Publishes what Hive is playing on the phone — the current song, its cover art, and the queue after it —
+ * to the Wearable Data Layer, so Hive on the watch renders a real now-playing screen (art, progress, queue)
+ * in step, instead of relying on Wear OS's generic media mirror. The DataItem persists, so a watch opening
+ * later reads the last state even if the phone app isn't foreground. [PlaybackService] drives this on every
+ * meaningful playback change.
+ */
+class WearPublisher(context: Context) {
+    private val app = context.applicationContext
+    private val dataClient = Wearable.getDataClient(app)
+    private val messageClient = Wearable.getMessageClient(app)
+    private val nodeClient = Wearable.getNodeClient(app)
+    // Art I/O (decode, downscale, content-resolver reads) stays off the player's main thread.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Two one-slot caches so a play/pause or position change doesn't reload+recompress the same cover, and
+    // so the prefetched next cover becomes the current one on a forward skip without re-decoding.
+    @Volatile private var artKey: String? = null
+    @Volatile private var artBytes: ByteArray? = null
+    @Volatile private var nextKey: String? = null
+    @Volatile private var nextBytes: ByteArray? = null
+
+    /** Reads the player on the caller's (main) thread, then publishes with art off-thread. */
+    fun publishFrom(player: Player) {
+        val state = stateOf(player)
+        val item = player.currentMediaItem
+        val key = item?.mediaId
+        val artData = item?.mediaMetadata?.artworkData
+        val artUri = item?.mediaMetadata?.artworkUri
+        // Prefetch the next song's cover so the watch can show it the instant the user skips.
+        val nextIndex = state.upNext.firstOrNull()?.index ?: -1
+        val nextItem = if (nextIndex in 0 until player.mediaItemCount) player.getMediaItemAt(nextIndex) else null
+        val nextItemKey = nextItem?.mediaId
+        val nextItemData = nextItem?.mediaMetadata?.artworkData
+        val nextItemUri = nextItem?.mediaMetadata?.artworkUri
+        scope.launch {
+            val art = if (state.hasSong) artFor(key, artData, artUri) else null
+            val nextArt = if (nextItem != null) nextArtFor(nextItemKey, nextItemData, nextItemUri) else null
+            pushMessage(state, art, nextArt) // fast path: the open watch app updates near-instantly
+            publish(state, art)              // DataItem: the Tile, and a watch that opens cold
+        }
+    }
+
+    /** Low-latency push of state + current + next cover to the open watch app; the DataItem is the fallback. */
+    private fun pushMessage(state: WearState, art: ByteArray?, nextArt: ByteArray?) {
+        // Message payloads are capped (~100 KB). Drop the prefetched next cover first, then the current one,
+        // to stay under the limit — the DataItem still carries the current cover for this song.
+        var payload = WearLink.pack(state, art, nextArt)
+        if (payload.size > 95_000) payload = WearLink.pack(state, art, null)
+        if (payload.size > 95_000) payload = WearLink.pack(state, null, null)
+        val nodes = runCatching { Tasks.await(nodeClient.connectedNodes) }.getOrNull() ?: return
+        for (node in nodes) runCatching { messageClient.sendMessage(node.id, WearLink.PUSH_PATH, payload) }
+    }
+
+    private fun publish(state: WearState, art: ByteArray?) {
+        val request = PutDataMapRequest.create(WearLink.STATE_PATH)
+        request.dataMap.putString(WearLink.STATE_KEY, WearLink.encode(state))
+        if (art != null) request.dataMap.putAsset(WearLink.ART_KEY, Asset.createFromBytes(art))
+        // Never let a Data Layer hiccup touch playback.
+        runCatching { dataClient.putDataItem(request.asPutDataRequest().setUrgent()) }
+    }
+
+    /** Cover art for the current song as a small JPEG, cached by media id; null if the song has none. */
+    private fun artFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
+        if (key != null && key == artKey) return artBytes
+        // Forward skip: the song we just played as "next" is now current — reuse it, no re-decode.
+        if (key != null && key == nextKey) { artKey = key; artBytes = nextBytes; return nextBytes }
+        val scaled = decodeArt(artData, artUri)
+        artKey = key
+        artBytes = scaled
+        return scaled
+    }
+
+    /** Cover art for the upcoming song, cached in its own slot; reuses the current slot if they coincide. */
+    private fun nextArtFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
+        if (key != null && key == nextKey) return nextBytes
+        if (key != null && key == artKey) { nextKey = key; nextBytes = artBytes; return artBytes }
+        val scaled = decodeArt(artData, artUri)
+        nextKey = key
+        nextBytes = scaled
+        return scaled
+    }
+
+    /** Reads the raw cover (from bytes or a content URI) and shrinks it to a small JPEG; null if none. */
+    private fun decodeArt(artData: ByteArray?, artUri: Uri?): ByteArray? {
+        val raw = artData ?: artUri?.let {
+            runCatching { app.contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull()
+        }
+        return raw?.let { downscale(it) }
+    }
+
+    /**
+     * Decodes, shrinks to [ART_MAX] px on the long edge (the watch panel is 480 px and the cover fills it),
+     * and JPEG-encodes at the highest quality whose bytes still fit [ART_BYTE_BUDGET] — so a full-resolution
+     * cover rides the size-capped push at the best fidelity that fits, and is never dropped for being a few
+     * KB over. At 480 px even a busy cover clears the budget well before the bottom of the quality ladder.
+     */
+    private fun downscale(bytes: ByteArray): ByteArray? {
+        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null
+        val scale = min(1f, ART_MAX.toFloat() / max(bmp.width, bmp.height))
+        val out = if (scale < 1f) {
+            Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+        } else {
+            bmp
+        }
+        // Encode once per tried quality, reusing the bytes of whichever quality we settle on.
+        val encoded = HashMap<Int, ByteArray>()
+        fun encode(quality: Int): ByteArray = encoded.getOrPut(quality) {
+            ByteArrayOutputStream().use { baos -> out.compress(Bitmap.CompressFormat.JPEG, quality, baos); baos.toByteArray() }
+        }
+        return encode(chooseJpegQuality(ART_BYTE_BUDGET) { encode(it).size })
+    }
+
+    companion object {
+        /** How many upcoming songs to send — enough for a glance on the wrist, not the whole queue. */
+        private const val UP_NEXT_MAX = 15
+
+        /** Cover art is scaled to this many px on its long edge before going over the Data Layer; the watch
+         *  panel is 480 px and shows the cover full-bleed, so anything smaller is upscaled and looks soft. */
+        private const val ART_MAX = 480
+
+        /** Byte ceiling for one encoded cover. The watch's fast path is a ~95 KB message (see [pushMessage]);
+         *  this keeps the single-cover payload under it with room for the state JSON, so the current cover is
+         *  always delivered rather than dropped. */
+        private const val ART_BYTE_BUDGET = 88_000
+
+        /** JPEG qualities tried, best first, when fitting a cover into [ART_BYTE_BUDGET]. */
+        private val ART_QUALITY_LADDER = intArrayOf(92, 85, 78, 70, 62, 55)
+
+        /** The highest quality in [ladder] whose encoded size (reported by [sizeAt]) is within [budget], or the
+         *  lowest quality if none fit (a slightly-too-big cover still beats no cover). Pure, so the budget logic
+         *  is unit-tested without an Android Bitmap. */
+        fun chooseJpegQuality(budget: Int, ladder: IntArray = ART_QUALITY_LADDER, sizeAt: (Int) -> Int): Int {
+            for (q in ladder) if (sizeAt(q) <= budget) return q
+            return ladder.last()
+        }
+
+        /** Reads the player into a [WearState], walking the queue in play order (shuffle/repeat aware). */
+        fun stateOf(player: Player): WearState {
+            val item = player.currentMediaItem ?: return WearState.NONE
+            val meta = item.mediaMetadata
+            val timeline = player.currentTimeline
+            val upNext = ArrayList<WearSong>(UP_NEXT_MAX)
+            if (!timeline.isEmpty) {
+                var index = player.currentMediaItemIndex
+                val start = index
+                var guard = 0
+                while (guard++ < UP_NEXT_MAX) {
+                    val next = timeline.getNextWindowIndex(index, player.repeatMode, player.shuffleModeEnabled)
+                    if (next == C.INDEX_UNSET || next == start) break // end of queue, or looped back under repeat-all
+                    val m = player.getMediaItemAt(next).mediaMetadata
+                    upNext += WearSong(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), next)
+                    index = next
+                }
+            }
+            return WearState(
+                hasSong = true,
+                title = meta.title?.toString().orEmpty(),
+                artist = meta.artist?.toString().orEmpty(),
+                isPlaying = player.isPlaying,
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0,
+                accentArgb = WearAccentBus.accent.value,
+                upNext = upNext,
+            )
+        }
+    }
+}

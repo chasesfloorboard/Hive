@@ -1,9 +1,11 @@
 package com.local.hive.mobile.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
 import kotlinx.coroutines.launch
@@ -43,6 +45,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,15 +75,23 @@ import kotlinx.coroutines.delay
 fun LyricsScreen(vm: MainViewModel, onClose: () -> Unit) {
     val c = Hive.colors
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }
 
+    val themeName by vm.themeName.collectAsStateWithLifecycle()
+    val useThemeAmbient = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART || c.bg.luminance() > 0.4f
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
-        HiveAmbient(aura?.primary?.copy(alpha = 0.75f) ?: c.ambientA, aura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB, Modifier.fillMaxSize().background(c.bg), intensity = 1.3f)
+        HiveAmbient(
+            if (useThemeAmbient) c.ambientA else (aura?.primary?.copy(alpha = 0.75f) ?: c.ambientA),
+            if (useThemeAmbient) c.ambientB else (aura?.secondary?.copy(alpha = 0.6f) ?: c.ambientB),
+            Modifier.fillMaxSize().background(c.bg),
+            intensity = if (useThemeAmbient) 1.0f else 1.3f,
+        )
     }, overlay = {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(now.artworkUri, Modifier.size(46.dp), RoundedCornerShape(8.dp))
+                Artwork(nowArt, Modifier.size(46.dp), RoundedCornerShape(8.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(now.title, style = HiveText.rowStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(now.artist, style = HiveText.small, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -101,11 +113,34 @@ fun LyricsScreen(vm: MainViewModel, onClose: () -> Unit) {
 }
 
 /**
+ * When the synced-lyrics view may auto-follow the current line. Pure, so the hand-scroll grace period is
+ * unit-tested rather than left to a Compose effect.
+ */
+object LyricsAutoScroll {
+    /** How long after the reader's last hand-scroll before the view follows the highlighted line again. */
+    const val RESUME_AFTER_MS = 4_000L
+
+    /**
+     * Whether the view may follow the highlighted line now. It follows until the reader scrolls the
+     * lyrics by hand, then steps aside and resumes [RESUME_AFTER_MS] after their last hand-scroll — so a
+     * glance ahead isn't permanent, yet reading is never yanked back while they're still scrolling. A
+     * fresh view or a song change sets [lastScrollMs] to 0, so following takes over at once.
+     */
+    fun follows(nowMs: Long, lastScrollMs: Long): Boolean = msUntilResume(nowMs, lastScrollMs) <= 0L
+
+    /** Milliseconds until following may resume: 0 when it already may (no hand-scroll yet, or the grace has passed). */
+    fun msUntilResume(nowMs: Long, lastScrollMs: Long): Long =
+        if (lastScrollMs == 0L) 0L else (lastScrollMs + RESUME_AFTER_MS - nowMs).coerceAtLeast(0L)
+}
+
+/**
  * The playing song's lyrics: synced lines light up with the song and keep
  * the current line in view; plain lyrics simply scroll. A tap on a synced
- * line calls [onLine] with its time; [onTap], when given, takes every tap
- * instead (the lock screen's lyrics go back to the cover). [compact] for a
- * panel the size of a cover rather than a whole page.
+ * line always calls [onLine] with its time (jump there); [onTap], when given,
+ * takes a tap on the empty space around the lines (the lock screen's lyrics go
+ * back to the cover) — the line's own tap is consumed first, so tapping a line
+ * jumps without also dismissing. [compact] for a panel the size of a cover
+ * rather than a whole page.
  */
 @Composable
 fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {}, onTap: (() -> Unit)? = null, compact: Boolean = false, refresh: Int = 0) {
@@ -136,9 +171,38 @@ fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {
     val list = rememberLazyListState()
     val density = LocalDensity.current
     val lead = if (compact) 90.dp else 220.dp
-    LaunchedEffect(active) {
-        // Keep the current line a third of the way down.
-        if (active >= 0) list.animateScrollToItem(active, scrollOffset = -with(density) { lead.roundToPx() })
+    // The view follows the highlighted line until the reader scrolls the lyrics by hand; it then steps
+    // aside and resumes a few seconds after their last hand-scroll, so a glance ahead isn't permanent yet
+    // reading is never yanked back mid-scroll. A fresh view or a song change (lastScrollMs = 0) follows at once.
+    var lastScrollMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(list) {
+        // Only a finger on the list emits a DragInteraction — our own scrolls never do — so these fire
+        // exactly when the reader moves the lyrics themselves. Each one restarts the grace.
+        list.interactionSource.interactions.collect { i ->
+            if (i is DragInteraction.Start || i is DragInteraction.Stop || i is DragInteraction.Cancel)
+                lastScrollMs = System.currentTimeMillis()
+        }
+    }
+    // A song change clears any hand-scroll grace so the next song follows its own current line at once,
+    // rather than staying put under the previous song's grace window.
+    LaunchedEffect(now.mediaId) { lastScrollMs = 0L }
+    LaunchedEffect(active, lastScrollMs, lines.size) {
+        if (lines.isEmpty()) return@LaunchedEffect
+        // Wait out any hand-scroll grace; if the reader is still scrolling when it elapses, leave them be.
+        val remaining = LyricsAutoScroll.msUntilResume(System.currentTimeMillis(), lastScrollMs)
+        if (remaining > 0) {
+            delay(remaining)
+            if (!LyricsAutoScroll.follows(System.currentTimeMillis(), lastScrollMs)) return@LaunchedEffect
+        }
+        // The list must have laid out before we scroll to the current line. A scroll issued before the first
+        // layout is a no-op — and when the lyrics are opened near the end of a song the current line never
+        // changes afterward, so nothing re-fires to move it, and it stays stuck at the very top. Waiting for
+        // the first layout is what makes opening the lyrics jump straight to the highlighted line.
+        if (list.layoutInfo.totalItemsCount == 0) snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > 0 }
+        // Before the first line (a song's intro) sit at the top; otherwise keep the current line a third down.
+        if (active < 0) { list.scrollToItem(0); return@LaunchedEffect }
+        if (list.isScrollInProgress) snapshotFlow { list.isScrollInProgress }.first { !it }
+        list.animateScrollToItem(active, scrollOffset = -with(density) { lead.roundToPx() })
     }
     val tapAll = if (onTap != null) Modifier.pointerInput(onTap) { detectTapGestures { onTap() } } else Modifier
     Column(modifier.then(tapAll)) {
@@ -149,7 +213,7 @@ fun LyricsBody(vm: MainViewModel, modifier: Modifier, onLine: (Long) -> Unit = {
                 EmptyState("No lyrics found", "LRCLIB and Genius don't have words for this song.")
             }
             lines.isNotEmpty() -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(top = if (compact) 40.dp else 120.dp, bottom = if (compact) 160.dp else 320.dp)) {
-                itemsIndexed(lines) { i, line -> LyricLineRow(line.text, i == active, i < active, compact, if (onTap != null) null else { { onLine(line.timeMs) } }) }
+                itemsIndexed(lines) { i, line -> LyricLineRow(line.text, i == active, i < active, compact, { onLine(line.timeMs) }) }
             }
             else -> Text(
                 if (l.synced) l.lines().joinToString("\n") { it.text } else l.text, style = HiveText.body.copy(fontSize = if (compact) 17.sp else 19.sp, lineHeight = if (compact) 26.sp else 30.sp, fontWeight = FontWeight.Medium), color = c.text,

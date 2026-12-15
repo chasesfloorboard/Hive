@@ -35,6 +35,31 @@ data class Listen(
     val service: String = "",
 )
 
+/** Where a streamed (non-owned) song's audio comes from. */
+enum class StreamAudioSource {
+    /** A song copied from the PC's own library ("pc:" key): streamed as that PC track. */
+    PcTrack,
+    /** Streamed from YouTube Music — where Apple Music / Spotify / discovery audio always comes from. */
+    YouTubeMusic,
+    /** The PC resolves and streams it: only when YouTube Music isn't available (Hive Clean). */
+    PcResolve,
+    None,
+}
+
+/**
+ * Where to stream a song's AUDIO from. Hive always streams audio from YouTube Music — Apple Music and
+ * Spotify are only ever used for their playlist/search data, never audio, and never a reliance on the PC
+ * being on. So an Apple/Spotify ("am:"/"sp:") or discovery song goes to YouTube Music even when the PC is
+ * on; a "pc:" song (a copied PC-library track) streams as that track; and the PC resolver is used only
+ * when YouTube Music is unavailable.
+ */
+fun streamAudioSource(key: String, youTubeMusicEnabled: Boolean, pcCanStream: Boolean): StreamAudioSource = when {
+    key.startsWith("pc:") -> StreamAudioSource.PcTrack
+    youTubeMusicEnabled -> StreamAudioSource.YouTubeMusic
+    pcCanStream -> StreamAudioSource.PcResolve
+    else -> StreamAudioSource.None
+}
+
 /** The `ytm://` address a streamed song is played from when it comes from YouTube Music. */
 fun ytmUriFor(s: WantedSong): String = Uri.Builder().scheme("ytm").authority("song")
     .appendQueryParameter("key", s.key).appendQueryParameter("title", s.title).appendQueryParameter("artist", s.artist)

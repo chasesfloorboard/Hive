@@ -132,18 +132,25 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         if (c != null) block(c) else { pending += block; connect() }
     }
 
-    fun play(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) = playMedia(tracks.map { it.toMediaItem() }, startIndex, shuffle)
+    fun play(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, fromSearch: Boolean = false) =
+        playMedia(tracks.map { it.toMediaItem() }, startIndex, shuffle, fromSearch = fromSearch)
     fun playNext(tracks: List<Track>) = playNextMedia(tracks.map { it.toMediaItem() })
     fun addToQueue(tracks: List<Track>) = addToQueueMedia(tracks.map { it.toMediaItem() })
 
-    /** Plays library songs and streamed songs alike. */
-    fun playMedia(items: List<MediaItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0) {
+    /**
+     * Plays library songs and streamed songs alike. [fromSearch] marks a queue that came from a search
+     * (the search bar, Favorites search) rather than a chosen album/playlist/song — the only queue that
+     * fills out when it runs dry (see [QueueRefill]). The mark rides on the first item so it travels with
+     * the queue to the service and can't race the timeline change.
+     */
+    fun playMedia(items: List<MediaItem>, startIndex: Int = 0, shuffle: Boolean = false, startPositionMs: Long = 0, fromSearch: Boolean = false) {
         if (items.isEmpty()) return
         // Taps on Shuffle while one is starting are the same shuffle; once it plays, the next tap reshuffles.
         if (shuffle) {
             if (System.currentTimeMillis() - shuffleStartedAt < SHUFFLE_SETTLE_MS) return
             shuffleStartedAt = System.currentTimeMillis()
         }
+        val queue = if (fromSearch) listOf(items[0].markedFromSearch()) + items.drop(1) else items
         withController { c ->
             lastSkipBackAt = 0L
             // A shuffle starts on a song on the phone when it can, which plays at once;
@@ -152,7 +159,7 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             if (shuffle) shuffleStart = items[start].mediaId
             beforeShuffle = if (shuffle) c.currentMediaItem?.let { BeforeShuffle(it, c.currentPosition, items[start].mediaId) } else null
             c.shuffleModeEnabled = shuffle
-            c.setMediaItems(items, start, startPositionMs)
+            c.setMediaItems(queue, start, startPositionMs)
             c.prepare()
             c.play()
         }
@@ -191,7 +198,15 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
         lastSkipBackAt = 0L
         if (c.isSessionCommandAvailable(HIVE_SKIP)) c.sendCustomCommand(HIVE_SKIP, android.os.Bundle.EMPTY) else c.seekToNext()
     }
-    override fun previous() = withController { c ->
+    // The Previous BUTTON: restart the current song if we're past the start of it, else go back a
+    // track — the usual transport behaviour (tap once to restart, again to go back).
+    override fun previous() = goBack(alwaysPreviousTrack = false)
+
+    // Swiping the cover to the right is a deliberate "go to the previous song" gesture, so it always
+    // moves a track back — never restarts the current song the way the button does mid-song.
+    fun previousTrack() = goBack(alwaysPreviousTrack = true)
+
+    private fun goBack(alwaysPreviousTrack: Boolean) = withController { c ->
         lastSkipBackAt = System.currentTimeMillis()
         // Back from the first song of a new shuffle: the song that was playing when Shuffle was
         // pressed comes back (where it was), as if the shuffle had started after it.
@@ -203,12 +218,23 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             c.seekTo(at, back.positionMs)
             return@withController
         }
-        c.seekToPrevious()
+        if (alwaysPreviousTrack) c.seekToPreviousMediaItem() else c.seekToPrevious()
     }
 
     /** Whether the last skip was back (for the cover to come in from the left), within the last few seconds. */
     fun wentBack(): Boolean = System.currentTimeMillis() - lastSkipBackAt < 4_000
     private var lastSkipBackAt = 0L
+
+    /**
+     * Stereo balance for the sideways Now Playing cover drag: -1 (left) .. 0 (centre) .. 1 (right).
+     * Fire-and-forget each drag frame; never queued (an un-connected player has nothing to pan), and
+     * dropped unless the session still offers the command, so only Hive's own UI can pan.
+     */
+    fun setBalance(value: Float) {
+        val c = controller ?: return
+        if (c.isSessionCommandAvailable(HIVE_BALANCE))
+            c.sendCustomCommand(HIVE_BALANCE, android.os.Bundle().apply { putFloat("value", value.coerceIn(-1f, 1f)) })
+    }
 
     /** Moves through the playing song by [deltaMs] (holding Previous or Next). */
     fun seekBy(deltaMs: Long) = withController { c ->
@@ -233,9 +259,12 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
 
     /** Takes several songs out of the queue; the playing one stays. */
     fun removeFromQueue(indices: Collection<Int>) = withController { c ->
-        val gone = indices.filter { it != c.currentMediaItemIndex && it in 0 until c.mediaItemCount }.sorted().map { it to c.getMediaItemAt(it) }
-        keepForUndo(gone)
-        gone.asReversed().forEach { c.removeMediaItem(it.first) }
+        val valid = indices.filter { it != c.currentMediaItemIndex && it in 0 until c.mediaItemCount }.distinct().sorted()
+        if (valid.isEmpty()) return@withController
+        keepForUndo(valid.map { it to c.getMediaItemAt(it) })
+        // One range-removal per contiguous run, highest first (so lower indices stay valid). This is
+        // what keeps "select 6000, Remove" from firing 6000 IPC removes and overflowing Binder.
+        QueueEdits.contiguousRuns(valid).asReversed().forEach { (from, to) -> c.removeMediaItems(from, to) }
     }
 
     /**
@@ -262,7 +291,15 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
 
     /** Puts the songs last removed back where they were; what plays carries on. */
     fun undoRemove() = withController { c ->
-        removed.forEach { (i, item) -> c.addMediaItem(i.coerceAtMost(c.mediaItemCount), item) }
+        // Reinsert lowest-first, one contiguous run at a time, so undoing a big removal doesn't
+        // fire thousands of single inserts (the mirror of the batched removal above).
+        val byIndex = removed.sortedBy { it.first }
+        var offset = 0
+        for ((from, to) in QueueEdits.contiguousRuns(byIndex.map { it.first })) {
+            val items = byIndex.subList(offset, offset + (to - from)).map { it.second }
+            c.addMediaItems(from.coerceAtMost(c.mediaItemCount), items)
+            offset += to - from
+        }
         forgetUndo()
     }
 
@@ -392,6 +429,15 @@ private fun MediaItem.toQueueItem() = QueueItem(
 
 /** Where a streamed song's preview is kept, for when the full song through the PC fails. */
 const val EXTRA_PREVIEW = "hive.preview"
+
+/** Set on a queue's first item when it was started from a search — the only queue [QueueRefill] fills out. */
+const val EXTRA_FROM_SEARCH = "hive.fromSearch"
+
+/** The same item, flagged as the head of a search-started queue (existing request metadata kept). */
+private fun MediaItem.markedFromSearch(): MediaItem {
+    val extras = (requestMetadata.extras?.let { android.os.Bundle(it) } ?: android.os.Bundle()).apply { putBoolean(EXTRA_FROM_SEARCH, true) }
+    return buildUpon().setRequestMetadata(requestMetadata.buildUpon().setExtras(extras).build()).build()
+}
 
 /** A streamed song (Apple Music, Spotify) played from [uri]: its preview, or the full song through Hive on the PC. */
 fun StreamTrack.toMediaItem(uri: String): MediaItem = MediaItem.Builder()

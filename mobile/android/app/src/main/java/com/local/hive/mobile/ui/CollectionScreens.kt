@@ -2,6 +2,7 @@ package com.local.hive.mobile.ui
 
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Radio
 import com.local.hive.mobile.ui.theme.HiveIcons
 import com.local.hive.mobile.ui.theme.HiveAmbient
@@ -192,7 +193,8 @@ fun AlbumScreen(
 
     HiveGlassLayers(Modifier.fillMaxSize(), content = {
         HiveAmbient(animatedPrimary, animatedSecondary, Modifier.fillMaxSize())
-        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, remember(tracks) { tracks.associateBy<Track, Any> { it.id } }, tracks), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        RestoreScroll(list, itemCount = tracks.size)
+        LazyColumn(Modifier.fillMaxSize().songDragSelect(list, remember(tracks) { tracks.associateBy<Track, Any> { it.id } }, tracks).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 60.dp, start = 24.dp, end = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     // Hold the cover: see it full size, save it, or change it.
@@ -365,7 +367,8 @@ fun ArtistScreen(
         val rows = remember(albums) { grouped.values.flatMap { it.chunked(2) }.associate { row -> "r${row.first().albumId}" as Any to row.map { it.albumId } } }
         val order = remember(albums) { grouped.values.flatten().map { it.albumId } }
         if (view == ArtistView.Albums) PickableList(albums = order) else PickableList(tracks = byTitle)
-        LazyColumn(Modifier.fillMaxSize().then(if (view == ArtistView.Albums) Modifier.albumDragSelect(list, rows, order) else Modifier), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+        RestoreScroll(list, itemCount = byTitle.size)
+        LazyColumn(Modifier.fillMaxSize().then(if (view == ArtistView.Albums) Modifier.albumDragSelect(list, rows, order) else Modifier).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val photo = rememberArtistPhoto(vm, name)
@@ -447,7 +450,55 @@ fun AlbumGroupHeader(albumId: Long, title: String, detail: String, onClick: () -
 /** An artist's page: their albums by year, or all their tracks. */
 enum class ArtistView(val label: String) { Albums("Albums"), Tracks("Tracks") }
 
-/** A genre, folder or smart playlist: its title, then its songs in a glass panel. */
+/**
+ * The Most Played header, Samsung-Music style: the most-played artist on the left and the most-played
+ * album on the right — each chosen on its own, so they can differ — with the most-played tracks below.
+ * Either tile opens that artist or album. Shown only when something has actually been played.
+ */
+@Composable
+fun MostPlayedTiles(artist: ArtistSummary?, album: AlbumSummary?, onArtist: (String) -> Unit, onAlbum: (Long) -> Unit) {
+    if (artist == null && album == null) return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        MostPlayedTile(Modifier.weight(1f), "Most played artist", artist?.artist, null, artist?.albumId,
+            CircleShape, Icons.Rounded.Person, enabled = artist != null) { artist?.let { onArtist(it.artist) } }
+        MostPlayedTile(Modifier.weight(1f), "Most played album", album?.album, album?.artist, album?.albumId,
+            HiveShape.art, Icons.Rounded.Album, enabled = album != null) { album?.let { onAlbum(it.albumId) } }
+    }
+}
+
+@Composable
+private fun MostPlayedTile(
+    modifier: Modifier,
+    label: String,
+    name: String?,
+    subtitle: String?,
+    albumId: Long?,
+    shape: androidx.compose.ui.graphics.Shape,
+    fallback: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = Hive.colors
+    Column(
+        modifier.clip(HiveShape.panel).clickable(enabled = enabled, onClick = onClick).padding(bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, style = HiveText.small, color = c.textDim, modifier = Modifier.padding(vertical = 8.dp))
+        Artwork(
+            albumId?.takeIf { it > 0 }?.let { Uri.parse("content://media/external/audio/albumart/$it") },
+            Modifier.fillMaxWidth().aspectRatio(1f), shape, fallback, elevation = 16.dp,
+        )
+        Text(name ?: "—", style = HiveText.cardTitle, color = c.text, textAlign = TextAlign.Center,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp))
+        if (!subtitle.isNullOrBlank()) Text(subtitle, style = HiveText.cardSub, color = c.textDim, textAlign = TextAlign.Center,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp))
+    }
+}
+
+/** A genre, folder, smart or automatic playlist: its title, then its songs in a glass panel. */
 @Composable
 fun SongsScreen(
     vm: MainViewModel,
@@ -470,6 +521,8 @@ fun SongsScreen(
     favoritedAt: Map<Long, Long> = emptyMap(),
     /** The page's own covers for its picture (a genre's, the same as its square), instead of its first songs'. */
     pictures: List<Any>? = null,
+    /** Extra content shown under the hero, above the track list (Most Played: its artist and album tiles). */
+    belowHero: (@Composable () -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val all by tracksFlow.collectAsStateWithLifecycle(emptyList())
@@ -514,6 +567,8 @@ fun SongsScreen(
     val titleAlpha by animateFloatAsState(if (list.firstVisibleItemIndex > 0) 1f else 0f, tween(180), label = "title")
     val veil by list.pageVeil()
     val c = Hive.colors
+    // "Download streamed songs" fetches ONLY this collection's streamed songs (Favorites passes them in).
+    val downloadStreamed = rememberStreamDownloader(vm)
     val hero: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (chosen == null && covers.size >= 4) Box(Modifier.size(200.dp).softShadow(30.dp, HiveShape.art, colors?.primary ?: Color.Black).clip(HiveShape.art)) { CoverMosaic(covers) }
@@ -535,20 +590,23 @@ fun SongsScreen(
         AlbumBackdrop(colors)
         Box(Modifier.fillMaxSize().nestedScroll(search.connection)) {
             if (view == SongsView.Tracks) TrackList(vm, if (searching) tracks + restOrdered else tracks, actions, bottomPadding, if (q.isEmpty()) "Nothing here yet" else "Nothing matches", if (q.isEmpty()) "" else "Nothing in $title matches “${query.trim()}”.",
-                header = { Column { hero() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
+                header = { Column { hero(); belowHero?.invoke() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
                 sortHeader = { count, _, _ -> SongsHeader(view, counts, { view = it }, listOf(ownOrder) + sorts.map { it.label }, sortAt, { sortAt = it }, "$count · ${(listOf(ownOrder) + sorts.map { it.label })[sortAt.coerceIn(0, sorts.size)]}") },
                 indexed = sorts.getOrNull(sortAt - 1) == TrackSort.Title)
-            else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
-                item { Column { hero() } }
+            else LazyColumn(Modifier.fillMaxSize().hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+                item { Column { hero(); belowHero?.invoke() } }
                 item { SongsHeader(view, counts, { view = it }, GroupSort.entries.map { it.label }, groupSort.ordinal, { groupSort = GroupSort.entries[it] }, groupDetail(view, counts, groupSort)) }
                 songGroups(vm, view, tracks, actions, groupSort)
             }
         }
     }, overlay = { PageBar(title, titleAlpha, onBack, veil) {
         barActions(); Spacer(Modifier.width(8.dp))
-        CollectionMenu(tracks, vm, actions, extra = if (imageKey == null) extraMenu else { close ->
-            PlaylistImageItems(vm, imageKey, pickImage, close)
-            if (extraMenu != null) extraMenu(close)
+        val streamSongs = remember(streams) { streams.map { it.first }.filter { !it.key.startsWith("pc:") } }
+        val hasExtra = imageKey != null || streamSongs.isNotEmpty() || extraMenu != null
+        CollectionMenu(tracks, vm, actions, extra = if (!hasExtra) null else { close ->
+            if (imageKey != null) PlaylistImageItems(vm, imageKey, pickImage, close)
+            if (streamSongs.isNotEmpty()) HiveMenuItem("Download streamed songs", Icons.Rounded.CloudDownload) { close(); downloadStreamed(streamSongs) }
+            extraMenu?.invoke(close)
         })
     } })
 }
@@ -700,7 +758,8 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
         Spacer(Modifier.height(8.dp))
         if (online) {
             HiveToggle(listOf("Albums", "Tracks"), if (onlineAlbums) 0 else 1, { onlineAlbums = it == 0 }, Modifier.padding(horizontal = 16.dp))
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding + 12.dp)) {
+            val onlineList = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize().hiveScrollbar(onlineList), state = onlineList, contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding + 12.dp)) {
                 if (q.isEmpty() && suggestions.isNotEmpty()) {
                     item {
                         RecentSearchesHeader(onClear = { vm.clearSearchHistory() })
@@ -727,7 +786,8 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
             // Hold a song and drag over the others: library songs and liked streamed ones alike.
             val searchList = androidx.compose.foundation.lazy.rememberLazyListState()
             val dragRows: Map<Any, Any> = remember(results, likedHits) { (results.associate { ("t" + it.id) as Any to (it as Any) } + likedHits.associate { ("s" + it.key) as Any to (it as Any) }) }
-            LazyColumn(Modifier.fillMaxSize().songDragSelect(searchList, dragRows, dragRows.values.toList()), state = searchList, contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding + 12.dp)) {
+            RestoreScroll(searchList, itemCount = results.size)
+            LazyColumn(Modifier.fillMaxSize().songDragSelect(searchList, dragRows, dragRows.values.toList()).hiveScrollbar(searchList), state = searchList, contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding + 12.dp)) {
                 if (q.isEmpty()) {
                     if (suggestions.isNotEmpty()) {
                         item { RecentSearchesHeader(onClear = { vm.clearSearchHistory() }) }
@@ -766,9 +826,9 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
                 }
                 if (results.isNotEmpty() || likedHits.isNotEmpty()) {
                     item { HiveLabel("Songs", Modifier.padding(start = 18.dp, top = 10.dp, bottom = 4.dp)) }
-                    itemsIndexed(results, key = { _, t -> "t" + t.id }) { i, t -> TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.recordSearch(q); vm.play(results, i) }) }
+                    itemsIndexed(results, key = { _, t -> "t" + t.id }) { i, t -> TrackRow(t, t.id in loved, now.trackId == t.id, now.isPlaying, actions, onClick = { vm.recordSearch(q); vm.play(results, i, fromSearch = true) }) }
                     // Liked Apple Music and Spotify songs are in Favorites, so search finds them too.
-                    itemsIndexed(likedHits, key = { _, s -> "s" + s.key }) { i, s -> StreamRow(s, now.mediaId == s.key, now.isPlaying, full, onClick = { vm.recordSearch(q); vm.playStreams(likedHits, i) }, vm = vm) }
+                    itemsIndexed(likedHits, key = { _, s -> "s" + s.key }) { i, s -> StreamRow(s, now.mediaId == s.key, now.isPlaying, full, onClick = { vm.recordSearch(q); vm.playStreams(likedHits, i, fromSearch = true) }, vm = vm) }
                 }
             }
         }
