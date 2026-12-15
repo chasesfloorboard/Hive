@@ -186,11 +186,25 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
         }, label = "favoritesView") { shown ->
             when (shown) {
                 FavoriteView.Tracks -> {
-                    // Favorites come newest-favorited first, which is what "Added" shows here.
-                    val sorted by rememberComputed(tracks, tracks, sort) { if (sort == TrackSort.Added) tracks else sortTracks(tracks, sort) }
+                    // Favorites come newest-favorited first, which is what "Added" shows here. Searching, the matches
+                    // come first and the rest of Favorites follows, dimmed, so a match plays on into the rest.
+                    fun matchesSong(t: Track) = LibrarySort.matches("${t.title} ${t.artist} ${t.album}", q)
+                    val sorted by rememberComputed(allTracks to 0, allTracks, sort, q) {
+                        val all = if (sort == TrackSort.Added) allTracks else sortTracks(allTracks, sort)
+                        if (q.isEmpty()) all to all.size else com.local.hive.mobile.data.matchesFirst(all, ::matchesSong)
+                    }
                     // Liked streamed songs among them, in the same order.
-                    val rows by rememberComputed<List<PlaylistRow>?>(null, tracks, streams, sort, favoritedAt) { if (streams.isEmpty()) null else favoriteRows(tracks, streams, sort, favoritedAt) }
-                    TrackList(vm, sorted, actions, bottom, rows = rows, emptyTitle = if (q.isEmpty()) "No favorite songs yet" else "No favorite songs match", emptyBody = if (q.isEmpty()) "Tap ♥ on a song, or pair with Hive on your PC to bring your Favorites over." else "Nothing in Favorites matches “${query.trim()}”.",
+                    val rows by rememberComputed<Pair<List<PlaylistRow>, Int>?>(null, allTracks, allStreams, sort, favoritedAt, q) {
+                        if (allStreams.isEmpty()) null else {
+                            val all = favoriteRows(allTracks, allStreams, sort, favoritedAt)
+                            if (q.isEmpty()) all to all.size
+                            else com.local.hive.mobile.data.matchesFirst(all) { r ->
+                                val t = r.track; val st = r.stream
+                                if (t != null) matchesSong(t) else st != null && LibrarySort.matches("${st.title} ${st.artist} ${st.album}", q)
+                            }
+                        }
+                    }
+                    TrackList(vm, sorted.first, actions, bottom, rows = rows?.first, dimFrom = if (q.isEmpty()) null else rows?.second ?: sorted.second, emptyTitle = if (q.isEmpty()) "No favorite songs yet" else "No favorite songs match", emptyBody = if (q.isEmpty()) "Tap ♥ on a song, or pair with Hive on your PC to bring your Favorites over." else "Nothing in Favorites matches “${query.trim()}”.",
                         indexed = sort == TrackSort.Title, fromSearch = q.isNotEmpty(), list = tracksList,
                         sortHeader = { count, shuffle, play -> ListHeader(TrackSort.entries, sort, { if (it == TrackSort.Added) "Date favorited" else it.label }, { sort = it }, count, shuffle, play) })
                 }

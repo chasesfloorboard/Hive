@@ -538,13 +538,21 @@ fun SongsScreen(
     }
     // Favorites also lists liked streamed songs, merged in by the same order. Other pages pass no streams,
     // so favRows stays null and the list renders exactly as before (plain files).
-    val favRows by rememberComputed<List<com.local.hive.mobile.data.PlaylistRow>?>(null, all, streams, q, sortAt) {
+    // Searching, it holds the matches first and then the rest of Favorites (dimmed below them, see favRestFrom),
+    // so playing a match plays on into the rest, as it does on every other page.
+    val favSearch by rememberComputed<Pair<List<com.local.hive.mobile.data.PlaylistRow>, Int>?>(null, all, streams, q, sortAt) {
         if (streams.isEmpty()) null else {
-            val ft = if (q.isEmpty()) all else all.filter { LibrarySort.matches("${it.title} ${it.artist} ${it.album}", q) }
-            val fs = if (q.isEmpty()) streams else streams.filter { (s, _) -> LibrarySort.matches("${s.title} ${s.artist} ${s.album}", q) }
-            favoriteRows(ft, fs, if (sortAt == 0) TrackSort.Added else sorts.getOrNull(sortAt - 1) ?: TrackSort.Title, favoritedAt)
+            val rows = favoriteRows(all, streams, if (sortAt == 0) TrackSort.Added else sorts.getOrNull(sortAt - 1) ?: TrackSort.Title, favoritedAt)
+            if (q.isEmpty()) rows to rows.size
+            else com.local.hive.mobile.data.matchesFirst(rows) { r ->
+                val t = r.track; val st = r.stream
+                if (t != null) LibrarySort.matches("${t.title} ${t.artist} ${t.album}", q)
+                else st != null && LibrarySort.matches("${st.title} ${st.artist} ${st.album}", q)
+            }
         }
     }
+    val favRows = favSearch?.first
+    val favRestFrom = favSearch?.second
     val search = rememberPullToReveal(keepShown = query.isNotEmpty())
     // Its songs, or the albums and artists they're from.
     var view by rememberSaveable { mutableStateOf(SongsView.Tracks) }
@@ -594,7 +602,7 @@ fun SongsScreen(
         AlbumBackdrop(colors)
         Box(Modifier.fillMaxSize().nestedScroll(search.connection)) {
             if (view == SongsView.Tracks) TrackList(vm, if (searching) tracks + restOrdered else tracks, actions, bottomPadding, if (q.isEmpty()) "Nothing here yet" else "Nothing matches", if (q.isEmpty()) "" else "Nothing in $title matches “${query.trim()}”.",
-                header = { Column { hero(); belowHero?.invoke() } }, list = list, rows = favRows, dimFrom = if (favRows == null && searching) tracks.size else null,
+                header = { Column { hero(); belowHero?.invoke() } }, list = list, rows = favRows, dimFrom = if (!searching) null else if (favRows == null) tracks.size else favRestFrom,
                 sortHeader = { count, _, _ -> SongsHeader(view, counts, { view = it }, listOf(ownOrder) + sorts.map { it.label }, sortAt, { sortAt = it }, "$count · ${(listOf(ownOrder) + sorts.map { it.label })[sortAt.coerceIn(0, sorts.size)]}") },
                 indexed = sorts.getOrNull(sortAt - 1) == TrackSort.Title)
             else LazyColumn(Modifier.fillMaxSize().hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
