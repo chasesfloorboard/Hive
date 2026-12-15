@@ -650,6 +650,7 @@ fun LibraryRow(art: Any?, fallback: ImageVector, title: String, subtitle: String
 private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onCreate: () -> Unit) {
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val likedStreams by vm.streamFavorites.collectAsStateWithLifecycle()
+    val favoritedAt by vm.favoritedAt.collectAsStateWithLifecycle()
     val recent by vm.recentlyAdded.collectAsStateWithLifecycle()
     val most by vm.mostPlayed.collectAsStateWithLifecycle()
     val played by vm.recentlyPlayed.collectAsStateWithLifecycle()
@@ -687,7 +688,8 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
                     // Favorites counts the liked streamed songs it lists too.
                     // Holding a card opens the playlist's menu, as holding a playlist does.
                     items(smart) { (kind, tracks, icon) -> SmartCard(kind.title, countOf(tracks.size + if (kind == AutoPlaylist.Favorites) likedStreams.size else 0, "track"),
-                        (if (kind == AutoPlaylist.Favorites) images[com.local.hive.mobile.data.PlaylistImages.FAVORITES] else images["auto:${kind.name}"])?.let { listOf<Any>(it) } ?: mosaicCovers(tracks), icon,
+                        (if (kind == AutoPlaylist.Favorites) images[com.local.hive.mobile.data.PlaylistImages.FAVORITES] else images["auto:${kind.name}"])?.let { listOf<Any>(it) }
+                            ?: if (kind == AutoPlaylist.Favorites) favoritesCovers(tracks, likedStreams, favoritedAt) else mosaicCovers(tracks), icon,
                         onLongClick = { nav.collection(AutoDjRequest(kind.title) { tracks }) }) { nav.openPlaylist(kind) } }
                     // Recently played holds streamed songs too, so it's built from its rows.
                     item { SmartCard(AutoPlaylist.RecentlyPlayed.title, countOf(played.size, "track"), played.mapNotNull { it.art }.distinct().take(4), Icons.Rounded.History,

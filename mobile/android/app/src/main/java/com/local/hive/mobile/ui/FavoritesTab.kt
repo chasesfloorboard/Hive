@@ -269,6 +269,7 @@ private fun LikedArtistRow(vm: MainViewModel, a: LikedGroup, onClick: () -> Unit
  */
 @Composable
 private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<Track>, streams: List<Pair<StreamTrack, Long>>, tiles: List<FavoriteTile>, favoritesImage: String?, bottom: Dp, searching: Boolean, grid: androidx.compose.foundation.lazy.grid.LazyGridState) {
+    val favoritedAt by vm.favoritedAt.collectAsStateWithLifecycle()
     val c = Hive.colors
     val density = LocalDensity.current
     val selection = LocalSelection.current
@@ -401,7 +402,7 @@ private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<T
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (!searching) item(key = "favorites") {
-                val covers: List<Any> = favoritesImage?.let { listOf(it) } ?: mosaicCovers(tracks) + streams.mapNotNull { it.first.artworkUrl.ifBlank { null } }.distinct().take(MOSAIC)
+                val covers: List<Any> = favoritesImage?.let { listOf(it) } ?: favoritesCovers(tracks, streams, favoritedAt)
                 // Hold: the Favorites menu (play, shuffle, play next, add to queue…), as holding its card on Playlists does.
                 FavoriteSquare(AutoPlaylist.Favorites.title, covers, round = false, icon = Icons.Rounded.Favorite,
                     onLongClick = if (tracks.isEmpty()) null else ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); nav.collection(AutoDjRequest(AutoPlaylist.Favorites.title) { tracks }) })) {
@@ -491,3 +492,11 @@ internal fun FavoriteSquare(title: String, covers: List<Any>, round: Boolean, ic
         if (subtitle != null) Text(subtitle, style = HiveText.small, color = c.textDim, maxLines = 1, modifier = Modifier.padding(start = 2.dp, end = 2.dp))
     }
 }
+
+/** Favorites' picture: the covers of the four most recently liked songs, local or streamed, one per album. */
+internal fun favoritesCovers(tracks: List<Track>, streams: List<Pair<StreamTrack, Long>>, favoritedAt: Map<Long, Long>): List<Any> =
+    com.local.hive.mobile.data.newestCovers(
+        tracks.map { com.local.hive.mobile.data.CoverCandidate(favoritedAt[it.id] ?: 0L, com.local.hive.mobile.data.coverAlbumKey(it.displayAlbumArtist, it.album, "local:${it.id}"), it.songArtUri) } +
+            streams.map { (s, at) -> com.local.hive.mobile.data.CoverCandidate(at, com.local.hive.mobile.data.coverAlbumKey(s.artist, s.album, s.key), s.artworkUrl.ifBlank { null }) },
+        MOSAIC,
+    )
