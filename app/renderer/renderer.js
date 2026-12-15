@@ -9394,7 +9394,7 @@
     };
     m.querySelectorAll('#dup-album,#dup-versions,#dup-tolerance').forEach(i => { i.onchange = render; });
     m.querySelector('#dup-playlist').onclick = async () => {
-      const tracks = extras(); if (!tracks.length) return;
+      const tracks = DUP.distinctFiles(extras()); if (!tracks.length) return;
       const name = 'Duplicates to review';
       const existing = playlists.find(p => p.name === name && !p.smart);
       await window.beehive.savePlaylist(existing ? { ...existing, tracks: tracks.map(t => t.path) } : { name, smart: false, tracks: tracks.map(t => t.path), description: 'Extra copies found by Find duplicates' });

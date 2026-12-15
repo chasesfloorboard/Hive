@@ -45,3 +45,17 @@ test("an album's different tracks with one title are never copies, but a second 
   // So is the same song on another album (a compilation) when the lengths match.
   assert.equal(findDuplicates([...album, { path: '/best-of/window.mp3', artist: 'The Microphones', album: 'Best Of', title: 'Window', duration: 42.3 }]).length, 1);
 });
+
+test('one file listed twice is never its own duplicate', () => {
+  const song = { artist: 'Band', title: 'Song', duration: 200 };
+  // The same path twice, or written another way.
+  assert.deepEqual(findDuplicates([{ ...song, path: '/m/a.flac' }, { ...song, path: '/m//a.flac' }]), []);
+  assert.deepEqual(findDuplicates([{ ...song, path: 'C:\\Music\\a.flac' }, { ...song, path: 'c:/music/a.flac' }]), []);
+  // One file reached through two library folders: same size, modified and change time.
+  const file = { fileSize: 1234, fileMtimeMs: 1000, fileCtimeMs: 2000 };
+  assert.deepEqual(findDuplicates([{ ...song, ...file, path: '/m/a.flac' }, { ...song, ...file, path: '/m/link/a.flac' }]), []);
+  // A real copy has a change time of its own, so it is still found.
+  const groups = findDuplicates([{ ...song, ...file, path: '/m/a.flac' }, { ...song, ...file, fileCtimeMs: 3000, path: '/backup/a.flac' }]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].length, 2);
+});

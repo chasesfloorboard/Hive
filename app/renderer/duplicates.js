@@ -39,6 +39,34 @@
     return !!x && !!y && x !== y;
   }
 
+  // One file listed twice is not a duplicate of itself: the same path written
+  // two ways (slashes, Windows letter case, Unicode form), or one file reached
+  // through two library folders (a folder inside another, a link). Two paths to
+  // one file share its size, modified time and change time; a real copy has a
+  // change time of its own. Listing the second as an "extra copy" would put the
+  // song in the review playlist against itself, and "Delete extra copies" would
+  // delete the only copy.
+  function pathKey(p) {
+    let s = String(p || '').normalize('NFC').replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+    if (/^[a-z]:\//i.test(s)) s = s.toLowerCase();
+    return s;
+  }
+  function fileKey(t) {
+    const size = Number(t?.fileSize) || 0, mtime = Number(t?.fileMtimeMs) || 0, ctime = Number(t?.fileCtimeMs) || 0;
+    return size > 0 && mtime > 0 && ctime > 0 ? `${size}:${mtime}:${ctime}` : '';
+  }
+  function distinctFiles(tracks) {
+    const paths = new Set(), files = new Set(), out = [];
+    for (const t of tracks || []) {
+      if (!t?.path) continue;
+      const p = pathKey(t.path), f = fileKey(t);
+      if (paths.has(p) || (f && files.has(f))) continue;
+      paths.add(p); if (f) files.add(f);
+      out.push(t);
+    }
+    return out;
+  }
+
   // Groups of 2+ tracks that look like the same recording: same artist and
   // title, and the same length -- every copy within `toleranceSeconds` of the
   // group's first (no chaining 0:36 -> 0:39 -> 0:42 into one group), so a
@@ -47,8 +75,7 @@
   // best-quality first.
   function findDuplicates(tracks, { matchAlbum = false, ignoreVersions = true, toleranceSeconds = 1 } = {}) {
     const buckets = new Map();
-    for (const t of tracks || []) {
-      if (!t?.path) continue;
+    for (const t of distinctFiles(tracks)) {
       const title = normalise(t.title, { ignoreVersions });
       if (!title) continue;
       const key = [normalise(t.artist || t.albumArtist, { ignoreVersions }), title, matchAlbum ? normalise(t.album, { ignoreVersions }) : ''].join('\u0000');
@@ -75,7 +102,7 @@
     return groups.sort((a, b) => String(a[0].artist || '').localeCompare(String(b[0].artist || ''), undefined, { sensitivity: 'base' }) || String(a[0].title || '').localeCompare(String(b[0].title || ''), undefined, { sensitivity: 'base' }));
   }
 
-  const api = { normalise, compareQuality, findDuplicates };
+  const api = { normalise, compareQuality, findDuplicates, distinctFiles };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.HiveDuplicates = api;
 })(typeof window !== 'undefined' ? window : globalThis);
