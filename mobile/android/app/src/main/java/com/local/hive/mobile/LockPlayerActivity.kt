@@ -251,12 +251,15 @@ class LockPlayerActivity : ComponentActivity() {
         val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         val isLocked = km.isKeyguardLocked || km.inKeyguardRestrictedInputMode() || km.isDeviceLocked
         val alarmActive = LockPlayerPolicy.isAlarmActive(this)
-        CarLog.lockPlayer(this, "stopped; isLocked=$isLocked, awake=$awake, dreaming=${LockPlayerPolicy.isDreaming}, alarm=$alarmActive")
+        val interactive = (getSystemService(POWER_SERVICE) as android.os.PowerManager).isInteractive
+        CarLog.lockPlayer(this, "stopped; isLocked=$isLocked, awake=$awake, interactive=$interactive, dreaming=${LockPlayerPolicy.isDreaming}, alarm=$alarmActive")
         if (alarmActive) {
             stepAsideForAlarm()
             return
         }
-        if (!awake) {
+        // The power button turned the screen off (a Pixel's screen still reads "on" for ~4 s while it fades):
+        // that's sleep, never "another app covered the player" -- or a quick off/on would keep it away.
+        if (LockPlayerPolicy.isSleepStop(displayAwake = awake, interactive = interactive)) {
             reassertRunnable?.let { mainHandler.removeCallbacks(it) }
             reassertRunnable = null
             // Screen went to sleep: finish cleanly so next wake starts completely fresh
@@ -288,6 +291,7 @@ class LockPlayerActivity : ComponentActivity() {
             unlockReShowRunnable = null
             sentAway = true
             yieldedToForegroundApp = true
+            yieldedAt = System.currentTimeMillis()
             leaving("yielded to a foreground app (${elapsed}ms after open)")
             dismissToPrevious()
             if (activeInstance === this) activeInstance = null
@@ -393,6 +397,8 @@ class LockPlayerActivity : ComponentActivity() {
          * on. Cleared only by a real Display-0 power-off ([screenChanged] with realDisplayOff) or an unlock.
          */
         @Volatile private var yieldedToForegroundApp = false
+        /** When [yieldedToForegroundApp] was set. */
+        @Volatile private var yieldedAt = 0L
 
         /** The screen went off or came on: a player sent away with Home/Back may show again. */
         // A real display-off clears sentAway, cooldown, and the 1-shot re-assert budget so the next wake is fresh.
@@ -484,6 +490,19 @@ class LockPlayerActivity : ComponentActivity() {
             }
             if (freshWake) {
                 sentAway = false
+                val now = System.currentTimeMillis()
+                LockPlayerPolicy.noteWake(now)
+                val off = LockPlayerPolicy.screenOffAt
+                val woke = LockPlayerPolicy.wokeAfterOffAt
+                if (LockPlayerPolicy.isCameraDoublePressWake(off, woke)) {
+                    // Power pressed twice: the camera is opening over the lock screen. Stay out of its way.
+                    if (!yieldedToForegroundApp) { yieldedToForegroundApp = true; yieldedAt = now }
+                } else if (yieldedToForegroundApp && LockPlayerPolicy.offOnCycleEndsYield(yieldedAt, off, woke)) {
+                    // The user turned the screen off and on again since the player stepped aside: show it again,
+                    // even when the screen hadn't finished powering down.
+                    yieldedToForegroundApp = false
+                    CarLog.lockPlayer(context, "screen turned off and on since it stepped aside; showing again")
+                }
             }
             if (resumed) {
                 CarLog.lockPlayer(context, "already on screen")

@@ -371,6 +371,7 @@ class PlaybackService : MediaLibraryService() {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         LockPlayerPolicy.isDreaming = false
+                        LockPlayerPolicy.noteScreenOff(System.currentTimeMillis())
                         if (!LockPlayerPolicy.alarmAudioActive) LockPlayerPolicy.alarmAlertBroadcastActive = false
                         refreshNextAlarm()
                         cancelPostWakeLockCheck()
@@ -490,6 +491,7 @@ class PlaybackService : MediaLibraryService() {
                     when (LockPlayerPolicy.classifyDisplayTransition(prev, state)) {
                         DisplayTransition.TURNED_OFF -> {
                             cancelPostWakeLockCheck()
+                            LockPlayerPolicy.noteScreenOff(System.currentTimeMillis())
                             // The phone's own screen genuinely powered off (not an AOD "dreaming" flap that
                             // keeps Display 0 on): this is the real sleep that lets the lock player come back.
                             bridge.lockScreenChanged(realDisplayOff = true)

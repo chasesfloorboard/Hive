@@ -43,6 +43,48 @@ object LockPlayerPolicy {
     /** Short post-wake recheck for the ~25–80 ms window where keyguard locks right after DREAMING_STOPPED. */
     const val POST_WAKE_LOCK_CHECK_DELAY_MS = 150L
 
+    /**
+     * A wake this soon after the screen went off is the camera's double-press of power (Android allows
+     * 300 ms between the presses), not the user turning the screen back on to look at the player.
+     */
+    const val CAMERA_DOUBLE_PRESS_MS = 500L
+
+    /** When the screen last went off (ACTION_SCREEN_OFF or Display 0 off); 0 if never. */
+    @Volatile var screenOffAt: Long = 0L
+
+    /** When the screen first woke after [screenOffAt]; 0 until it does. Later wake signals of the same wake keep the first time. */
+    @Volatile var wokeAfterOffAt: Long = 0L
+
+    fun noteScreenOff(nowMs: Long) {
+        screenOffAt = nowMs
+        wokeAfterOffAt = 0L
+    }
+
+    fun noteWake(nowMs: Long) {
+        if (screenOffAt > 0L && wokeAfterOffAt == 0L) wokeAfterOffAt = nowMs
+    }
+
+    /** The screen went off and came straight back on: the camera's power double-press, so the player stays out of its way. */
+    fun isCameraDoublePressWake(screenOffAtMs: Long, wokeAtMs: Long): Boolean =
+        screenOffAtMs > 0L && wokeAtMs > 0L && wokeAtMs - screenOffAtMs in 0..CAMERA_DOUBLE_PRESS_MS
+
+    /**
+     * Whether a player that stepped aside for another app (or was sent away) at [yieldedAtMs] may come
+     * back on this wake: yes once the user has turned the screen off AFTER that and back on again --
+     * whether or not the screen had fully powered down (on a Pixel it stays on for ~4 s after the power
+     * press) -- unless that off/on was the camera's double-press.
+     */
+    fun offOnCycleEndsYield(yieldedAtMs: Long, screenOffAtMs: Long, wokeAtMs: Long): Boolean =
+        screenOffAtMs > yieldedAtMs && wokeAtMs >= screenOffAtMs && !isCameraDoublePressWake(screenOffAtMs, wokeAtMs)
+
+    /**
+     * Why the player stopped being visible, when it was stopped while locked. The power button turning the
+     * screen off (the phone is no longer interactive) is a SLEEP even if Display 0 still reads "on" -- a
+     * Pixel keeps it on for ~4 s while fading out. Only with the phone still interactive is it another app
+     * covering the player.
+     */
+    fun isSleepStop(displayAwake: Boolean, interactive: Boolean): Boolean = !displayAwake || !interactive
+
     /** Lead window before a scheduled alarm trigger (covers sunrise/pre-wake screens before alarm audio starts). */
     const val ALARM_PRE_WINDOW_MS = 5_000L
 

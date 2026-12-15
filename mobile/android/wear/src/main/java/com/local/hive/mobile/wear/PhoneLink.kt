@@ -10,6 +10,7 @@ import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.Wearable
+import com.local.hive.mobile.wear.link.PhoneReach
 import com.local.hive.mobile.wearlink.WearLink
 import com.local.hive.mobile.wearlink.WearState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,8 +39,38 @@ class PhoneLink(context: Context) {
     private val _nextArtwork = MutableStateFlow<Bitmap?>(null)
     val nextArtwork: StateFlow<Bitmap?> = _nextArtwork
 
-    private val _reachable = MutableStateFlow(true) // optimistic until a send/capability check says otherwise
+    private val _reachable = MutableStateFlow(true) // optimistic until checks say otherwise
     val reachable: StateFlow<Boolean> = _reachable
+
+    // "Phone out of reach" used to stick: one missed check set it, and nothing looked again until the phone
+    // changed song. Now the watch keeps checking while the phone looks away, and listens for Hive's phone
+    // appearing, so the message clears by itself.
+    private val reach = PhoneReach()
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var started = false
+    private val recheck = Runnable { if (started) send(WearLink.CMD_REFRESH) }
+
+    private fun heard() {
+        reach.heard()
+        handler.removeCallbacks(recheck)
+        _reachable.value = true
+    }
+
+    private fun missed() {
+        reach.missed()
+        _reachable.value = reach.reachable
+        handler.removeCallbacks(recheck)
+        if (started) reach.recheckInMs()?.let { handler.postDelayed(recheck, it) }
+    }
+
+    private val capabilityListener = CapabilityClient.OnCapabilityChangedListener { info ->
+        if (info.nodes.isNotEmpty()) {
+            heard()
+            send(WearLink.CMD_REFRESH)
+        } else {
+            missed()
+        }
+    }
 
     // Only reload the cover when the song actually changes, not on every play/pause or position tick.
     private var lastSongKey: String? = null
@@ -47,6 +78,7 @@ class PhoneLink(context: Context) {
     private val listener = DataClient.OnDataChangedListener { events ->
         for (event in events) {
             if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == WearLink.STATE_PATH) {
+                heard()
                 apply(event.dataItem)
             }
         }
@@ -63,6 +95,8 @@ class PhoneLink(context: Context) {
     }
 
     fun start() {
+        started = true
+        capabilityClient.addListener(capabilityListener, WearLink.CAPABILITY_PHONE)
         dataClient.addListener(listener)
         messageClient.addListener(pushListener)
         // Pick up whatever the phone last published, even if it hasn't changed since the watch app opened.
@@ -79,6 +113,9 @@ class PhoneLink(context: Context) {
     }
 
     fun stop() {
+        started = false
+        handler.removeCallbacks(recheck)
+        capabilityClient.removeListener(capabilityListener, WearLink.CAPABILITY_PHONE)
         dataClient.removeListener(listener)
         messageClient.removeListener(pushListener)
     }
@@ -86,7 +123,7 @@ class PhoneLink(context: Context) {
     /** Applies a fast message push: state always, current art decoded on a song change, next art cached. */
     private fun applyPush(pushed: WearState, cur: ByteArray?, next: ByteArray?) {
         _state.value = pushed
-        _reachable.value = true
+        heard()
         val songKey = if (pushed.hasSong) "${pushed.title}\u0000${pushed.artist}\u0000${pushed.durationMs}" else null
         if (songKey != lastSongKey) {
             lastSongKey = songKey
@@ -133,12 +170,13 @@ class PhoneLink(context: Context) {
             .addOnSuccessListener { capability ->
                 val node = capability.nodes.firstOrNull { it.isNearby } ?: capability.nodes.firstOrNull()
                 if (node == null) {
-                    _reachable.value = false
+                    missed()
                 } else {
-                    _reachable.value = true
+                    heard()
                     messageClient.sendMessage(node.id, WearLink.CMD_PATH, command.toByteArray())
+                        .addOnFailureListener { missed() }
                 }
             }
-            .addOnFailureListener { _reachable.value = false }
+            .addOnFailureListener { missed() }
     }
 }

@@ -178,4 +178,39 @@ class LockPlayerPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun thePowerButtonTurningTheScreenOffIsSleepEvenWhileThePixelScreenStillReadsOn() {
+        // Pixel keeps Display 0 "on" for ~4 s after the power press, but the phone is no longer interactive.
+        assertTrue(LockPlayerPolicy.isSleepStop(displayAwake = true, interactive = false))
+        assertTrue(LockPlayerPolicy.isSleepStop(displayAwake = false, interactive = true))
+        // Still interactive and awake: another app really covered the player.
+        assertFalse(LockPlayerPolicy.isSleepStop(displayAwake = true, interactive = true))
+    }
+
+    @Test
+    fun aQuickScreenOffAndOnBringsThePlayerBackButTheCameraDoublePressDoesNot() {
+        val yielded = 10_000L
+        // Off, then on 1.2 s later (before the Pixel screen fully powered down): the player comes back.
+        assertTrue(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 13_200L))
+        // Power double-pressed for the camera (second press ~250 ms after the first): it stays away.
+        assertTrue(LockPlayerPolicy.isCameraDoublePressWake(12_000L, 12_250L))
+        assertFalse(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 12_250L))
+        // No off since it stepped aside (e.g. a wake signal while still in the camera): it stays away.
+        assertFalse(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 9_000L, wokeAtMs = 13_000L))
+        // Not woken yet.
+        assertFalse(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 0L))
+    }
+
+    @Test
+    fun laterWakeSignalsOfTheSameWakeKeepTheFirstWakeTime() {
+        LockPlayerPolicy.noteScreenOff(1_000L)
+        LockPlayerPolicy.noteWake(1_200L) // screen on (camera double-press)
+        LockPlayerPolicy.noteWake(1_900L) // "dreaming stopped" arriving later on the same wake
+        assertTrue(LockPlayerPolicy.isCameraDoublePressWake(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt))
+        LockPlayerPolicy.noteScreenOff(5_000L)
+        assertEquals(0L, LockPlayerPolicy.wokeAfterOffAt)
+        LockPlayerPolicy.noteWake(6_500L)
+        assertFalse(LockPlayerPolicy.isCameraDoublePressWake(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt))
+    }
 }
