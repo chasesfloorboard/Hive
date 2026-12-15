@@ -695,6 +695,10 @@ interface LibraryDao {
     @Query("DELETE FROM pc_match")
     suspend fun clearMatches()
 
+    /** Forgets specific matches (e.g. a pcId Hive no longer has), so the next full sync re-pairs them. */
+    @Query("DELETE FROM pc_match WHERE trackId IN (:trackIds)")
+    suspend fun forgetMatches(trackIds: List<Long>)
+
     @Upsert
     suspend fun upsertMatches(matches: List<PcMatch>)
 
