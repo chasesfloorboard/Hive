@@ -1,4 +1,4 @@
-package com.local.hive.mobile.stream
+package com.local.hive.mobile.scrobble
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

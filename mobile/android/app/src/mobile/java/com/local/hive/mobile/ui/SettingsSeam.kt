@@ -24,17 +24,17 @@ import com.local.hive.mobile.ui.theme.HiveText
 import kotlinx.coroutines.launch
 
 /**
- * Hive Mobile's Settings → Accounts page: Scrobbling and Soulseek. (Apple Music and Spotify are
- * browse-and-search only — no account sign-in — so they have no row here.) All of it is absent from
- * Hive Clean (see the Clean no-op of [accountsSettings] / [streamingAccountsAvailable]).
+ * Hive Mobile's Settings → Accounts page: Scrobbling (shared, see ScrobbleSettings.kt) and Soulseek
+ * (Mobile only). Apple Music and Spotify are browse-and-search only — no account sign-in — so they have no
+ * row here. Hive Clean's page has Scrobbling alone.
  */
 
-/** Whether the Accounts settings page has anything to show (false in Hive Clean, which hides the entry). */
+/** Whether the Accounts settings page has anything to show (both editions have Scrobbling). */
 fun streamingAccountsAvailable(): Boolean = true
 
-/** The Settings → Accounts sections. Empty in Hive Clean. */
+/** The Settings → Accounts sections. */
 fun LazyListScope.accountsSettings(vm: MainViewModel) {
-    item { Section("Scrobbling", "Send what you play to ListenBrainz or Last.fm.") { ScrobbleRows(vm) } }
+    item { Section("Scrobbling", "Send what you play to ListenBrainz or Last.fm.") { ScrobbleRows() } }
     item { Section("Soulseek", "Download albums from Apple Music and Spotify pages. Hive shares nothing.") { SoulseekRows() } }
 }
 
@@ -67,48 +67,3 @@ private fun SoulseekRows() {
     if (list) DownloadsSheet(onDismiss = { list = false })
 }
 
-@Composable
-private fun ScrobbleRows(vm: MainViewModel) {
-    val svm = rememberStreamingVm()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val s by svm.scrobbler.settings.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    var token by remember(s.listenBrainzToken) { mutableStateOf(s.listenBrainzToken) }
-    var key by remember(s.lastFmKey) { mutableStateOf(s.lastFmKey) }
-    var secret by remember(s.lastFmSecret) { mutableStateOf(s.lastFmSecret) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    SettingRow("ListenBrainz", if (s.listenBrainz && s.listenBrainzToken.isNotBlank()) "On" else "Paste your user token from listenbrainz.org/settings.") {
-        HiveToggle(listOf("Off", "On"), if (s.listenBrainz) 1 else 0, { i -> svm.scrobbler.update { it.copy(listenBrainz = i == 1, listenBrainzToken = token.trim()) } })
-    }
-    Box(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-        HiveField(token, { token = it.trim(); svm.scrobbler.update { st -> st.copy(listenBrainzToken = it.trim()) } }, "User token", type = KeyboardType.Password, modifier = Modifier.fillMaxWidth())
-    }
-    if (s.lastFmSession.isNotBlank()) {
-        SettingRow("Last.fm", "Signed in as ${s.lastFmUser}") {
-            HiveToggle(listOf("Off", "On"), if (s.lastFm) 1 else 0, { i -> svm.scrobbler.update { it.copy(lastFm = i == 1) } })
-        }
-        SettingRow("Sign out of Last.fm", "") { HiveButton("Sign out") { svm.scrobbler.update { it.copy(lastFm = false, lastFmSession = "", lastFmUser = "") } } }
-    } else {
-        SettingRow("Last.fm", "Your API key and shared secret from last.fm/api/account/create, then sign in.") {}
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HiveField(key, { key = it.trim() }, "API key", type = KeyboardType.Ascii, modifier = Modifier.weight(1f))
-            HiveField(secret, { secret = it.trim() }, "Shared secret", type = KeyboardType.Password, modifier = Modifier.weight(1f))
-        }
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HiveButton("Sign in", enabled = key.length >= 16 && secret.length >= 16, primary = s.lastFmPendingToken.isBlank()) {
-                svm.scrobbler.update { it.copy(lastFmKey = key, lastFmSecret = secret) }
-                scope.launch {
-                    runCatching { svm.scrobbler.lastFmAuthUrl() }
-                        .onSuccess { url -> error = null; runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, url)) } }
-                        .onFailure { error = it.message }
-                }
-            }
-            if (s.lastFmPendingToken.isNotBlank()) HiveButton("I've allowed Hive", primary = true) {
-                scope.launch { runCatching { svm.scrobbler.finishLastFm() }.onSuccess { error = null }.onFailure { error = it.message } }
-            }
-        }
-    }
-    if (s.queued > 0) Text("${countOf(s.queued, "listen")} waiting to be sent", style = HiveText.small, color = Hive.colors.textDim, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
-    (error ?: s.lastError)?.let { Text(it, style = HiveText.small, color = Color(0xFFFF8A8A), modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) }
-}

@@ -56,8 +56,8 @@ import java.util.concurrent.TimeUnit
 /**
  * The edition-agnostic core of the Hive application: the library database, Hive Link sync, playback, theme,
  * and the whole shared compliant discovery tier (radio, podcasts, artist images). The two editions subclass
- * it as `HiveApp`: Hive Mobile (F-Droid) adds the Apple Music / Spotify / Soulseek / YouTube Music / Scrobbler
- * / Genius services; Hive Clean (Play) supplies no-op ports, so :streaming and :soulseek are absent from its
+ * it as `HiveApp`: Hive Mobile (F-Droid) adds the Apple Music / Spotify / Soulseek / YouTube Music services;
+ * Hive Clean (Play) supplies no-op ports, so :streaming and :soulseek are absent from its
  * build entirely. Common code casts `applicationContext as HiveApp`, which resolves to whichever edition is
  * built — every member it touches lives here on the base.
  */
@@ -65,12 +65,14 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
     // ---- the pieces each edition supplies (real services in Mobile; no-ops in Clean) ----
     /** YouTube Music full-song streaming (Mobile); a disabled no-op in Clean. */
     abstract override val youTubeMusic: YouTubeMusicPort
-    /** Last.fm / ListenBrainz scrobbling (Mobile); a no-op in Clean. */
-    abstract override val scrobbler: ScrobblerPort
+    /** Last.fm / ListenBrainz scrobbling, in both editions (its own :scrobble module). */
+    override val scrobbler: com.local.hive.mobile.scrobble.Scrobbler by lazy { com.local.hive.mobile.scrobble.Scrobbler(this) }
     /** The Spotify-specific operations common code needs (Mobile); [com.local.hive.mobile.data.NoStreamingGateway] in Clean. */
     abstract val streamingGateway: StreamingGateway
-    /** Lyrics: LRCLIB (compliant, shared) with a Genius fallback in Mobile; LRCLIB-only in Clean. */
-    abstract val lyricsStore: LyricsStore
+    /** Genius lyrics: the fallback tried only when LRCLIB has nothing synced. Both editions. */
+    val genius by lazy { com.local.hive.mobile.discovery.GeniusLyrics() }
+    /** Lyrics: LRCLIB, with Genius as the fallback. Both editions. */
+    val lyricsStore: LyricsStore by lazy { LyricsStore(this, fallback = { a, t -> genius.find(a, t) }) }
     /** Whether this edition updates itself from the PC (Mobile); false in Clean (Google Play forbids self-install). */
     abstract val selfUpdates: Boolean
 

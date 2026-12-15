@@ -1,4 +1,4 @@
-package com.local.hive.mobile.stream
+package com.local.hive.mobile.scrobble
 
 import android.content.Context
 import android.net.Uri

@@ -1,8 +1,5 @@
-package com.local.hive.mobile.stream
+package com.local.hive.mobile.discovery
 
-import com.local.hive.mobile.discovery.Lyrics
-import com.local.hive.mobile.discovery.lyricsNormalize
-import com.local.hive.mobile.discovery.lyricsSearchTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json

@@ -13,8 +13,8 @@ android {
         applicationId = "com.local.hive.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 344
-        versionName = "3.0.179"
+        versionCode = 345
+        versionName = "3.0.180"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -73,6 +73,8 @@ dependencies {
     // form — the Kotlin DSL has no generated accessor for a flavor configuration.)
     "mobileImplementation"(project(":streaming"))
     "mobileImplementation"(project(":soulseek"))
+    // Last.fm / ListenBrainz scrobbling: both editions (it was in :streaming, which Clean leaves out).
+    implementation(project(":scrobble"))
     implementation(project(":widget"))
     implementation(project(":playback"))
     implementation(project(":sync"))

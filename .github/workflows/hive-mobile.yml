@@ -65,7 +65,10 @@ jobs:
         # Google Play edition and is published separately as a signed AAB with an offline upload key.
         # The Wear OS app (:wear) is a standalone APK with no flavors; it ships beside the phone app so
         # the watch can self-update (WearUpdater) instead of needing a cable/adb sideload.
-        run: bash gradlew --no-daemon testMobileDebugUnitTest assembleMobileRelease :wear:testDebugUnitTest :wear:assembleRelease
+        # testDebugUnitTest runs every library module's tests (:core, :playback, :sync, :scrobble, :wearlink,
+        # :wear...); testMobileDebugUnitTest only covers :app. Hive Clean is compiled too, so a change that
+        # breaks the Play edition fails here instead of at its next release.
+        run: bash gradlew --no-daemon testDebugUnitTest testMobileDebugUnitTest assembleMobileRelease :app:compileCleanDebugKotlin :wear:assembleRelease
 
       # Never publishes an APK a phone would refuse: it must be signed by the key it was given.
       - name: Check the signing key

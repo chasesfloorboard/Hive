@@ -29,9 +29,6 @@ class StreamingVm(private val app: HiveApp) {
         )
     }
 
-    // ---- scrobbling (Last.fm / ListenBrainz sign-in lives on the concrete Scrobbler) ----
-    val scrobbler get() = app.scrobbler
-
 }
 
 /** The [StreamingVm] for the running app, remembered for the current composition (Hive Mobile only). */

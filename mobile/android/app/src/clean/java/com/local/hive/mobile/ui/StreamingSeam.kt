@@ -45,10 +45,12 @@ fun Track.replaceableFromSoulseek(context: android.content.Context): Boolean = f
 
 fun replaceFromSoulseek(context: android.content.Context, track: Track, onToast: (String) -> Unit) {}
 
-/** No streaming accounts page in Clean (the Settings entry is hidden). */
-fun streamingAccountsAvailable(): Boolean = false
+/** Clean's Accounts page: Scrobbling (no Apple Music, Spotify or Soulseek). */
+fun streamingAccountsAvailable(): Boolean = true
 
-fun LazyListScope.accountsSettings(vm: MainViewModel) {}
+fun LazyListScope.accountsSettings(vm: MainViewModel) {
+    item { Section("Scrobbling", "Send what you play to ListenBrainz or Last.fm.") { ScrobbleRows() } }
+}
 
 /** No Apple Music / Spotify / Google-Drive tiles in Clean's Browse tab. */
 fun browseStreamingTiles(): List<Pair<Triple<String, String, ImageVector>, String>> = emptyList()

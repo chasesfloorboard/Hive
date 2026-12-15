@@ -1,30 +1,23 @@
 package com.local.hive.mobile
 
-import com.local.hive.mobile.discovery.LyricsStore
-import com.local.hive.mobile.data.ScrobblerPort
 import com.local.hive.mobile.data.StreamingGateway
 import com.local.hive.mobile.data.YouTubeMusicPort
 import kotlinx.coroutines.launch
 
 /**
- * Hive Mobile — the full F-Droid edition. It adds the Apple Music / Spotify / Soulseek / YouTube Music /
- * Scrobbler services on top of the shared [HiveAppBase] (which already carries the compliant discovery tier
+ * Hive Mobile — the full F-Droid edition. It adds the Apple Music / Spotify / Soulseek / YouTube Music
+ * services on top of the shared [HiveAppBase] (scrobbling and lyrics are in the base, for both editions) (which already carries the compliant discovery tier
  * used by both editions), and keeps self-update from the paired PC.
  */
 class HiveApp : HiveAppBase(), com.local.hive.mobile.soulseek.SoulseekHost {
     val appleMusic by lazy { com.local.hive.mobile.stream.AppleMusic() }
     val spotify by lazy { com.local.hive.mobile.stream.Spotify() }
-    /** Genius lyrics — the Mobile-only fallback, tried only when LRCLIB has nothing synced. */
-    val genius by lazy { com.local.hive.mobile.stream.GeniusLyrics() }
 
     // Concrete YouTubeMusic — satisfies both the base's YouTubeMusicPort and SoulseekHost's YouTubeMusic.
     override val youTubeMusic: com.local.hive.mobile.stream.YouTubeMusic by lazy { com.local.hive.mobile.stream.YouTubeMusic(this) }
-    // Concrete Scrobbler — the Settings scrobble section reads its settings/queue beyond the port.
-    override val scrobbler: com.local.hive.mobile.stream.Scrobbler by lazy { com.local.hive.mobile.stream.Scrobbler(this) }
     /** The library re-scan trigger Soulseek asks for after a download lands (SoulseekHost). */
     override val rescan: com.local.hive.mobile.data.RescanTrigger get() = this
     override val streamingGateway: StreamingGateway by lazy { AppStreamingGateway(spotify, appleMusic) }
-    override val lyricsStore: LyricsStore by lazy { com.local.hive.mobile.discovery.LyricsStore(this, fallback = { a, t -> genius.find(a, t) }) }
     override val selfUpdates: Boolean get() = true
 
     /** Soulseek downloads: queued, coming in, and the latest done (SoulseekHost). */
