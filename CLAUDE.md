@@ -41,6 +41,8 @@ phone serials or song lists).
   phone.
 - Explain changes to the user in plain words; they read on a phone.
 
+**Open handoff (2026-12-15):** read `docs/ai/HANDOFF-2026-12-15.md` first: fixes shipped from the cloud while the PC was off, and what's left to check on the PC and phone. Delete the file and this line once done.
+
 **Hive 2.0 (2026-10-14):** MusicBee's features and settings were added (equaliser, crossfade, column browser, organise/convert/tag tools, MusicBee import, layout and theme customisation...). Read `docs/HIVE-2.0.md` before touching any of it; it lists where each feature lives and the headless test recipe.
 
 Hive is a vibe-coded Electron/GStreamer music player at pre-release build 258.
