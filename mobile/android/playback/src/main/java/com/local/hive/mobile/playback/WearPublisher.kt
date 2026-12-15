@@ -57,6 +57,11 @@ class WearPublisher(context: Context) {
         val nextItemData = nextItem?.mediaMetadata?.artworkData
         val nextItemUri = nextItem?.mediaMetadata?.artworkUri
         scope.launch {
+            // The new song and play/pause go to the watch at once; a cover still to be read and shrunk follows
+            // in a second push. Waiting for both covers first is what held a skip back on the watch.
+            val artReady = !state.hasSong || (key != null && (key == artKey || key == nextKey))
+            val nextReady = nextItem == null || (nextItemKey != null && (nextItemKey == nextKey || nextItemKey == artKey))
+            if (!artReady || !nextReady) pushMessage(state, if (artReady) artFor(key, artData, artUri) else null, null)
             val art = if (state.hasSong) artFor(key, artData, artUri) else null
             val nextArt = if (nextItem != null) nextArtFor(nextItemKey, nextItemData, nextItemUri) else null
             pushMessage(state, art, nextArt) // fast path: the open watch app updates near-instantly

@@ -64,6 +64,7 @@ class PhoneLink(context: Context) {
     }
 
     private val capabilityListener = CapabilityClient.OnCapabilityChangedListener { info ->
+        phoneNode = (info.nodes.firstOrNull { it.isNearby } ?: info.nodes.firstOrNull())?.id
         if (info.nodes.isNotEmpty()) {
             heard()
             send(WearLink.CMD_REFRESH)
@@ -74,6 +75,13 @@ class PhoneLink(context: Context) {
 
     // Only reload the cover when the song actually changes, not on every play/pause or position tick.
     private var lastSongKey: String? = null
+    // Which song the prefetched next cover belongs to, so it can stand in when the phone sends a new song
+    // a moment before its cover.
+    private var nextSongKey: String? = null
+
+    // The phone running Hive, once found. Taps go straight to it instead of asking Play services which
+    // phone has Hive before every single tap (that lookup is what made each tap wait).
+    @Volatile private var phoneNode: String? = null
 
     private val listener = DataClient.OnDataChangedListener { events ->
         for (event in events) {
@@ -125,13 +133,24 @@ class PhoneLink(context: Context) {
         _state.value = pushed
         heard()
         val songKey = if (pushed.hasSong) "${pushed.title}\u0000${pushed.artist}\u0000${pushed.durationMs}" else null
+        val curArt = decodeArt(cur)
         if (songKey != lastSongKey) {
             lastSongKey = songKey
-            _artwork.value = decodeArt(cur)
-        } else if (_artwork.value == null && cur != null && cur.isNotEmpty()) {
-            _artwork.value = decodeArt(cur)
+            // The phone sends a new song at once and its cover just after: until then, show the cover the
+            // watch already has for it (the prefetched next one) instead of a blank.
+            val title = "${pushed.title}\u0000${pushed.artist}"
+            _artwork.value = curArt ?: _nextArtwork.value?.takeIf { nextSongKey == title }
+        } else if (curArt != null) {
+            _artwork.value = curArt
         }
-        _nextArtwork.value = decodeArt(next)
+        // A push without the next cover (sent before the phone had it ready) keeps the one already here if
+        // it's still for the same song.
+        val upcoming = pushed.upNext.firstOrNull()?.let { "${it.title}\u0000${it.artist}" }
+        val nextArt = decodeArt(next)
+        if (nextArt != null || upcoming != nextSongKey) {
+            _nextArtwork.value = nextArt
+            nextSongKey = upcoming
+        }
     }
 
     private fun decodeArt(art: ByteArray?): Bitmap? =
@@ -166,6 +185,17 @@ class PhoneLink(context: Context) {
 
     /** Sends [command] to the phone node that advertises Hive. Updates [reachable] from the attempt. */
     private fun send(command: String) {
+        val known = phoneNode
+        if (known != null) {
+            messageClient.sendMessage(known, WearLink.CMD_PATH, command.toByteArray())
+                .addOnSuccessListener { heard() }
+                .addOnFailureListener { phoneNode = null; lookUpAndSend(command) }
+            return
+        }
+        lookUpAndSend(command)
+    }
+
+    private fun lookUpAndSend(command: String) {
         capabilityClient.getCapability(WearLink.CAPABILITY_PHONE, CapabilityClient.FILTER_REACHABLE)
             .addOnSuccessListener { capability ->
                 val node = capability.nodes.firstOrNull { it.isNearby } ?: capability.nodes.firstOrNull()
@@ -173,8 +203,9 @@ class PhoneLink(context: Context) {
                     missed()
                 } else {
                     heard()
+                    phoneNode = node.id
                     messageClient.sendMessage(node.id, WearLink.CMD_PATH, command.toByteArray())
-                        .addOnFailureListener { missed() }
+                        .addOnFailureListener { phoneNode = null; missed() }
                 }
             }
             .addOnFailureListener { missed() }

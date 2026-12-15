@@ -560,7 +560,11 @@ fun SongsScreen(
     val images by vm.playlistImages.collectAsStateWithLifecycle()
     val chosen = imageKey?.let { images[it] }
     val pickImage = rememberPlaylistImagePicker(vm, imageKey)
-    val covers = remember(all, pictures) { pictures?.takeIf { it.isNotEmpty() }?.let { if (it.size >= 4) it else it.take(1) } ?: mosaicCovers(all) }
+    // Favorites (the one collection with liked streamed songs): the newest likes, streamed ones included.
+    val covers = remember(all, pictures, streams, favoritedAt) {
+        pictures?.takeIf { it.isNotEmpty() }?.let { if (it.size >= 4) it else it.take(1) }
+            ?: if (streams.isNotEmpty()) favoritesCovers(all, streams, favoritedAt) else mosaicCovers(all)
+    }
     val firstAlbum = all.firstOrNull()?.albumId
     val colors by produceState<AuraColors?>(null, firstAlbum) { value = firstAlbum?.let { vm.albumColors(it) } }
     val list = rememberLazyListState()

@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.android.gms.wearable.MessageEvent
@@ -27,30 +26,20 @@ class WearControlService : WearableListenerService() {
     }
 
     private fun runCommand(command: String) {
+        // Hive is playing (its service runs in this process): act on its player directly, at once.
+        WearCommands.player?.let { live ->
+            if (command == WearLink.CMD_REFRESH) (WearCommands.publisher ?: WearPublisher(this)).publishFrom(live)
+            else WearCommands.apply(live, command)
+            return
+        }
+        // Not running: start it through a controller, as before.
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         val future = MediaController.Builder(this, token).buildAsync()
         future.addListener({
             val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
             runCatching {
-                if (command.startsWith(WearLink.CMD_PLAY_AT + ":")) {
-                    // Tap on an Up Next row: jump straight to that queue item and play it.
-                    val index = command.substringAfter(':').toIntOrNull()
-                    if (index != null && index in 0 until controller.mediaItemCount) {
-                        if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
-                        controller.seekToDefaultPosition(index)
-                        controller.play()
-                    }
-                } else when (command) {
-                    WearLink.CMD_TOGGLE ->
-                        if (controller.isPlaying) controller.pause()
-                        else {
-                            if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
-                            controller.play()
-                        }
-                    WearLink.CMD_NEXT -> controller.seekToNextMediaItem()
-                    WearLink.CMD_PREVIOUS -> controller.seekToPreviousMediaItem()
-                    WearLink.CMD_REFRESH -> WearPublisher(this).publishFrom(controller)
-                }
+                if (command == WearLink.CMD_REFRESH) WearPublisher(this).publishFrom(controller)
+                else WearCommands.apply(controller, command)
             }
             controller.release()
         }, ContextCompat.getMainExecutor(this))

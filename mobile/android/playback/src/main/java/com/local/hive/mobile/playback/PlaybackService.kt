@@ -731,6 +731,10 @@ class PlaybackService : MediaLibraryService() {
                     .build()
             }
         }
+        // Watch taps reach the session's player directly (see WearCommands): the same crossfade-aware skip
+        // and play as a headset or the car, without building a MediaController for every tap.
+        WearCommands.player = sessionPlayer
+        WearCommands.publisher = wearPublisher
         session = MediaLibrarySession.Builder(this, sessionPlayer, object : MediaLibrarySession.Callback {
             // Every controller (the car, the lock screen, Bluetooth) may use Hive's heart, shuffle and repeat buttons.
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
@@ -1089,6 +1093,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         OpenSongs.ids = emptySet()
+        WearCommands.player = null
+        WearCommands.publisher = null
         wakeLockCheckRunnable?.let { mainHandler.removeCallbacks(it) }
         wakeLockCheckRunnable = null
         screenOff?.let { runCatching { unregisterReceiver(it) } }

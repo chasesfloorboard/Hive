@@ -61,6 +61,8 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.local.hive.mobile.wearlink.WearLink
+import com.local.hive.mobile.wearlink.WearPrediction
+import com.local.hive.mobile.wearlink.WearTap
 import com.local.hive.mobile.wearlink.WearSong
 import com.local.hive.mobile.wearlink.WearState
 import kotlinx.coroutines.delay
@@ -71,7 +73,7 @@ private object Routes {
 }
 
 /** A locally-predicted state (and the cover to show) applied the instant a control is tapped, until the phone's real push reconciles it. */
-private data class Optimistic(val state: WearState, val artwork: Bitmap?)
+private data class Optimistic(val tap: WearTap, val before: WearState, val state: WearState, val artwork: Bitmap?)
 
 @Composable
 fun HiveWearApp(ambient: Boolean = false) {
@@ -102,9 +104,14 @@ fun HiveWearApp(ambient: Boolean = false) {
                 val realState by link.state.collectAsState()
                 val reachable by link.reachable.collectAsState()
                 val realArtwork by link.artwork.collectAsState()
-                LaunchedEffect(realState) { optimistic = null }
+                // The tap's result stays on screen until the phone's state agrees with it -- not until the
+                // phone's next update, which can predate the tap and flick the screen back for a moment.
+                LaunchedEffect(realState) {
+                    val o = optimistic ?: return@LaunchedEffect
+                    if (WearPrediction.settled(o.tap, o.before, o.state, realState)) optimistic = null
+                }
                 // Safety net: if a command is lost and the phone never pushes back, don't strand on a guess.
-                LaunchedEffect(optimistic) { if (optimistic != null) { delay(4000); optimistic = null } }
+                LaunchedEffect(optimistic) { if (optimistic != null) { delay(WearPrediction.GIVE_UP_MS); optimistic = null } }
                 val state = optimistic?.state ?: realState
                 val artwork = optimistic?.artwork ?: realArtwork
                 NowPlayingScreen(
@@ -121,18 +128,21 @@ fun HiveWearApp(ambient: Boolean = false) {
                     upNextCount = state.upNext.size,
                     onToggle = {
                         val base = optimistic?.state ?: realState
-                        optimistic = Optimistic(base.copy(isPlaying = !base.isPlaying), optimistic?.artwork ?: realArtwork)
+                        optimistic = Optimistic(WearTap.TOGGLE, base, base.copy(isPlaying = !base.isPlaying), optimistic?.artwork ?: realArtwork)
                         link.toggle()
                     },
                     onNext = {
                         val base = optimistic?.state ?: realState
-                        // Show the next song and its prefetched cover at once; accent falls back to the cover.
-                        optimistic = Optimistic(WearLink.advanceToNext(base), link.nextArtwork.value ?: optimistic?.artwork ?: realArtwork)
+                        // Show the next song and its prefetched cover at once; accent falls back to the cover. A
+                        // second quick skip has no prefetched cover yet (the phone prefetched only the one after
+                        // the real song), so it shows none rather than the wrong one.
+                        val art = if (optimistic == null) link.nextArtwork.value else null
+                        optimistic = Optimistic(WearTap.NEXT, base, WearLink.advanceToNext(base), art)
                         link.next()
                     },
                     onPrevious = {
                         val base = optimistic?.state ?: realState
-                        optimistic = Optimistic(base.copy(positionMs = 0L), optimistic?.artwork ?: realArtwork)
+                        optimistic = Optimistic(WearTap.PREVIOUS, base, base.copy(positionMs = 0L), optimistic?.artwork ?: realArtwork)
                         link.previous()
                     },
                     onUpNext = { nav.navigate(Routes.UP_NEXT) },
