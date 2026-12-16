@@ -153,8 +153,9 @@ class PhoneLink(context: Context) {
         }
     }
 
+    /** A cover as the watch shows it: bulged to fit the round face (see CoverBulge). */
     private fun decodeArt(art: ByteArray?): Bitmap? =
-        if (art != null && art.isNotEmpty()) runCatching { BitmapFactory.decodeByteArray(art, 0, art.size) }.getOrNull() else null
+        if (art != null && art.isNotEmpty()) runCatching { BitmapFactory.decodeByteArray(art, 0, art.size) }.getOrNull()?.let(com.local.hive.mobile.wear.data.CoverBulge::warp) else null
 
     fun toggle() = send(WearLink.CMD_TOGGLE)
     fun next() = send(WearLink.CMD_NEXT)
@@ -177,7 +178,7 @@ class PhoneLink(context: Context) {
         } else {
             dataClient.getFdForAsset(asset)
                 .addOnSuccessListener { resp ->
-                    _artwork.value = runCatching { resp.inputStream.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                    _artwork.value = runCatching { resp.inputStream.use { BitmapFactory.decodeStream(it) } }.getOrNull()?.let(com.local.hive.mobile.wear.data.CoverBulge::warp)
                 }
                 .addOnFailureListener { _artwork.value = null }
         }
