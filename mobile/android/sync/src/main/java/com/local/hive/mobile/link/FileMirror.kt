@@ -66,7 +66,8 @@ data class MirrorPlan(
  * the same paths, the same bytes. Each side's copy is compared with how it was when
  * both last agreed: the side that changed since is copied to the other; when both
  * changed, the newer wins and the other is kept in Hive's Deleted songs. A file gone
- * from one side is never deleted on the other by itself: the user decides (SongSync.deletions).
+ * from one side is deleted on the other too, at any size (SongSync.applyDeletions), unless half or more of
+ * the library looks gone at once (a folder that didn't read): then the user decides (SongSync.deletions).
  */
 object MirrorPlanner {
     private val AUDIO = Regex("""\.(mp3|flac|m4a|aac|alac|wav|aiff?|ogg|oga|opus|wma|ape|wv|mpc|dsf|dff)$""", RegexOption.IGNORE_CASE)
@@ -103,9 +104,9 @@ object MirrorPlanner {
     }
 
     /**
-     * Whether the one-time "phone wins" pass may delete [gone] files on the PC unasked: not when half or more
-     * of the songs both sides shared look gone (and more than [few]), which is a music folder that didn't
-     * read, not a person deleting songs.
+     * Whether [gone] deletions may be synced to the other side unasked (every run, and the one-time "phone
+     * wins" pass): not when half or more of the songs both sides shared look gone (and more than [few]),
+     * which is a music folder or drive that didn't read, not a person deleting songs.
      */
     fun phoneWinsSafe(gone: Int, agreed: Int, few: Int = 40): Boolean = gone <= few || gone * 2 < gone + agreed
 

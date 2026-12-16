@@ -534,7 +534,10 @@ class SongSync(
         val fromPc = plan.goneFromPc.filter { it.lowercase() !in left }
         val fromPhone = plan.goneFromPhone.filter { it.lowercase() !in left }
         if (fromPc.isEmpty() && fromPhone.isEmpty()) { noteFileDeletions(plan); return }
-        if (fromPc.size + fromPhone.size > UNUSUAL_DELETIONS) { noteFileDeletions(plan); return }
+        // Deletions sync both ways at any size (the user's rule: both sides identical, a file deleted on one is
+        // deleted on the other). Only half or more of the shared library gone at once is held back and asked
+        // about: that's a music folder or drive that didn't read, not a person deleting songs.
+        if (!MirrorPlanner.phoneWinsSafe(fromPc.size + fromPhone.size, plan.agreed.size, UNUSUAL_DELETIONS)) { noteFileDeletions(plan); return }
         fun gone(path: String) = GoneSong(FILE_KEY + path, path.substringAfterLast('/').substringBeforeLast('.'), path.substringBeforeLast('/', ""), "", canDelete = true, file = path)
         if (fromPc.isNotEmpty()) {
             val deleted = mirror.deleteOnPhone(fromPc).toSet()
@@ -565,6 +568,9 @@ class SongSync(
      * download mix-up cleanup. Skipped if so much looks gone that the phone's folder didn't read.
      */
     fun phoneWinsNextSync() {
+        // Files once "left" on one side would keep the two sides different for good: forgotten, so the exact
+        // mirror covers them too.
+        store.leftDeleted = store.leftDeleted.filterNot { it.startsWith(FILE_KEY) }.toSet()
         prefs.edit().putBoolean(PHONE_WINS_ONCE, true).apply()
         schedule(context, now = true)
     }
