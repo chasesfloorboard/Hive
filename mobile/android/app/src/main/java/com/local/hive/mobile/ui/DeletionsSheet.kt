@@ -107,8 +107,10 @@ fun DeletionsSheet(vm: MainViewModel, onDismiss: () -> Unit, onToast: (String) -
                             if (files.isNotEmpty()) onToast(countOf(vm.songSyncOps.deleteFilesOnPhone(files), "file") + " deleted from this phone")
                             val uris = extra.filter { it.file == null }.mapNotNull { it.phone?.uri }
                             if (uris.isNotEmpty()) {
-                                deletingOnPhone = extra.filter { it.file == null }
-                                phoneDelete.launch(IntentSenderRequest.Builder(MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender).build())
+                                DeleteRequest.make(context, uris).getOrNull()?.let { ready ->
+                                    deletingOnPhone = extra.filter { it.file == null }
+                                    phoneDelete.launch(IntentSenderRequest.Builder(ready.sender).build())
+                                } ?: onToast("Those songs are already gone from this phone")
                             }
                         },
                         "Copy back to PC" to { scope.launch { vm.songSyncOps.copyBack(picked); onToast("They'll be copied back on the next sync") } },

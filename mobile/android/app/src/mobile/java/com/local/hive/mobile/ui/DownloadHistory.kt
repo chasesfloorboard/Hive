@@ -60,9 +60,10 @@ internal fun DownloadHistoryDialog(onDismiss: () -> Unit, onRemoved: (Int) -> Un
                             Text("$day · ${countOf(b.entries.size, "file")}${if (here.size < b.entries.size) ", ${here.size} still here" else ""}", style = HiveText.small, color = c.textDim, maxLines = 1)
                         }
                         if (here.isNotEmpty()) HiveButton("Remove") {
-                            removing = here.size
-                            val request = android.provider.MediaStore.createDeleteRequest(context.contentResolver, here)
-                            launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+                            DeleteRequest.make(context, here).getOrNull()?.let { ready ->
+                                removing = ready.count
+                                launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(ready.sender).build())
+                            } ?: run { refresh++ }
                         }
                     }
                 }

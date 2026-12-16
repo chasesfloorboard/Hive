@@ -216,9 +216,13 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
     fun deleteRequest(tracks: List<Track>) {
         if (tracks.isEmpty()) return
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) { toast = "Deleting needs Android 11 or later"; return }
-        deleting = tracks
-        val request = android.provider.MediaStore.createDeleteRequest(context.contentResolver, tracks.map { it.uri })
-        deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+        DeleteRequest.make(context, tracks.map { it.uri }).fold(
+            onSuccess = { ready ->
+                if (ready == null) { toast = "Those songs are already gone"; vm.rescan() }
+                else { deleting = tracks.take(ready.count); deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(ready.sender).build()) }
+            },
+            onFailure = { toast = "Couldn't delete: ${it.message ?: "Android refused"}" },
+        )
     }
     // Picking ends when the page changes.
     LaunchedEffect(route?.id) { selection.clear() }

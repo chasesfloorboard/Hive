@@ -106,8 +106,9 @@ private fun MixUpDialog(list: List<Pair<Track, String>>, onDismiss: () -> Unit, 
             HiveButton("Keep them all") { onDismiss() }
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
             HiveButton("Delete ${countOf(chosen.size, "song")}", primary = true, enabled = chosen.isNotEmpty()) {
-                val request = android.provider.MediaStore.createDeleteRequest(context.contentResolver, chosen.map { it.uri })
-                launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
+                DeleteRequest.make(context, chosen.map { it.uri }).getOrNull()?.let { ready ->
+                    launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(ready.sender).build())
+                } ?: onDeleted() // already gone, or Android refused: nothing to ask about
             }
         }
     }

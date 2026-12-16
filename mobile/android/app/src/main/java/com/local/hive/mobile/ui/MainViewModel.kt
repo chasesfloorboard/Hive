@@ -135,7 +135,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.flowOn(Dispatchers.Default).state(emptyMap())
     val folders: StateFlow<List<NamedCount>> = dao.folders().state(emptyList())
-    val recentlyAdded = dao.recentlyAdded(AUTO_PLAYLIST_SIZE).state(emptyList())
+    // Recently added keeps going: the whole library, newest first (it stopped at 100).
+    val recentlyAdded = dao.recentlyAdded(Int.MAX_VALUE).state(emptyList())
     val mostPlayed = dao.mostPlayed(AUTO_PLAYLIST_SIZE).state(emptyList())
     val topMostPlayed = dao.mostPlayed(25).state(emptyList())
     /** The single most-played album and most-played artist, independent of each other, for the Most Played header.
