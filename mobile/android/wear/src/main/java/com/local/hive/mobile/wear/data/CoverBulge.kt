@@ -6,9 +6,8 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Fits a square cover to the round watch face: instead of cropping the corners off, the whole square is
- * mapped onto the circle, so the middle keeps its shape and the edges bulge out to bend with the rim (the
- * corners end up on the rim's diagonals). Done once per cover, on its pixels, so it also shows in ambient.
+ * Fits a square cover to the round watch face as a fisheye: the middle swells (magnified about 1.5 times)
+ * and the whole square, corners included, bends to fill the circle -- nothing cropped off. Done once per cover, on its pixels, so it also shows in ambient.
  * The mapping is the "elliptical grid" disc-to-square mapping (C. Fong, 2015): smooth, no seams, and almost
  * no change at the centre.
  */
@@ -23,13 +22,28 @@ object CoverBulge {
         return x.coerceIn(-1.0, 1.0) to y.coerceIn(-1.0, 1.0)
     }
 
+    /**
+     * How much the middle swells (the fisheye): a point at distance r from the centre samples the cover at
+     * r·(1 − S + S·r), so the centre is magnified 1/(1 − S) times, easing to none at the rim -- the rim still
+     * maps to the square's edges, so the whole cover still fits the circle.
+     */
+    const val SWELL = 0.35
+
+    /** Where the point (u, v) of the round face samples the square cover: the fisheye swell, then disc-to-square. */
+    fun sample(u: Double, v: Double): Pair<Double, Double> {
+        val r = sqrt(u * u + v * v)
+        if (r == 0.0) return 0.0 to 0.0
+        val k = 1 - SWELL + SWELL * r
+        return squareFromDisc(u * k, v * k)
+    }
+
     /** For each output pixel of an [n]×[n] image, the source pixel it takes (-1: outside the circle). */
     fun table(n: Int): IntArray = IntArray(n * n) { i ->
         val u = 2.0 * (i % n + 0.5) / n - 1.0
         val v = 2.0 * (i / n + 0.5) / n - 1.0
         if (u * u + v * v > 1.0) -1
         else {
-            val (x, y) = squareFromDisc(u, v)
+            val (x, y) = sample(u, v)
             val sx = ((x + 1.0) / 2.0 * n).toInt().coerceIn(0, n - 1)
             val sy = ((y + 1.0) / 2.0 * n).toInt().coerceIn(0, n - 1)
             sy * n + sx
