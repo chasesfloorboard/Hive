@@ -27,7 +27,7 @@ class PcEdits(
 ) {
     @Serializable private data class Tags(val pcId: String, val tags: Map<String, String>, val tries: Int = 0)
     /** A front cover, or with [back] (its place among the back covers, from 0) a back cover; no [file] takes that back cover off. */
-    @Serializable private data class Cover(val pcIds: List<String>, val file: String, val back: Int = -1, val tries: Int = 0)
+    @Serializable internal data class Cover(val pcIds: List<String>, val file: String, val back: Int = -1, val tries: Int = 0)
     @Serializable private data class Pending(val tags: List<Tags> = emptyList(), val covers: List<Cover> = emptyList())
 
     private val file = File(context.filesDir, "pc-edits.json")
@@ -73,7 +73,7 @@ class PcEdits(
         if (ids.isEmpty()) return@withLock
         val f = File(coverDir, "${System.currentTimeMillis()}-${ids.hashCode()}.img").apply { writeBytes(image) }
         val p = load()
-        save(p.copy(covers = p.covers + Cover(ids, f.name)))
+        save(p.copy(covers = queue(p.covers, Cover(ids, f.name))))
     }
 
     suspend fun addBackCover(trackIds: List<Long>, place: Int, image: ByteArray?) = mutex.withLock {
@@ -81,7 +81,15 @@ class PcEdits(
         if (ids.isEmpty()) return@withLock
         val name = image?.let { File(coverDir, "${System.currentTimeMillis()}-${ids.hashCode()}-back$place.img").apply { writeBytes(it) }.name }.orEmpty()
         val p = load()
-        save(p.copy(covers = p.covers + Cover(ids, name, back = place)))
+        save(p.copy(covers = queue(p.covers, Cover(ids, name, back = place))))
+    }
+
+    /** [new] joins the queue, replacing older waiting covers for its songs (see [supersede]); their unused pictures go. */
+    private fun queue(covers: List<Cover>, new: Cover): List<Cover> {
+        val next = supersede(covers, new)
+        val used = next.mapTo(HashSet()) { it.file }
+        covers.filter { it.file.isNotEmpty() && it.file !in used }.forEach { File(coverDir, it.file).delete() }
+        return next
     }
 
     /**
@@ -125,5 +133,21 @@ class PcEdits(
 
     // Tried at many syncs before giving up (a file read-only on the PC): an edit dropped too soon could be
     // lost, as the phone's copy may already count as the same as the PC's (see MainViewModel.saveEdits).
-    private companion object { const val MAX_TRIES = 30 }
+
+    companion object {
+        private const val MAX_TRIES = 30
+
+        /**
+         * The most recent cover is canon: a new front cover (or back cover at one place) takes its songs out of
+         * any older waiting cover for the same slot, so an older one that failed to send can't be retried after
+         * it and overwrite it on the PC. A waiting cover left with no songs is dropped.
+         */
+        internal fun supersede(covers: List<Cover>, new: Cover): List<Cover> {
+            val ids = new.pcIds.toSet()
+            return covers.mapNotNull { c ->
+                if (c.back != new.back) c
+                else c.copy(pcIds = c.pcIds.filterNot { it in ids }).takeIf { it.pcIds.isNotEmpty() }
+            } + new
+        }
+    }
 }
