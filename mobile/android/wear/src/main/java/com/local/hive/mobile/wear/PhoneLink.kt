@@ -95,12 +95,34 @@ class PhoneLink(context: Context) {
 
     // The fast path: the phone pushes state + art as a message, which arrives far sooner than the DataItem
     // syncs, so the song, cover and colour update near-instantly after a skip.
+    // The state shows at once (main thread); covers are decoded and bulged on a background thread, and a cover
+    // the watch already has (same bytes) isn't decoded again. Decoding two covers on the main thread for every
+    // push made taps and scrolling lag.
     private val pushListener = MessageClient.OnMessageReceivedListener { event ->
         if (event.path == WearLink.PUSH_PATH) {
             val (pushed, cur, next) = WearLink.unpack(event.data)
-            applyPush(pushed, cur, next)
+            applyState(pushed)
+            covers.execute {
+                val curArt = curSlot.decode(cur)
+                val nextArt = nextSlot.decode(next)
+                handler.post { applyCovers(pushed, curArt, nextArt) }
+            }
         }
     }
+    private val covers = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** The last cover decoded from a push slot, reused when the same bytes come again. */
+    private inner class CoverSlot {
+        private var bytes: ByteArray? = null
+        private var bitmap: Bitmap? = null
+        fun decode(art: ByteArray?): Bitmap? {
+            if (art == null || art.isEmpty()) return null
+            if (bytes?.contentEquals(art) == true) return bitmap
+            return decodeArt(art).also { bytes = art; bitmap = it }
+        }
+    }
+    private val curSlot = CoverSlot()
+    private val nextSlot = CoverSlot()
 
     fun start() {
         started = true
@@ -120,6 +142,8 @@ class PhoneLink(context: Context) {
         send(WearLink.CMD_REFRESH)
     }
 
+    private fun sameSongAs(a: WearState, b: WearState) = com.local.hive.mobile.wearlink.WearPrediction.sameSong(a, b)
+
     fun stop() {
         started = false
         handler.removeCallbacks(recheck)
@@ -128,12 +152,16 @@ class PhoneLink(context: Context) {
         messageClient.removeListener(pushListener)
     }
 
-    /** Applies a fast message push: state always, current art decoded on a song change, next art cached. */
-    private fun applyPush(pushed: WearState, cur: ByteArray?, next: ByteArray?) {
+    /** A fast message push's state: shown at once. */
+    private fun applyState(pushed: WearState) {
         _state.value = pushed
         heard()
+    }
+
+    /** Its covers, once decoded (main thread): current art on a song change, next art cached. */
+    private fun applyCovers(pushed: WearState, curArt: Bitmap?, nextArt: Bitmap?) {
+        if (_state.value != pushed && !sameSongAs(_state.value, pushed)) return // a newer push took over
         val songKey = if (pushed.hasSong) "${pushed.title}\u0000${pushed.artist}\u0000${pushed.durationMs}" else null
-        val curArt = decodeArt(cur)
         if (songKey != lastSongKey) {
             lastSongKey = songKey
             // The phone sends a new song at once and its cover just after: until then, show the cover the
@@ -146,7 +174,6 @@ class PhoneLink(context: Context) {
         // A push without the next cover (sent before the phone had it ready) keeps the one already here if
         // it's still for the same song.
         val upcoming = pushed.upNext.firstOrNull()?.let { "${it.title}\u0000${it.artist}" }
-        val nextArt = decodeArt(next)
         if (nextArt != null || upcoming != nextSongKey) {
             _nextArtwork.value = nextArt
             nextSongKey = upcoming
