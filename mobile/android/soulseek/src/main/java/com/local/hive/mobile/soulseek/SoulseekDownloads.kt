@@ -97,6 +97,10 @@ class SoulseekSettings(context: Context) {
         (if (keepBoth) ":keepboth" else ""),
     /** Only a lossless copy will do: the song being replaced is already Hive's best lossy one. */
     val losslessOnly: Boolean = false,
+    /** The tap of Download this came from (DownloadLog): one batch for a playlist's songs, an album, a single. */
+    val batch: String = "",
+    /** What that tap was, said plainly: "Favorites: 120 songs", "18 Months", "Losing It". */
+    val batchLabel: String = "",
     /** When downloaded from a liked Apple Music/Spotify album, that favorite's key — so the liked
      *  streaming album turns into the local album in Favorites once the download lands. */
     val favoriteItemKey: String = "",
@@ -578,6 +582,18 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
             resolver.delete(uri, null, null)
             throw e
         }
+        // The permanent record of what Soulseek saved, so a wrong download can be undone exactly.
+        DownloadLog(applicationContext).add(DownloadLog.Entry(
+            batch = request.batch.ifBlank { request.id },
+            batchLabel = request.batchLabel.ifBlank { request.label },
+            kind = request.kind,
+            artist = reqTrack?.artist?.ifBlank { null } ?: request.artist,
+            album = reqTrack?.album?.ifBlank { null } ?: request.album,
+            title = reqTrack?.title?.ifBlank { null } ?: name.substringBeforeLast('.'),
+            uri = uri.toString(),
+            path = folder + safe(name.substringBeforeLast('.')).take(120) + "." + extension,
+            at = System.currentTimeMillis(),
+        ))
         return uri
     }
 

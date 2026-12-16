@@ -369,6 +369,10 @@ private fun ServiceSongRow(vm: MainViewModel, s: StreamTrack, local: Track?, now
  * song.
  */
 fun downloadStreams(context: android.content.Context, songs: List<StreamTrack>, onToast: (String) -> Unit, year: String = "") {
+    // One tap of Download is one batch in the download history (DownloadLog), so it can be undone exactly.
+    val batch = com.local.hive.mobile.soulseek.DownloadLog.newBatch()
+    val day = java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date())
+    val batchLabel = if (songs.size == 1) "${songs.first().title} by ${songs.first().artist}" else "${songs.size} streamed songs, $day"
     songs.groupBy { it.artist.substringBefore(",").trim() to it.album }.forEach { (key, group) ->
         val (artist, album) = key
         val albumArt = group.firstOrNull()?.artworkUrl.orEmpty()
@@ -386,7 +390,8 @@ fun downloadStreams(context: android.content.Context, songs: List<StreamTrack>, 
             com.local.hive.mobile.soulseek.SoulseekRequest(
                 artist, album, tracks,
                 if (group.size == 1 || album.isBlank()) "track" else "album",
-                artworkUrl = albumArt
+                artworkUrl = albumArt,
+                batch = batch, batchLabel = batchLabel,
             ))
     }
     val where = com.local.hive.mobile.soulseek.SoulseekSettings(context).where(context)
@@ -492,6 +497,7 @@ private fun ServiceCollectionScreen(
         com.local.hive.mobile.soulseek.SoulseekWorker.enqueue(context, com.local.hive.mobile.soulseek.SoulseekRequest(
             artist, col.name, tracks,
             if (col.kind == "track") "track" else "album",
+            batch = com.local.hive.mobile.soulseek.DownloadLog.newBatch(), batchLabel = col.name,
             favoriteItemKey = "playlist:" + col.source.lowercase().replace(" ", "") + ":" + col.url,
             keepBoth = keepBoth,
             artworkUrl = albumArt,

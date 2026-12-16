@@ -64,6 +64,13 @@ private fun SoulseekRows() {
     }
     var list by remember { mutableStateOf(false) }
     SettingRow("Downloads", "Albums coming in, song by song, and the latest done.") { HiveButton("Open") { list = true } }
+    var history by remember { mutableStateOf(false) }
+    var removed by remember { mutableStateOf<String?>(null) }
+    SettingRow("Download history", removed ?: "Every download, by when you tapped Download. Undo one exactly.") { HiveButton("Open") { history = true } }
+    if (history) DownloadHistoryDialog(onDismiss = { history = false }, onRemoved = { n ->
+        removed = "Removed ${countOf(n, "song")}"
+        (context.applicationContext as com.local.hive.mobile.HiveApp).requestRescan(delayMs = 0)
+    })
     if (list) DownloadsSheet(onDismiss = { list = false })
 }
 
