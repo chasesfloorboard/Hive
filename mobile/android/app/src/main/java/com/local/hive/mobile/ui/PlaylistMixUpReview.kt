@@ -62,7 +62,9 @@ internal fun PlaylistMixUpOnce(vm: MainViewModel) {
 
 // "-2": 3.0.183/184 wrongly left out every song PC sync had copied (the bad downloads had already gone to
 // the PC), found nothing and marked itself done; this shows the list again, once.
-private const val DONE = "mixup-cleanup-done-2"
+// "-3": in 3.0.185 a tap outside the list counted as "Keep them all" and marked it done unseen; it now ignores
+// outside taps, and this shows it once more.
+private const val DONE = "mixup-cleanup-done-3"
 
 /** Each song the rule picks out, with its album. */
 private suspend fun mixUpSongs(context: android.content.Context, vm: MainViewModel): List<Pair<Track, String>> = withContext(Dispatchers.IO) {
@@ -82,7 +84,8 @@ private fun MixUpDialog(list: List<Pair<Track, String>>, onDismiss: () -> Unit, 
     val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == android.app.Activity.RESULT_OK) onDeleted()
     }
-    HiveDialog(onDismiss = onDismiss) {
+    // Only the buttons close it: a stray tap outside (or Back) mustn't count as an answer.
+    HiveDialog(onDismiss = {}) {
         Text("Clean up the download mix-up", style = HiveText.year, color = c.text)
         Text("On Dec 11 a bug downloaded every playlist\u2019s songs. These are the ones you haven\u2019t liked (whole albums, and albums with a liked song, are kept). Untick any to keep. Your next PC sync deletes the same songs there (to its Trash). This is shown only once.", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
