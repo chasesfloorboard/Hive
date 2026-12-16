@@ -63,6 +63,27 @@ object WearStateStore {
     private fun readShown(context: Context, name: String) =
         File(context.filesDir, name).takeIf { it.isFile && it.length() > 0 }?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path) }.getOrNull() }
 
+    // ---- the cover cache: full-quality covers of the current and upcoming songs, fisheye done (WearCovers) ----
+    private fun coverFile(context: Context, key: String) = File(File(context.filesDir, "covers").apply { mkdirs() }, "$key.jpg")
+
+    /** Keeps a cover the phone sent ahead of time, as shown (fisheye done). Background thread. */
+    fun saveCover(context: Context, key: String, bytes: ByteArray) = runCatching {
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
+        val shown = CoverBulge.warp(bmp)
+        val f = coverFile(context, key)
+        val tmp = File(f.path + ".tmp")
+        tmp.outputStream().use { shown.compress(android.graphics.Bitmap.CompressFormat.JPEG, 94, it) }
+        tmp.renameTo(f)
+        // Never more than a couple of dozen, whatever happens to the phone's clean-up.
+        f.parentFile?.listFiles()?.filter { it.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() }?.drop(24)?.forEach { it.delete() }
+    }
+
+    fun deleteCover(context: Context, key: String) { runCatching { coverFile(context, key).delete() } }
+
+    /** A cached cover as shown, or null if the phone hasn't sent it (yet). */
+    fun cover(context: Context, key: String): android.graphics.Bitmap? =
+        coverFile(context, key).takeIf { it.isFile && it.length() > 0 }?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path) }.getOrNull() }
+
     /** The persisted cover-art file, or null if the current song has none. */
     fun artFile(context: Context): File? =
         File(context.filesDir, ART_FILE).takeIf { it.exists() && it.length() > 0 }

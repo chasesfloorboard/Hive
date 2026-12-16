@@ -26,6 +26,14 @@ class HiveWearListenerService : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         var touched = false
         for (event in events) {
+            // A full-quality cover sent ahead of time (WearCovers): kept on the watch, fisheye done.
+            val coverKey = com.local.hive.mobile.wearlink.WearCovers.keyOf(event.dataItem.uri.path)
+            if (coverKey != null) {
+                if (event.type == DataEvent.TYPE_DELETED) WearStateStore.deleteCover(this, coverKey)
+                else runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap.getAsset(com.local.hive.mobile.wearlink.WearCovers.ART_KEY) }
+                    .getOrNull()?.let { assetBytes(it) }?.let { WearStateStore.saveCover(this, coverKey, it) }
+                continue
+            }
             if (event.dataItem.uri.path != WearLink.STATE_PATH) continue
             touched = true
             if (event.type == DataEvent.TYPE_DELETED) {

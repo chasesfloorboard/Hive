@@ -10,6 +10,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Asset
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
+import com.local.hive.mobile.wearlink.WearCovers
 import com.local.hive.mobile.wearlink.WearLink
 import com.local.hive.mobile.wearlink.WearSong
 import com.local.hive.mobile.wearlink.WearState
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import coil3.toBitmap
 import coil3.request.allowHardware
@@ -65,6 +67,14 @@ class WearPublisher(context: Context) {
         val nextItemKey = nextItem?.mediaId
         val nextItemData = nextItem?.mediaMetadata?.artworkData
         val nextItemUri = nextItem?.mediaMetadata?.artworkUri
+        // The current song and the next few: their full-quality covers go to the watch's storage ahead of time.
+        val window = buildList {
+            if (state.hasSong) add(Triple(WearCovers.key(state.title, state.artist), artData, artUri))
+            for (song in state.upNext.take(WearCovers.AHEAD)) {
+                val m = song.index.takeIf { it in 0 until player.mediaItemCount }?.let { player.getMediaItemAt(it).mediaMetadata } ?: continue
+                add(Triple(WearCovers.key(song.title, song.artist), m.artworkData, m.artworkUri))
+            }
+        }
         scope.launch {
             // Over Bluetooth a picture takes a while, so the watch gets things in order of need, each as its own
             // small message: the song and play/pause at once (a few hundred bytes), then the cover, then the next
@@ -75,6 +85,33 @@ class WearPublisher(context: Context) {
             val nextArt = if (nextItem != null) nextArtFor(nextItemKey, nextItemData, nextItemUri) else null
             if (nextArt != null && (force || nextItemKey != sentNext)) { pushMessage(state, null, nextArt); sentNext = nextItemKey }
             publish(state, art, nextArt)     // DataItem: the Tile, a watch that opens cold, and the next cover ready
+            keepCoversAhead(window)
+        }
+    }
+
+    // Covers on the watch's storage (by WearCovers key), oldest first.
+    private val onWatch = LinkedHashSet<String>()
+    private val coverLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Keeps full-quality covers (480 px, up to ~140 KB, no rush: they go ahead of time) on the watch for [window]
+     * -- the current song and the next few -- and takes off ones well out of it. Synced by the Data Layer in the
+     * background, open or not; the watch keeps each with its fisheye done, so a skip shows a sharp cover at once.
+     */
+    private suspend fun keepCoversAhead(window: List<Triple<String, ByteArray?, Uri?>>) = coverLock.withLock {
+        for ((key, data, uri) in window) {
+            if (key in onWatch) continue
+            val full = decodeArt(data, uri, FULL_MAX, FULL_BUDGET) ?: continue
+            val request = PutDataMapRequest.create(WearCovers.path(key))
+            request.dataMap.putAsset(WearCovers.ART_KEY, Asset.createFromBytes(full))
+            if (runCatching { Tasks.await(dataClient.putDataItem(request.asPutDataRequest().setUrgent())) }.isSuccess) onWatch += key
+        }
+        // Those played or skipped past stay a little (Previous), then go.
+        val keep = window.mapTo(HashSet()) { it.first }
+        val old = onWatch.filter { it !in keep }
+        if (old.size > KEEP_PAST) old.take(old.size - KEEP_PAST).forEach { key ->
+            runCatching { dataClient.deleteDataItems(android.net.Uri.Builder().scheme("wear").authority("*").path(WearCovers.path(key)).build()) }
+            onWatch -= key
         }
     }
 
@@ -125,16 +162,16 @@ class WearPublisher(context: Context) {
      * streamed song, whose cover is a web address the content resolver can't open, so the watch used to get
      * none -- the web, through Hive's image loader (the same one that shows that cover on the phone).
      */
-    private suspend fun decodeArt(artData: ByteArray?, artUri: Uri?): ByteArray? {
+    private suspend fun decodeArt(artData: ByteArray?, artUri: Uri?, maxPx: Int = ART_MAX, budget: Int = ART_BYTE_BUDGET): ByteArray? {
         val raw = artData ?: artUri?.let { uri ->
-            if (uri.scheme == "http" || uri.scheme == "https") webArt(uri)
+            if (uri.scheme == "http" || uri.scheme == "https") webArt(uri, maxPx)
             else runCatching { app.contentResolver.openInputStream(uri)?.use { s -> s.readBytes() } }.getOrNull()
         }
-        return raw?.let { downscale(it) }
+        return raw?.let { downscale(it, maxPx, budget) }
     }
 
-    private suspend fun webArt(uri: Uri): ByteArray? = runCatching {
-        val request = coil3.request.ImageRequest.Builder(app).data(uri.toString()).size(ART_MAX).allowHardware(false).build()
+    private suspend fun webArt(uri: Uri, maxPx: Int = ART_MAX): ByteArray? = runCatching {
+        val request = coil3.request.ImageRequest.Builder(app).data(uri.toString()).size(maxPx).allowHardware(false).build()
         val bitmap = (coil3.SingletonImageLoader.get(app).execute(request) as? coil3.request.SuccessResult)?.image?.toBitmap()
         bitmap?.let { b -> ByteArrayOutputStream().use { out -> b.compress(Bitmap.CompressFormat.JPEG, 95, out); out.toByteArray() } }
     }.getOrNull()
@@ -145,9 +182,9 @@ class WearPublisher(context: Context) {
      * cover rides the size-capped push at the best fidelity that fits, and is never dropped for being a few
      * KB over. At 480 px even a busy cover clears the budget well before the bottom of the quality ladder.
      */
-    private fun downscale(bytes: ByteArray): ByteArray? {
+    private fun downscale(bytes: ByteArray, maxPx: Int = ART_MAX, budget: Int = ART_BYTE_BUDGET): ByteArray? {
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null
-        val scale = min(1f, ART_MAX.toFloat() / max(bmp.width, bmp.height))
+        val scale = min(1f, maxPx.toFloat() / max(bmp.width, bmp.height))
         val out = if (scale < 1f) {
             Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
         } else {
@@ -158,10 +195,16 @@ class WearPublisher(context: Context) {
         fun encode(quality: Int): ByteArray = encoded.getOrPut(quality) {
             ByteArrayOutputStream().use { baos -> out.compress(Bitmap.CompressFormat.JPEG, quality, baos); baos.toByteArray() }
         }
-        return encode(chooseJpegQuality(ART_BYTE_BUDGET) { encode(it).size })
+        return encode(chooseJpegQuality(budget) { encode(it).size })
     }
 
     companion object {
+        /** Full-quality covers sent ahead of time for the watch's storage: the panel's own size, little compression. */
+        private const val FULL_MAX = 480
+        private const val FULL_BUDGET = 140_000
+        /** Covers of songs already past kept on the watch (for Previous). */
+        private const val KEEP_PAST = 4
+
         /** How many upcoming songs to send — enough for a glance on the wrist, not the whole queue. */
         private const val UP_NEXT_MAX = 15
 

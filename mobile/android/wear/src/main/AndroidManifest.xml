@@ -49,6 +49,8 @@
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/hive/now_playing" />
+                <!-- Full-quality covers of the current and upcoming songs, sent ahead of time (WearCovers). -->
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/hive/cover" />
             </intent-filter>
             <!-- A new watch build sent by the phone (see PhoneSentUpdate). -->
             <intent-filter>

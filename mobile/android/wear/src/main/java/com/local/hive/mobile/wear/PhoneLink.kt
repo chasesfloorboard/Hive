@@ -11,6 +11,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.Wearable
 import com.local.hive.mobile.wear.link.PhoneReach
+import com.local.hive.mobile.wearlink.WearCovers
 import com.local.hive.mobile.wearlink.WearLink
 import com.local.hive.mobile.wearlink.WearState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,6 +86,13 @@ class PhoneLink(context: Context) {
 
     private val listener = DataClient.OnDataChangedListener { events ->
         for (event in events) {
+            // A full-quality cover arriving while Hive is open: shown at once if it's the current or next song's.
+            val coverKey = WearCovers.keyOf(event.dataItem.uri.path)
+            if (coverKey != null && event.type == DataEvent.TYPE_CHANGED) {
+                val asset = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap.getAsset(WearCovers.ART_KEY) }.getOrNull()
+                if (asset != null) covers.execute { fullCoverArrived(coverKey, asset) }
+                continue
+            }
             if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == WearLink.STATE_PATH) {
                 heard()
                 apply(event.dataItem)
@@ -103,8 +111,9 @@ class PhoneLink(context: Context) {
             val (pushed, cur, next) = WearLink.unpack(event.data)
             applyState(pushed)
             covers.execute {
-                val curArt = curSlot.decode(cur)
-                val nextArt = nextSlot.decode(next)
+                // The full-quality cover the phone sent ahead of time, when the watch has it; else the quick one.
+                val curArt = (if (pushed.hasSong) cached(WearCovers.key(pushed.title, pushed.artist)) else null) ?: curSlot.decode(cur)
+                val nextArt = pushed.upNext.firstOrNull()?.let { cached(WearCovers.key(it.title, it.artist)) } ?: nextSlot.decode(next)
                 handler.post { applyCovers(pushed, curArt, nextArt) }
             }
         }
@@ -121,6 +130,14 @@ class PhoneLink(context: Context) {
             return decodeArt(art).also { bytes = art; bitmap = it }
         }
     }
+    // The last few cached covers read, so a play/pause doesn't read the same file again.
+    private val recent = object : LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>) = size > 4
+    }
+    /** A full-quality cover from the watch's cover cache (fisheye done), or null. Background thread. */
+    private fun cached(key: String): Bitmap? =
+        synchronized(recent) { recent[key] } ?: com.local.hive.mobile.wear.data.WearStateStore.cover(app, key)?.also { synchronized(recent) { recent[key] = it } }
+
     private val curSlot = CoverSlot()
     private val nextSlot = CoverSlot()
 
@@ -195,6 +212,21 @@ class PhoneLink(context: Context) {
         if (nextArt != null || upcoming != nextSongKey) {
             _nextArtwork.value = nextArt
             nextSongKey = upcoming
+        }
+    }
+
+    /** Background thread: [asset] is the full cover of [key]; if that's the song on screen or next, it replaces the quick one. */
+    private fun fullCoverArrived(key: String, asset: com.google.android.gms.wearable.Asset) {
+        val now = _state.value
+        val isCurrent = now.hasSong && WearCovers.key(now.title, now.artist) == key
+        val isNext = now.upNext.firstOrNull()?.let { WearCovers.key(it.title, it.artist) == key } == true
+        if (!isCurrent && !isNext) return
+        val bytes = runCatching { com.google.android.gms.tasks.Tasks.await(dataClient.getFdForAsset(asset)).inputStream.use { it.readBytes() } }.getOrNull() ?: return
+        val bmp = decodeArt(bytes) ?: return
+        synchronized(recent) { recent[key] = bmp }
+        handler.post {
+            if (isCurrent && _state.value.let { it.hasSong && WearCovers.key(it.title, it.artist) == key }) _artwork.value = bmp
+            if (isNext) _nextArtwork.value = bmp
         }
     }
 
