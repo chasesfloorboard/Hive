@@ -74,7 +74,7 @@ class WearPublisher(context: Context) {
             if (art != null && (force || key != sentArt)) { pushMessage(state, art, null); sentArt = key }
             val nextArt = if (nextItem != null) nextArtFor(nextItemKey, nextItemData, nextItemUri) else null
             if (nextArt != null && (force || nextItemKey != sentNext)) { pushMessage(state, null, nextArt); sentNext = nextItemKey }
-            publish(state, art)              // DataItem: the Tile, and a watch that opens cold
+            publish(state, art, nextArt)     // DataItem: the Tile, a watch that opens cold, and the next cover ready
         }
     }
 
@@ -89,10 +89,12 @@ class WearPublisher(context: Context) {
         for (node in nodes) runCatching { messageClient.sendMessage(node.id, WearLink.PUSH_PATH, payload) }
     }
 
-    private fun publish(state: WearState, art: ByteArray?) {
+    private fun publish(state: WearState, art: ByteArray?, nextArt: ByteArray? = null) {
         val request = PutDataMapRequest.create(WearLink.STATE_PATH)
         request.dataMap.putString(WearLink.STATE_KEY, WearLink.encode(state))
         if (art != null) request.dataMap.putAsset(WearLink.ART_KEY, Asset.createFromBytes(art))
+        // The next song's cover too: the watch keeps it ready (fisheye done) while this song plays, open or not.
+        if (nextArt != null) request.dataMap.putAsset(WearLink.NEXT_ART_KEY, Asset.createFromBytes(nextArt))
         // Never let a Data Layer hiccup touch playback.
         runCatching { dataClient.putDataItem(request.asPutDataRequest().setUrgent()) }
     }

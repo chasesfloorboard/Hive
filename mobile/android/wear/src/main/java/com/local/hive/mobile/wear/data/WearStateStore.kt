@@ -15,6 +15,10 @@ import java.io.File
 object WearStateStore {
     private const val STATE_FILE = "wear_now_playing.json"
     private const val ART_FILE = "wear_now_playing_art.jpg"
+    // The covers as the watch shows them (fisheye done), made in the background so opening Hive or skipping
+    // shows them at once: the current song's and the next song's.
+    private const val SHOWN_FILE = "wear_cover_shown.jpg"
+    private const val NEXT_SHOWN_FILE = "wear_next_cover_shown.jpg"
 
     private val _state = MutableStateFlow(WearState.NONE)
     /** Live state for in-process observers (the Activity), updated as the phone publishes. */
@@ -36,6 +40,28 @@ object WearStateStore {
         if (!f.exists()) return WearState.NONE
         return WearLink.decode(runCatching { f.readText() }.getOrNull())
     }
+
+    /** Prepares and keeps the covers as shown (current and next, fisheye done). Background thread. */
+    fun saveShown(context: Context, cover: ByteArray?, next: ByteArray?) {
+        fun keep(bytes: ByteArray?, name: String) = runCatching {
+            val f = File(context.filesDir, name)
+            val bmp = bytes?.takeIf { it.isNotEmpty() }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+            // No cover (or none for the next song): the old one goes, so a stale cover is never shown.
+            if (bmp == null) { f.delete(); return@runCatching }
+            val shown = CoverBulge.warp(bmp)
+            val tmp = File(context.filesDir, "$name.tmp")
+            tmp.outputStream().use { shown.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+            tmp.renameTo(f)
+        }
+        keep(cover, SHOWN_FILE)
+        keep(next, NEXT_SHOWN_FILE)
+    }
+
+    /** The current and next covers as shown, if prepared: what Hive shows the moment it opens. */
+    fun shownCover(context: Context): android.graphics.Bitmap? = readShown(context, SHOWN_FILE)
+    fun shownNext(context: Context): android.graphics.Bitmap? = readShown(context, NEXT_SHOWN_FILE)
+    private fun readShown(context: Context, name: String) =
+        File(context.filesDir, name).takeIf { it.isFile && it.length() > 0 }?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path) }.getOrNull() }
 
     /** The persisted cover-art file, or null if the current song has none. */
     fun artFile(context: Context): File? =

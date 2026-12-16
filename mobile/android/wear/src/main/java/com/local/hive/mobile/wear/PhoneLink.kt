@@ -129,6 +129,24 @@ class PhoneLink(context: Context) {
         capabilityClient.addListener(capabilityListener, WearLink.CAPABILITY_PHONE)
         dataClient.addListener(listener)
         messageClient.addListener(pushListener)
+        // The covers the watch already made ready in the background (current and next, fisheye done): shown
+        // the moment Hive opens, before anything is asked of the phone.
+        covers.execute {
+            val saved = com.local.hive.mobile.wear.data.WearStateStore.load(app)
+            val cover = com.local.hive.mobile.wear.data.WearStateStore.shownCover(app)
+            val next = com.local.hive.mobile.wear.data.WearStateStore.shownNext(app)
+            handler.post {
+                if (saved.hasSong && _artwork.value == null && cover != null) {
+                    if (_state.value == WearState.NONE) _state.value = saved
+                    lastSongKey = "${saved.title}\u0000${saved.artist}\u0000${saved.durationMs}"
+                    _artwork.value = cover
+                }
+                if (next != null && _nextArtwork.value == null) {
+                    _nextArtwork.value = next
+                    nextSongKey = saved.upNext.firstOrNull()?.let { "${it.title}\u0000${it.artist}" }
+                }
+            }
+        }
         // Pick up whatever the phone last published, even if it hasn't changed since the watch app opened.
         dataClient.dataItems.addOnSuccessListener { buffer ->
             try {

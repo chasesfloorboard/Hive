@@ -34,7 +34,10 @@ class HiveWearListenerService : WearableListenerService() {
                 val map = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap }.getOrNull() ?: continue
                 val state = WearLink.decode(map.getString(WearLink.STATE_KEY))
                 val art = if (state.hasSong) map.getAsset(WearLink.ART_KEY)?.let { assetBytes(it) } else null
+                val next = map.getAsset(WearLink.NEXT_ART_KEY)?.let { assetBytes(it) }
                 WearStateStore.save(this, state, art)
+                // Both covers made ready as shown (fisheye done), so opening Hive or skipping shows them at once.
+                WearStateStore.saveShown(this, art, next)
             }
         }
         events.release()

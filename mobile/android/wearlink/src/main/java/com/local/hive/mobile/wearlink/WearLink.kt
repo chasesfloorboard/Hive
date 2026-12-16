@@ -37,6 +37,9 @@ object WearLink {
     /** DataMap key holding the current song's cover art as a Wearable Asset (downscaled JPEG), if any. */
     const val ART_KEY = "art"
 
+    /** DataMap key holding the NEXT song's cover as an Asset, so the watch has it ready before the skip, open or not. */
+    const val NEXT_ART_KEY = "next_art"
+
     // Transport commands (the message payload at [CMD_PATH], UTF-8).
     const val CMD_TOGGLE = "toggle"
     const val CMD_NEXT = "next"
