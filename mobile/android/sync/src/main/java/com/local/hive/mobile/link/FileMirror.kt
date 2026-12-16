@@ -102,6 +102,13 @@ object MirrorPlanner {
         return path.split('/').none { it.isEmpty() || it == "." || it == ".." }
     }
 
+    /**
+     * Whether the one-time "phone wins" pass may delete [gone] files on the PC unasked: not when half or more
+     * of the songs both sides shared look gone (and more than [few]), which is a music folder that didn't
+     * read, not a person deleting songs.
+     */
+    fun phoneWinsSafe(gone: Int, agreed: Int, few: Int = 40): Boolean = gone <= few || gone * 2 < gone + agreed
+
     /** Whether [key] (lowercase) is [prefixes] or inside one of them. */
     fun under(key: String, prefixes: Collection<String>) = prefixes.any { val p = it.lowercase().trimEnd('/'); key == p || key.startsWith("$p/") }
 

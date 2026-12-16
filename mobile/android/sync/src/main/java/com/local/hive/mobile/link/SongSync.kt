@@ -444,6 +444,12 @@ class SongSync(
             }
             sendReplacements()
             val (plan, conn) = planNow()
+            if (phoneWinsOnce()) {
+                prefs.edit().remove(PHONE_WINS_ONCE).apply()
+                // Every song deleted on this phone whose PC copy can go (the planner's safe list), unasked.
+                val gone = plan.goneFromPhone.mapNotNull { t -> plan.pcKeys[t.id]?.takeIf { it in plan.deletable }?.let { GoneSong(it, t.title, t.artist, t.album, pc = t, canDelete = true) } }
+                if (gone.isNotEmpty()) runCatching { deleteOnPc(gone) }
+            }
             val pcTakesSongs = _state.value.plan?.pcTakesSongs == true
             val uploads = if (pcTakesSongs) plan.toPc else emptyList()
             _state.update { it.copy(total = plan.toPhone.size + uploads.size) }
@@ -514,6 +520,16 @@ class SongSync(
      */
     private suspend fun applyDeletions(conn: HiveLinkClient.Connection, plan: MirrorPlan) {
         val left = leftFiles().mapTo(HashSet()) { it.lowercase() }
+        // Once (see phoneWinsNextSync): every file deleted on this phone goes to the PC's Deleted songs, even
+        // ones once chosen to stay there and however many there are; then the PC's own deletions as usual.
+        if (phoneWinsOnce()) {
+            // Half or more of the shared songs "gone" is a music folder that didn't read (an SD card not
+            // mounted), not deletions: keep the one-time pass for a run that reads properly, and ask as usual.
+            if (!MirrorPlanner.phoneWinsSafe(plan.goneFromPhone.size, plan.agreed.size, UNUSUAL_DELETIONS)) { noteFileDeletions(plan); return }
+            prefs.edit().remove(PHONE_WINS_ONCE).apply()
+            if (plan.goneFromPhone.isNotEmpty()) deleteOnPcNow(conn, plan.goneFromPhone)
+            return applyDeletions(conn, plan.copy(goneFromPhone = emptyList()))
+        }
         val fromPc = plan.goneFromPc.filter { it.lowercase() !in left }
         val fromPhone = plan.goneFromPhone.filter { it.lowercase() !in left }
         if (fromPc.isEmpty() && fromPhone.isEmpty()) { noteFileDeletions(plan); return }
@@ -523,13 +539,32 @@ class SongSync(
             val deleted = mirror.deleteOnPhone(fromPc).toSet()
             announceDeleted(fromPc.filter { it in deleted }.map(::gone), "from this phone (deleted on your PC; kept 30 days)")
         }
-        if (fromPhone.isNotEmpty()) {
-            val deleted = runCatching { client.deleteFiles(conn, fromPhone) }.getOrDefault(emptyList()).toSet()
-            mirror.forget(deleted)
-            announceDeleted(fromPhone.filter { it in deleted }.map(::gone), "on your PC, in Hive's Deleted songs (deleted on this phone)")
-        }
+        if (fromPhone.isNotEmpty()) deleteOnPcNow(conn, fromPhone)
         _deletions.value = Deletions()
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(DELETIONS_NOTIFICATION_ID) }
+    }
+
+    /** Files deleted on this phone, deleted on the PC (to Hive's Deleted songs there), and announced. */
+    private suspend fun deleteOnPcNow(conn: HiveLinkClient.Connection, fromPhone: List<String>) {
+        val deleted = runCatching { client.deleteFiles(conn, fromPhone) }.getOrDefault(emptyList()).toSet()
+        mirror.forget(deleted)
+        announceDeleted(fromPhone.filter { it in deleted }.map { path ->
+            GoneSong(FILE_KEY + path, path.substringAfterLast('/').substringBeforeLast('.'), path.substringBeforeLast('/', ""), "", canDelete = true, file = path)
+        }, "on your PC, in Hive's Deleted songs (deleted on this phone)")
+    }
+
+    private val prefs get() = context.getSharedPreferences("file-mirror", Context.MODE_PRIVATE)
+    private fun phoneWinsOnce() = prefs.getBoolean(PHONE_WINS_ONCE, false)
+
+    /**
+     * One time, the next sync makes the PC match this phone's deletions without asking: every song deleted on
+     * this phone (and still on the PC) goes to the PC's Trash / Deleted songs, however many, including ones
+     * once chosen to stay there. Music only on the PC is untouched and copies to the phone as usual. Set by the
+     * download mix-up cleanup, so the PC loses the same songs the phone just did.
+     */
+    fun phoneWinsNextSync() {
+        prefs.edit().putBoolean(PHONE_WINS_ONCE, true).apply()
+        schedule(context, now = true)
     }
 
     /**
@@ -654,6 +689,7 @@ class SongSync(
         private const val DELETIONS_CHANNEL = "hive-song-deletions-2"
         private const val DELETIONS_NOTIFICATION_ID = 4712
         private const val UNUSUAL_DELETIONS = 40
+        private const val PHONE_WINS_ONCE = "phoneWinsOnce"
         private const val DELETED_NOTIFICATION_ID = 4713
         /** Deletion keys of the file mirror's files: "f:" and the file's path. */
         const val FILE_KEY = "f:"

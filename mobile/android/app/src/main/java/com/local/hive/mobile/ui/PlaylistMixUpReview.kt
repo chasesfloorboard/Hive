@@ -39,13 +39,19 @@ internal fun PlaylistMixUpOnce(vm: MainViewModel) {
     val prefs = remember { context.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
     if (prefs.getBoolean(DONE, false)) return
     val library by vm.tracks.collectAsStateWithLifecycle()
+    // However it ends, the next PC sync makes the PC match this phone's deletions, unasked (the user's
+    // choice: the phone is the source of truth for that one sync).
+    fun finish() {
+        prefs.edit().putBoolean(DONE, true).apply()
+        (context.applicationContext as com.local.hive.mobile.HiveAppBase).songSync.phoneWinsNextSync()
+    }
     var found by remember { mutableStateOf<List<Pair<Track, String>>?>(null) }
     androidx.compose.runtime.LaunchedEffect(library.isNotEmpty()) {
         if (library.isEmpty() || found != null) return@LaunchedEffect
         val list = runCatching { mixUpSongs(context, vm) }.getOrNull() ?: return@LaunchedEffect
-        if (list.isEmpty()) prefs.edit().putBoolean(DONE, true).apply() else found = list
+        if (list.isEmpty()) finish() else found = list
     }
-    val done = { prefs.edit().putBoolean(DONE, true).apply(); found = null }
+    val done = { finish(); found = null }
     found?.let { list ->
         MixUpDialog(list, onDismiss = done, onDeleted = { done(); vm.rescan() })
     }
@@ -79,7 +85,7 @@ private fun MixUpDialog(list: List<Pair<Track, String>>, onDismiss: () -> Unit, 
     }
     HiveDialog(onDismiss = onDismiss) {
         Text("Clean up the download mix-up", style = HiveText.year, color = c.text)
-        Text("On Dec 11 a bug downloaded every playlist\u2019s songs. These are the ones you haven\u2019t liked (whole albums, and albums with a liked song, are kept). Untick any to keep. This is shown only once.", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+        Text("On Dec 11 a bug downloaded every playlist\u2019s songs. These are the ones you haven\u2019t liked (whole albums, and albums with a liked song, are kept). Untick any to keep. Your next PC sync deletes the same songs there (to its Trash). This is shown only once.", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
             items(list, key = { it.first.id }) { (t, album) ->
                 val ticked = t.id !in keep

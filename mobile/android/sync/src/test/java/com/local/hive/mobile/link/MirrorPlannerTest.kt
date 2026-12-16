@@ -179,4 +179,15 @@ class MirrorPlannerTest {
             assertEquals(456L, files.getValue("Artist/Album/track.flac").size)
         } finally { root.deleteRecursively() }
     }
+
+    @Test
+    fun thePhoneWinsPassDeletesACleanupButNotAnUnreadMusicFolder() {
+        // The download cleanup: hundreds of singles gone out of thousands shared -- deleted on the PC.
+        org.junit.Assert.assertTrue(MirrorPlanner.phoneWinsSafe(gone = 600, agreed = 6_000))
+        // A handful is always fine.
+        org.junit.Assert.assertTrue(MirrorPlanner.phoneWinsSafe(gone = 30, agreed = 10))
+        // Most of the library "gone" at once is a folder that didn't read: never deleted unasked.
+        org.junit.Assert.assertFalse(MirrorPlanner.phoneWinsSafe(gone = 6_000, agreed = 100))
+        org.junit.Assert.assertFalse(MirrorPlanner.phoneWinsSafe(gone = 3_000, agreed = 3_000))
+    }
 }
