@@ -64,7 +64,9 @@ internal fun PlaylistMixUpOnce(vm: MainViewModel) {
 // the PC), found nothing and marked itself done; this shows the list again, once.
 // "-3": in 3.0.185 a tap outside the list counted as "Keep them all" and marked it done unseen; it now ignores
 // outside taps, and this shows it once more.
-private const val DONE = "mixup-cleanup-done-3"
+// "-4": 3.0.187 grouped albums by folder, so an artist's downloaded singles (all in Artist/Singles) were kept
+// as a "whole album"; it groups by album tag now and shows the rest once more.
+private const val DONE = "mixup-cleanup-done-4"
 
 /** Each song the rule picks out, with its album. */
 private suspend fun mixUpSongs(context: android.content.Context, vm: MainViewModel): List<Pair<Track, String>> = withContext(Dispatchers.IO) {

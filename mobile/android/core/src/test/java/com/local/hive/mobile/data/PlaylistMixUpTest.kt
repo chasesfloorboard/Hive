@@ -5,8 +5,9 @@ import org.junit.Test
 
 class PlaylistMixUpTest {
     private val inWindow = PlaylistMixUp.FROM_MS + 3_600_000
-    private fun t(id: Long, folder: String, at: Long = inWindow) =
-        Track(id, "Song $id", "Artist", "Album", "", 0, 200_000, 0, 0, 0, "", folder, "$id.flac", at, 0)
+    // The album is the folder's last part, as Soulseek's Artist/Album folders name it.
+    private fun t(id: Long, folder: String, at: Long = inWindow, album: String = folder.substringAfterLast('/'), artist: String = "Artist") =
+        Track(id, "Song $id", artist, album, artist, 0, 200_000, 0, 0, 0, "", folder, "$id.flac", at, 0)
 
     @Test
     fun unlikedSinglesAddedSinceTheBugAreRemoved() {
@@ -30,5 +31,15 @@ class PlaylistMixUpTest {
             t(2, "Music/B/Later playlist download", at = PlaylistMixUp.UNTIL_MS + 1),
         )
         assertEquals(emptyList<Long>(), PlaylistMixUp.candidates(library, loved = emptySet()).map { it.id })
+    }
+
+    @Test
+    fun anArtistsDownloadedSinglesShareAFolderButAreStillSingles() {
+        // Soulseek puts every single of an artist in Artist/Singles: three of them are not a whole album.
+        val singles = listOf("Losing It - Single", "Atmosphere - Single", "Take It Off - Single")
+            .mapIndexed { i, a -> t(40L + i, "Music/Fisher/Singles", album = a, artist = "Fisher") }
+        val wholeAlbum = (50L..53L).map { t(it, "Music/Calvin Harris/18 Months", artist = "Calvin Harris") }
+        val found = PlaylistMixUp.candidates(singles + wholeAlbum, loved = emptySet())
+        assertEquals(setOf(40L, 41L, 42L), found.map { it.id }.toSet())
     }
 }
