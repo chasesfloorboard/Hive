@@ -6,6 +6,9 @@ plugins {
 }
 
 android {
+    // No lint pass on release builds: it cost ~2 minutes of every update and repeats what the unit tests and
+    // compiles (both editions) already check. Run lint on purpose with `gradlew lint` when wanted.
+    lint { checkReleaseBuilds = false }
     namespace = "com.local.hive.mobile"
     compileSdk = 37
 

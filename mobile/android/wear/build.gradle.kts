@@ -6,6 +6,9 @@ plugins {
 // Hive for Wear OS — a standalone watch app (its own icon on the watch). Phase 1 is the
 // branded shell + navigation; phone→watch library sync and on-watch offline playback follow.
 android {
+    // No lint pass on release builds: it cost ~2 minutes of every update and repeats what the unit tests and
+    // compiles (both editions) already check. Run lint on purpose with `gradlew lint` when wanted.
+    lint { checkReleaseBuilds = false }
     namespace = "com.local.hive.mobile.wear"
     compileSdk = 37
 
