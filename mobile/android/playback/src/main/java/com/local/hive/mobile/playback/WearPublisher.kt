@@ -18,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import coil3.toBitmap
+import coil3.request.allowHardware
 import kotlin.math.max
 import kotlin.math.min
 
@@ -89,7 +91,7 @@ class WearPublisher(context: Context) {
     }
 
     /** Cover art for the current song as a small JPEG, cached by media id; null if the song has none. */
-    private fun artFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
+    private suspend fun artFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
         if (key != null && key == artKey) return artBytes
         // Forward skip: the song we just played as "next" is now current — reuse it, no re-decode.
         if (key != null && key == nextKey) { artKey = key; artBytes = nextBytes; return nextBytes }
@@ -100,7 +102,7 @@ class WearPublisher(context: Context) {
     }
 
     /** Cover art for the upcoming song, cached in its own slot; reuses the current slot if they coincide. */
-    private fun nextArtFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
+    private suspend fun nextArtFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
         if (key != null && key == nextKey) return nextBytes
         if (key != null && key == artKey) { nextKey = key; nextBytes = artBytes; return artBytes }
         val scaled = decodeArt(artData, artUri)
@@ -109,13 +111,24 @@ class WearPublisher(context: Context) {
         return scaled
     }
 
-    /** Reads the raw cover (from bytes or a content URI) and shrinks it to a small JPEG; null if none. */
-    private fun decodeArt(artData: ByteArray?, artUri: Uri?): ByteArray? {
-        val raw = artData ?: artUri?.let {
-            runCatching { app.contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull()
+    /**
+     * Reads the raw cover and shrinks it to a small JPEG; null if none. From bytes, a content URI, or -- for a
+     * streamed song, whose cover is a web address the content resolver can't open, so the watch used to get
+     * none -- the web, through Hive's image loader (the same one that shows that cover on the phone).
+     */
+    private suspend fun decodeArt(artData: ByteArray?, artUri: Uri?): ByteArray? {
+        val raw = artData ?: artUri?.let { uri ->
+            if (uri.scheme == "http" || uri.scheme == "https") webArt(uri)
+            else runCatching { app.contentResolver.openInputStream(uri)?.use { s -> s.readBytes() } }.getOrNull()
         }
         return raw?.let { downscale(it) }
     }
+
+    private suspend fun webArt(uri: Uri): ByteArray? = runCatching {
+        val request = coil3.request.ImageRequest.Builder(app).data(uri.toString()).size(ART_MAX).allowHardware(false).build()
+        val bitmap = (coil3.SingletonImageLoader.get(app).execute(request) as? coil3.request.SuccessResult)?.image?.toBitmap()
+        bitmap?.let { b -> ByteArrayOutputStream().use { out -> b.compress(Bitmap.CompressFormat.JPEG, 95, out); out.toByteArray() } }
+    }.getOrNull()
 
     /**
      * Decodes, shrinks to [ART_MAX] px on the long edge (the watch panel is 480 px and the cover fills it),

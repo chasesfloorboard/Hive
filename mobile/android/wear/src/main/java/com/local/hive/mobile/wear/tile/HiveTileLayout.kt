@@ -217,7 +217,8 @@ object HiveTileLayout {
 
     private fun artResource(context: Context): ResourceBuilders.ImageResource? {
         val file = WearStateStore.artFile(context) ?: return null
-        val decoded = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull() ?: return null
+        // Bulged to the round face like every cover on the watch (see CoverBulge).
+        val decoded = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()?.let(com.local.hive.mobile.wear.data.CoverBulge::warp) ?: return null
         val size = 160
         val scaled = Bitmap.createScaledBitmap(decoded, size, size, true).copy(Bitmap.Config.RGB_565, false)
         val buffer = ByteBuffer.allocate(scaled.byteCount)
