@@ -25,9 +25,11 @@ class PcEdits(
     /** The PC's songs as last fetched: finds the PC copy of a song that hasn't been matched yet. */
     private val pcTracks: () -> List<PcTrack> = { emptyList() },
 ) {
-    @Serializable private data class Tags(val pcId: String, val tags: Map<String, String>, val tries: Int = 0)
+    /** [base]: the PC's value of each field when it was first queued (PcWins: the PC wins a field it changed since). */
+    @Serializable private data class Tags(val pcId: String, val tags: Map<String, String>, val tries: Int = 0, val base: Map<String, String> = emptyMap())
     /** A front cover, or with [back] (its place among the back covers, from 0) a back cover; no [file] takes that back cover off. */
-    @Serializable internal data class Cover(val pcIds: List<String>, val file: String, val back: Int = -1, val tries: Int = 0)
+    /** [base]: each song's PC cover fingerprint when queued (front covers): the PC wins a cover it changed since. */
+    @Serializable internal data class Cover(val pcIds: List<String>, val file: String, val back: Int = -1, val tries: Int = 0, val base: Map<String, String> = emptyMap())
     @Serializable private data class Pending(val tags: List<Tags> = emptyList(), val covers: List<Cover> = emptyList())
 
     private val file = File(context.filesDir, "pc-edits.json")
@@ -64,8 +66,17 @@ class PcEdits(
         if (ids.isEmpty()) return@withLock
         val p = load()
         val merged = p.tags.associate { it.pcId to it.tags }.toMutableMap()
-        for ((trackId, edit) in edits) ids[trackId]?.let { pc -> merged[pc] = merged[pc].orEmpty() + edit.pcTags() }
-        save(p.copy(tags = merged.map { (k, v) -> Tags(k, v) }))
+        // The PC's values when each field was first queued since the last sync (an older base is kept: the
+        // overlap counts from the last sync).
+        val bases = p.tags.associate { it.pcId to it.base }.toMutableMap()
+        val pcNow = pcTracks().associateBy { it.id }
+        for ((trackId, edit) in edits) ids[trackId]?.let { pc ->
+            val fields = edit.pcTags()
+            merged[pc] = merged[pc].orEmpty() + fields
+            val pcSong = pcNow[pc]
+            if (pcSong != null) bases[pc] = fields.keys.mapNotNull { k -> PcWins.field(pcSong, k)?.let { k to it } }.toMap() + bases[pc].orEmpty()
+        }
+        save(p.copy(tags = merged.map { (k, v) -> Tags(k, v, base = bases[k].orEmpty()) }))
     }
 
     suspend fun addCover(trackIds: List<Long>, image: ByteArray) = mutex.withLock {
@@ -73,7 +84,11 @@ class PcEdits(
         if (ids.isEmpty()) return@withLock
         val f = File(coverDir, "${System.currentTimeMillis()}-${ids.hashCode()}.img").apply { writeBytes(image) }
         val p = load()
-        save(p.copy(covers = queue(p.covers, Cover(ids, f.name))))
+        // Each song's PC cover when first queued since the last sync (kept from an older waiting cover).
+        val earlier = p.covers.filter { it.back < 0 }.flatMap { c -> c.base.entries }.associate { it.key to it.value }
+        val pcNow = pcTracks().associateBy { it.id }
+        val base = ids.mapNotNull { id -> (earlier[id] ?: pcNow[id]?.cover)?.let { id to it } }.toMap()
+        save(p.copy(covers = queue(p.covers, Cover(ids, f.name, base = base))))
     }
 
     suspend fun addBackCover(trackIds: List<Long>, place: Int, image: ByteArray?) = mutex.withLock {
@@ -99,6 +114,19 @@ class PcEdits(
     suspend fun send(conn: HiveLinkClient.Connection) = mutex.withLock {
         var p = load()
         if (p.tags.isEmpty() && p.covers.isEmpty()) return@withLock
+        // The PC wins what it changed too since an edit was queued (PcWins): those fields and covers aren't sent.
+        val pcNow = runCatching { client.library(conn).tracks.associateBy { it.id } }.getOrNull()
+        if (pcNow != null) {
+            p = p.copy(
+                tags = p.tags.map { it.copy(tags = PcWins.keep(it.tags, it.base, pcNow[it.pcId])) }.filter { it.tags.isNotEmpty() },
+                covers = p.covers.mapNotNull { c ->
+                    if (c.back >= 0) c
+                    else c.copy(pcIds = c.pcIds.filterNot { id -> PcWins.pcChanged(c.base[id], pcNow[id]?.cover) })
+                        .takeIf { it.pcIds.isNotEmpty() } ?: run { if (c.file.isNotEmpty()) File(coverDir, c.file).delete(); null }
+                },
+            )
+            save(p)
+        }
         try {
             if (p.tags.isNotEmpty()) {
                 // Only edits Hive says it wrote are done; the rest are sent again next sync (a file
