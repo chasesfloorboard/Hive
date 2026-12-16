@@ -37,33 +37,63 @@ object CoverBulge {
         return squareFromDisc(u * k, v * k)
     }
 
-    /** For each output pixel of an [n]×[n] image, the source pixel it takes (-1: outside the circle). */
-    fun table(n: Int): IntArray = IntArray(n * n) { i ->
-        val u = 2.0 * (i % n + 0.5) / n - 1.0
-        val v = 2.0 * (i / n + 0.5) / n - 1.0
-        if (u * u + v * v > 1.0) -1
-        else {
+    /**
+     * For each output pixel of an [n]x[n] image, where it samples the cover, as fractions of its width and
+     * height (0..1, two floats per pixel); NaN outside the circle.
+     */
+    fun coords(n: Int): FloatArray {
+        val out = FloatArray(n * n * 2)
+        for (i in 0 until n * n) {
+            val u = 2.0 * (i % n + 0.5) / n - 1.0
+            val v = 2.0 * (i / n + 0.5) / n - 1.0
+            if (u * u + v * v > 1.0) { out[2 * i] = Float.NaN; out[2 * i + 1] = Float.NaN; continue }
             val (x, y) = sample(u, v)
-            val sx = ((x + 1.0) / 2.0 * n).toInt().coerceIn(0, n - 1)
-            val sy = ((y + 1.0) / 2.0 * n).toInt().coerceIn(0, n - 1)
-            sy * n + sx
+            out[2 * i] = ((x + 1.0) / 2.0).toFloat()
+            out[2 * i + 1] = ((y + 1.0) / 2.0).toFloat()
         }
+        return out
     }
 
-    private const val MAX_SIDE = 480 // the watch panel; the phone sends covers at most this size
-    @Volatile private var cached: Pair<Int, IntArray>? = null
+    /** The output size: the watch panel's, so the swell is drawn at full resolution, not stretched after. */
+    private const val OUT_SIDE = 480
+    /** A bigger cover is shrunk to this first (the phone sends 360 px). */
+    private const val MAX_SOURCE = 720
+    @Volatile private var cached: FloatArray? = null
 
-    /** The cover, centre-cropped to a square and bulged to the round face. Outside the circle is black. */
+    /**
+     * The cover, centre-cropped to a square and bulged to the round face, each pixel blended from the four
+     * nearest of the cover (bilinear: smooth edges, no jaggies). Outside the circle is black.
+     */
     fun warp(src: Bitmap): Bitmap = runCatching {
         val crop = min(src.width, src.height)
-        val side = min(crop, MAX_SIDE)
-        if (side < 8) return src
+        if (crop < 8) return src
+        val side = min(crop, MAX_SOURCE)
         val square = Bitmap.createBitmap(src, (src.width - crop) / 2, (src.height - crop) / 2, crop, crop)
             .let { if (crop == side) it else Bitmap.createScaledBitmap(it, side, side, true) }
-        val map = cached?.takeIf { it.first == side }?.second ?: table(side).also { cached = side to it }
-        val pixels = IntArray(side * side).also { square.getPixels(it, 0, side, 0, 0, side, side) }
+        val px = IntArray(side * side).also { square.getPixels(it, 0, side, 0, 0, side, side) }
+        val n = OUT_SIDE
+        val map = cached ?: coords(n).also { cached = it }
         val black = 0xFF000000.toInt()
-        val out = IntArray(side * side) { i -> map[i].let { j -> if (j < 0) black else pixels[j] } }
-        Bitmap.createBitmap(out, side, side, Bitmap.Config.ARGB_8888)
+        val last = (side - 1).toFloat()
+        val out = IntArray(n * n) { i ->
+            val fx = map[2 * i]
+            if (fx.isNaN()) black else bilinear(px, side, fx * last, map[2 * i + 1] * last)
+        }
+        Bitmap.createBitmap(out, n, n, Bitmap.Config.ARGB_8888)
     }.getOrDefault(src)
+
+    /** The colour at (x, y) between pixels, blended from the four around it. */
+    internal fun bilinear(px: IntArray, side: Int, x: Float, y: Float): Int {
+        val x0 = x.toInt().coerceIn(0, side - 1); val y0 = y.toInt().coerceIn(0, side - 1)
+        val x1 = min(x0 + 1, side - 1); val y1 = min(y0 + 1, side - 1)
+        val ax = x - x0; val ay = y - y0
+        val a = px[y0 * side + x0]; val b = px[y0 * side + x1]; val c = px[y1 * side + x0]; val d = px[y1 * side + x1]
+        fun ch(shift: Int): Int {
+            fun g(p: Int) = (p ushr shift) and 0xFF
+            val top = g(a) + (g(b) - g(a)) * ax
+            val bottom = g(c) + (g(d) - g(c)) * ax
+            return (top + (bottom - top) * ay + 0.5f).toInt().coerceIn(0, 255)
+        }
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
 }

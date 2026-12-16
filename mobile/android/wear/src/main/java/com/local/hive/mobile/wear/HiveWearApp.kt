@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -215,11 +216,13 @@ private fun NowPlayingScreen(
                 // top/bottom gradient keeps it visible in the middle while the time, title and buttons stay
                 // legible over it (text also carries a shadow).
                 if (artwork != null) {
+                    // A very light blur while the controls are up, so they read clearly over the cover. (The
+                    // dozing view shows the cover sharp, with no controls over it.)
                     Image(
                         bitmap = artwork.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().blur(2.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle),
                     )
                     Box(
                         Modifier.fillMaxSize().background(

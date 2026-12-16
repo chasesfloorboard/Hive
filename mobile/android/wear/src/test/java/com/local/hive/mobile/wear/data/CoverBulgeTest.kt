@@ -30,10 +30,19 @@ class CoverBulgeTest {
     @Test
     fun everyPixelInsideTheCircleSamplesTheCoverAndOutsideIsBlank() {
         val n = 40
-        val t = CoverBulge.table(n)
-        assertEquals(-1, t[0])                          // top-left corner: outside the circle
-        assertEquals((n / 2) * n + n / 2, t[(n / 2) * n + n / 2]) // centre samples the centre
-        assertTrue(t.filter { it >= 0 }.all { it in 0 until n * n })
+        val c = CoverBulge.coords(n)
+        assertTrue(c[0].isNaN())                                  // top-left corner: outside the circle
+        val mid = 2 * ((n / 2) * n + n / 2)
+        assertEquals(0.5, c[mid].toDouble(), 0.03)                // the centre samples the cover's centre
+        assertTrue((0 until n * n).filter { !c[2 * it].isNaN() }.all { c[2 * it] in 0f..1f && c[2 * it + 1] in 0f..1f })
+    }
+
+    @Test
+    fun pixelsBetweenTwoColoursBlendSmoothly() {
+        // A 2x1 strip, black then white: halfway between them is mid-grey, not one or the other.
+        val px = intArrayOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
+        val mid = CoverBulge.bilinear(px, 2, 0.5f, 0f)
+        assertEquals(128, (mid shr 16) and 0xFF)
     }
 
     private fun squareCheck(u: Double, v: Double, x: Double, y: Double) {
