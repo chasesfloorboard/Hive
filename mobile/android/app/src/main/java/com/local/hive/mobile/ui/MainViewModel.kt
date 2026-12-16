@@ -218,7 +218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun artistTracks(artist: String) = dao.artistTracks(artist)
     fun genreTracks(genre: String) = dao.genreTracks(genre)
     fun folderTracks(folder: String) = dao.folderTracks(folder)
-    /** Songs whose title, artist or album hold every word of [query], in any order, ignoring case, accents and punctuation. */
+    /** Songs whose title, artist or album hold every word of [query], in any order, ignoring case, accents and punctuation: all of them, best matches first. */
     suspend fun search(query: String): List<Track> {
         val q = LibrarySort.words(query)
         if (q.isEmpty()) return emptyList()
@@ -243,7 +243,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 )
-                .take(300)
         }
     }
     private var searchIndex: Pair<List<Track>, List<String>>? = null

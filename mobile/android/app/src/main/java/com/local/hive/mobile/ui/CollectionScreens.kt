@@ -687,7 +687,6 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
                             }
                         }.thenByDescending { it.trackCount }
                     )
-                    .take(8)
             }
         }
     }
@@ -711,7 +710,6 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
                             }
                         }
                     )
-                    .take(30)
             }
         }
     }
@@ -732,7 +730,6 @@ fun SearchScreen(vm: MainViewModel, actions: TrackActions, bottomPadding: Dp, on
                             }
                         }.thenByDescending { it.trackCount }
                     )
-                    .take(6)
             }
         }
     }
