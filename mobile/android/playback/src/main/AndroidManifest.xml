@@ -39,6 +39,11 @@
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/hive/command" />
             </intent-filter>
+            <!-- The watch's Hive version, so the phone can send it a newer build (WatchAppUpdater). -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/hive/wear/version" />
+            </intent-filter>
         </service>
     </application>
 </manifest>

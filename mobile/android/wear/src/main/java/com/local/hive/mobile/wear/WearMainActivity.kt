@@ -36,6 +36,8 @@ class WearMainActivity : ComponentActivity() {
         ensureNotificationPermission()
         // Keep the watch app current on its own (no adb/cable/Wi-Fi pairing): see WearUpdater.
         com.local.hive.mobile.wear.update.WearUpdater(this).checkInBackground()
+        // ...and tell the phone this version, so it sends a newer one itself (see PhoneSentUpdate).
+        com.local.hive.mobile.wear.update.PhoneSentUpdate.reportVersion(this)
         setContent { HiveWearApp(ambient = ambient) }
     }
 

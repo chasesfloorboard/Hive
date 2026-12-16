@@ -75,16 +75,16 @@ class WearUpdater(private val context: Context) {
 
     private fun clearStale(keep: File?) { dir.listFiles()?.forEach { if (it.name.startsWith("HiveWear-") && it != keep) it.delete() } }
 
-    private fun install(apk: File, versionName: String) {
+    /** Installs [apk] (already checked against its size and SHA-256), from GitHub or sent by the phone. */
+    internal fun install(apk: File, versionName: String) {
         // The first time, Android needs the user to allow Hive to install apps (a one-off grant on the watch).
         if (!context.packageManager.canRequestPackageInstalls()) {
             log("asking to allow installs")
-            runCatching {
-                context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
+            val allow = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(allow) }
+            // From the background (an update the phone sent) Android doesn't open screens: ask with a notification.
+            notifyUser(context, "Allow Hive to update itself", "Tap, then allow Hive. Updates from your phone install on their own after that.", allow)
             return
         }
         log("installing $versionName")
@@ -143,6 +143,9 @@ class WearUpdater(private val context: Context) {
                     else intent.getParcelableExtra(Intent.EXTRA_INTENT)
                     ) ?: return
                 runCatching { context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                // Hive isn't on screen (an update the phone sent): Android won't open the confirm screen from the
+                // background, so it waits behind a notification. Only the first update asks; later ones don't.
+                notifyUser(context, "Hive update ready", "Tap to install the new version of Hive.", confirm)
             } else {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 runCatching { File(context.filesDir, "wear-update-log.txt").appendText("${System.currentTimeMillis()} install result $status $message\n") }
@@ -155,7 +158,24 @@ class WearUpdater(private val context: Context) {
         /** Hive's GitHub release (tag "hive-mobile"): HiveWear.json + HiveWear.apk, replaced on each watch build. */
         const val ONLINE = "https://github.com/chasesfloorboard/Hive/releases/download/hive-mobile"
 
-        private fun sha256(f: File): String {
+        private const val UPDATE_CHANNEL = "hive-updates"
+
+        /** A notification that opens [intent] when tapped: how the watch asks for the one tap an update needs. */
+        fun notifyUser(context: Context, title: String, text: String, intent: Intent) = runCatching {
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+            if (nm.getNotificationChannel(UPDATE_CHANNEL) == null) {
+                nm.createNotificationChannel(android.app.NotificationChannel(UPDATE_CHANNEL, "Hive updates", android.app.NotificationManager.IMPORTANCE_HIGH))
+            }
+            val open = PendingIntent.getActivity(context, 7, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = android.app.Notification.Builder(context, UPDATE_CHANNEL)
+                .setSmallIcon(com.local.hive.mobile.wear.R.drawable.ic_hive_mono)
+                .setContentTitle(title).setContentText(text)
+                .setContentIntent(open).setAutoCancel(true)
+                .build()
+            nm.notify(7, n)
+        }
+
+        internal fun sha256(f: File): String {
             val md = MessageDigest.getInstance("SHA-256")
             f.inputStream().use { input ->
                 val buf = ByteArray(1 shl 16)

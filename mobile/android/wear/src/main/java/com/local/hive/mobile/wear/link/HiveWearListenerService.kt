@@ -50,6 +50,13 @@ class HiveWearListenerService : WearableListenerService() {
         }
     }
 
+    /** A new watch build the phone sends (see PhoneSentUpdate). */
+    override fun onChannelOpened(channel: com.google.android.gms.wearable.ChannelClient.Channel) {
+        if (channel.path.startsWith(com.local.hive.mobile.wearlink.WearUpdateLink.APK_PATH_PREFIX)) {
+            com.local.hive.mobile.wear.update.PhoneSentUpdate.receive(this, channel)
+        }
+    }
+
     /** Pulls an Asset's bytes; runs on the service's binder thread, so the blocking await is fine. */
     private fun assetBytes(asset: Asset): ByteArray? = runCatching {
         val resp = Tasks.await(Wearable.getDataClient(this).getFdForAsset(asset))

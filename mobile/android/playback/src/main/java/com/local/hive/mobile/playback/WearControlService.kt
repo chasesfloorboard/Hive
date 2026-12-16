@@ -19,6 +19,20 @@ import com.local.hive.mobile.wearlink.WearLink
 class WearControlService : WearableListenerService() {
     private val main = Handler(Looper.getMainLooper())
 
+    /** The watch said which version of Hive it runs: send it a newer one if there is one (see WatchAppUpdater). */
+    override fun onDataChanged(events: com.google.android.gms.wearable.DataEventBuffer) {
+        val reports = events.filter { it.type == com.google.android.gms.wearable.DataEvent.TYPE_CHANGED && it.dataItem.uri.path == com.local.hive.mobile.wearlink.WearUpdateLink.VERSION_PATH }
+            .mapNotNull { e ->
+                val code = runCatching { com.google.android.gms.wearable.DataMapItem.fromDataItem(e.dataItem).dataMap.getLong(com.local.hive.mobile.wearlink.WearUpdateLink.VERSION_KEY) }.getOrNull()
+                val node = e.dataItem.uri.host
+                if (code != null && node != null) node to code else null
+            }
+        events.release()
+        if (reports.isEmpty()) return
+        // A download and transfer: on its own thread, not the service's.
+        Thread({ reports.forEach { (node, code) -> runCatching { WatchAppUpdater(applicationContext).onWatchVersion(node, code) } } }, "hive-watch-update").start()
+    }
+
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path != WearLink.CMD_PATH) return
         val command = String(event.data, Charsets.UTF_8)
