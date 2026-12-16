@@ -109,6 +109,24 @@ object MirrorPlanner {
      */
     fun phoneWinsSafe(gone: Int, agreed: Int, few: Int = 40): Boolean = gone <= few || gone * 2 < gone + agreed
 
+    /**
+     * The one-time exact mirror of the phone (the user's choice, see SongSync.phoneWinsNextSync): [plan] as the
+     * phone would have it. Files only on the PC are not copied to the phone but deleted on the PC (returned,
+     * by the PC's paths, for its Deleted songs); files the PC deleted that the phone still has are copied back
+     * up instead of deleted from the phone; a file changed on both sides keeps the phone's copy (the PC's
+     * change isn't brought over). Deletions on the phone stay in goneFromPhone, for the caller to apply.
+     * [phoneHere]: the phone's files by its own paths.
+     */
+    fun phoneWins(plan: MirrorPlan, phoneHere: Collection<String>): Pair<MirrorPlan, List<String>> {
+        val here = phoneHere.mapTo(HashSet()) { it.lowercase() }
+        fun onPhone(pcPath: String) = phonePath(pcPath).lowercase() in here
+        val pcOnly = plan.toPhone.filterNot(::onPhone)
+        val upload = (plan.toPc + plan.goneFromPc).distinct()
+        return plan.copy(
+            toPhone = emptyList(), toPc = upload, keepPhoneFirst = emptySet(), goneFromPc = emptyList(), bytesToPhone = 0,
+        ) to pcOnly
+    }
+
     /** Whether [key] (lowercase) is [prefixes] or inside one of them. */
     fun under(key: String, prefixes: Collection<String>) = prefixes.any { val p = it.lowercase().trimEnd('/'); key == p || key.startsWith("$p/") }
 
@@ -316,10 +334,12 @@ class FileMirror(private val context: Context) {
         tagSync: Boolean = false,
         /** Called once the run's plan is ready (avoids a second full folder walk / PC list fetch). */
         onPlan: (MirrorPlan) -> Unit = {},
+        /** This run makes the PC an exact copy of the phone (once; see MirrorPlanner.phoneWins). */
+        phoneWins: Boolean = false,
     ): Result {
         val root = root() ?: throw IOException("Hive can't reach this phone's music folder (allow All files access).")
         // One run at a time (the ledger is held in memory for the run and saved by it).
-        return gate.withLock { runLocked(client, conn, left, budget, root, step, allowMany, tagSync, onPlan) }
+        return gate.withLock { runLocked(client, conn, left, budget, root, step, allowMany, tagSync, onPlan, phoneWins) }
     }
 
     private suspend fun runLocked(
@@ -328,6 +348,7 @@ class FileMirror(private val context: Context) {
         allowMany: Boolean,
         tagSync: Boolean,
         onPlan: (MirrorPlan) -> Unit,
+        phoneWins: Boolean,
     ): Result {
         pruneDeleted(root)
         val (listed, phoneNow) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -338,7 +359,18 @@ class FileMirror(private val context: Context) {
             }
         }
         val pc = listed.files.associate { it.p to FileStat(it.s, it.m) }
-        val plan = MirrorPlanner.plan(phoneNow, pc, ledger(), left, listed.unreadable)
+        val planned = MirrorPlanner.plan(phoneNow, pc, ledger(), left, listed.unreadable)
+        // The one-time exact mirror of the phone, unless so much looks gone that the phone's folder didn't read.
+        val mirrorPhone = phoneWins && MirrorPlanner.phoneWins(planned, phoneNow.keys).second.let { pcOnly ->
+            MirrorPlanner.phoneWinsSafe(pcOnly.size + planned.goneFromPhone.size, planned.agreed.size)
+        }
+        val (plan, pcOnly) = if (mirrorPhone) MirrorPlanner.phoneWins(planned, phoneNow.keys) else planned to emptyList()
+        if (pcOnly.isNotEmpty()) {
+            // Not on the phone: to the PC's Deleted songs (recoverable), and forgotten here.
+            val gone = runCatching { client.deleteFiles(conn, pcOnly) }.getOrDefault(emptyList())
+            forget(gone)
+            android.util.Log.i("HiveSongSync", "phone wins: ${gone.size} PC-only files to the PC's Deleted songs")
+        }
         onPlan(plan)
         // Songs the player has open now (playing, just played, next up) are left as they are this
         // run: replaced or moved under the player, it skips or stops. They're done on a later run.
@@ -350,7 +382,7 @@ class FileMirror(private val context: Context) {
         // the mistaken mass copies this guards against (a folder read wrong lacks them on one side).
         val phoneHere = phoneNow.keys.mapTo(HashSet()) { it.lowercase() }
         fun onBoth(path: String) = path in pc && MirrorPlanner.phonePath(path).lowercase() in phoneHere
-        fun tooMany(copies: Int) = !allowMany && ledger().isNotEmpty() && copies > maxOf(UNUSUAL_COPIES, pc.size / 4)
+        fun tooMany(copies: Int) = !allowMany && !mirrorPhone && ledger().isNotEmpty() && copies > maxOf(UNUSUAL_COPIES, pc.size / 4)
         val sureCopies = (plan.toPc + plan.toPhone).count { !onBoth(it) }
         if (tooMany(sureCopies))
             throw TooManyCopies(sureCopies, "Song sync is waiting: it would copy $sureCopies files at once, more than usual. Nothing was copied. If the phone's music folder is the right one, tap Copy them anyway.")

@@ -190,4 +190,26 @@ class MirrorPlannerTest {
         org.junit.Assert.assertFalse(MirrorPlanner.phoneWinsSafe(gone = 6_000, agreed = 100))
         org.junit.Assert.assertFalse(MirrorPlanner.phoneWinsSafe(gone = 3_000, agreed = 3_000))
     }
+
+    @Test
+    fun theOneTimeExactMirrorMakesThePcACopyOfThePhone() {
+        val plan = MirrorPlan(
+            toPhone = listOf("PC only/new.flac", "Both/changed on pc.flac"),
+            toPc = listOf("Phone/new.flac"),
+            keepPhoneFirst = setOf("Both/changed on pc.flac"),
+            goneFromPc = listOf("Deleted on pc/still on phone.flac"),
+            goneFromPhone = listOf("Deleted on phone/single.flac"),
+            agreed = emptyMap(),
+        )
+        val phone = listOf("Both/changed on pc.flac", "Phone/new.flac", "Deleted on pc/still on phone.flac")
+        val (mirrored, pcOnly) = MirrorPlanner.phoneWins(plan, phone)
+        // Only on the PC: deleted there, not copied to the phone.
+        assertEquals(listOf("PC only/new.flac"), pcOnly)
+        assertEquals(emptyList<String>(), mirrored.toPhone)
+        // On the phone but not (or no longer) on the PC: copied up, never deleted from the phone.
+        assertEquals(setOf("Phone/new.flac", "Deleted on pc/still on phone.flac"), mirrored.toPc.toSet())
+        assertEquals(emptyList<String>(), mirrored.goneFromPc)
+        // Deleted on the phone: still there for the caller to delete on the PC.
+        assertEquals(listOf("Deleted on phone/single.flac"), mirrored.goneFromPhone)
+    }
 }

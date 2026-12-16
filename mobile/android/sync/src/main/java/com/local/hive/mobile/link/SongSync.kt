@@ -486,6 +486,7 @@ class SongSync(
         val result = try {
             mirror.run(
                 client, conn, leftFiles(), budget, { label, work -> step(label, onProgress, work) }, allowMany, tagSync = info.fileTags,
+                phoneWins = phoneWinsOnce(),
                 onPlan = { plan ->
                     android.util.Log.i("HiveSongSync", "file mirror: ${plan.toPhone.size} to the phone, ${plan.toPc.size} to the PC, ${plan.goneFromPc.size} gone from the PC, ${plan.goneFromPhone.size} gone from the phone, ${plan.moves.size} moved, ${plan.agreed.size} the same" +
                         (plan.toPc + plan.toPhone + plan.goneFromPc + plan.goneFromPhone).take(10).joinToString("") { "\n  $it" })
@@ -557,10 +558,11 @@ class SongSync(
     private fun phoneWinsOnce() = prefs.getBoolean(PHONE_WINS_ONCE, false)
 
     /**
-     * One time, the next sync makes the PC match this phone's deletions without asking: every song deleted on
-     * this phone (and still on the PC) goes to the PC's Trash / Deleted songs, however many, including ones
-     * once chosen to stay there. Music only on the PC is untouched and copies to the phone as usual. Set by the
-     * download mix-up cleanup, so the PC loses the same songs the phone just did.
+     * One time, the next sync makes the PC an exact copy of this phone, without asking (the user's choice):
+     * every song deleted on this phone goes to the PC's Trash / Deleted songs, however many, including ones
+     * once chosen to stay there; music only on the PC goes there too instead of coming to the phone; songs the
+     * PC deleted that the phone has are copied back up (FileMirror, MirrorPlanner.phoneWins). Set by the
+     * download mix-up cleanup. Skipped if so much looks gone that the phone's folder didn't read.
      */
     fun phoneWinsNextSync() {
         prefs.edit().putBoolean(PHONE_WINS_ONCE, true).apply()
