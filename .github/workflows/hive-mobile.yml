@@ -41,6 +41,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Keeps Gradle's downloads and finished build steps between runs, so an update doesn't fetch every
+      # library and rebuild every module from scratch each time.
+      - uses: gradle/actions/setup-gradle@v4
+
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -68,7 +72,7 @@ jobs:
         # testDebugUnitTest runs every library module's tests (:core, :playback, :sync, :scrobble, :wearlink,
         # :wear...); testMobileDebugUnitTest only covers :app. Hive Clean is compiled too, so a change that
         # breaks the Play edition fails here instead of at its next release.
-        run: bash gradlew --no-daemon testDebugUnitTest testMobileDebugUnitTest assembleMobileRelease :app:compileCleanDebugKotlin :wear:assembleRelease
+        run: bash gradlew --no-daemon --build-cache --parallel testDebugUnitTest testMobileDebugUnitTest assembleMobileRelease :app:compileCleanDebugKotlin :wear:assembleRelease
 
       # Never publishes an APK a phone would refuse: it must be signed by the key it was given.
       - name: Check the signing key
