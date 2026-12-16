@@ -128,9 +128,8 @@ class WearUpdater(private val context: Context) {
         connectTimeout = 15_000; readTimeout = 120_000; instanceFollowRedirects = true
     }
 
-    private fun log(msg: String) {
-        runCatching { File(context.filesDir, "wear-update-log.txt").appendText("${System.currentTimeMillis()} $msg\n") }
-    }
+    private fun log(msg: String) = log(context, msg)
+
 
     /** Android's package-installer callback: show its confirm screen if it wants the user, else just note the result. */
     class InstallResult : BroadcastReceiver() {
@@ -148,12 +147,17 @@ class WearUpdater(private val context: Context) {
                 notifyUser(context, "Hive update ready", "Tap to install the new version of Hive.", confirm)
             } else {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                runCatching { File(context.filesDir, "wear-update-log.txt").appendText("${System.currentTimeMillis()} install result $status $message\n") }
+                log(context, "install result $status $message")
             }
         }
     }
 
     companion object {
+        /** The watch's update log (files/wear-update-log.txt): every step, so a stuck update can be read. */
+        fun log(context: Context, msg: String) {
+            runCatching { File(context.filesDir, "wear-update-log.txt").appendText("${java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} $msg\n") }
+        }
+
         private const val CHECK_EVERY_MS = 6 * 60 * 60_000L // at most every 6 hours, on launch
         /** Hive's GitHub release (tag "hive-mobile"): HiveWear.json + HiveWear.apk, replaced on each watch build. */
         const val ONLINE = "https://github.com/chasesfloorboard/Hive/releases/download/hive-mobile"

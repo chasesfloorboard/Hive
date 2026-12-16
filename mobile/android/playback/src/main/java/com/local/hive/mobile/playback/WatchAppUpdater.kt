@@ -22,18 +22,22 @@ class WatchAppUpdater(private val context: Context) {
     /** Blocking (network and transfer): call off the main thread. */
     fun onWatchVersion(nodeId: String, watchCode: Long) {
         if (context.packageName != MOBILE_PACKAGE) return
-        val latest = runCatching { JSONObject(fetchText("$ONLINE/HiveWear.json")) }.getOrNull() ?: return
+        log("watch has build $watchCode")
+        val latest = runCatching { JSONObject(fetchText("$ONLINE/HiveWear.json")) }.onFailure { log("couldn't read GitHub's watch build: ${it.message}") }.getOrNull() ?: return
         val apk = WearUpdateLink.Apk(latest.optLong("versionCode"), latest.optLong("size"), latest.optString("sha256").lowercase())
         if (apk.code <= 0 || apk.size <= 0 || apk.sha256.length != 64) return
         val now = System.currentTimeMillis()
-        if (!WearUpdateLink.shouldSend(watchCode, apk.code, prefs.getLong("sent", 0), prefs.getLong("sentAt", 0), now)) return
-        val file = download(apk) ?: return
+        if (!WearUpdateLink.shouldSend(watchCode, apk.code, prefs.getLong("sent", 0), prefs.getLong("sentAt", 0), now)) { log("newest is ${apk.code}: nothing to send now"); return }
+        val file = download(apk) ?: run { log("couldn't download build ${apk.code}"); return }
         val client = Wearable.getChannelClient(context)
-        val channel = runCatching { Tasks.await(client.openChannel(nodeId, WearUpdateLink.apkPath(apk))) }.getOrNull() ?: return
+        val channel = runCatching { Tasks.await(client.openChannel(nodeId, WearUpdateLink.apkPath(apk))) }
+            .onFailure { log("couldn't open a channel to the watch: ${it.message}") }.getOrNull() ?: return
+        log("sending build ${apk.code} (${file.length()} bytes)")
         runCatching {
             Tasks.await(client.getOutputStream(channel)).use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
             prefs.edit().putLong("sent", apk.code).putLong("sentAt", now).apply()
-        }
+            log("sent build ${apk.code}")
+        }.onFailure { log("sending build ${apk.code} failed: ${it.message}") }
     }
 
     /** The build, kept until a newer one replaces it; null if it can't be fetched whole. */
@@ -63,6 +67,15 @@ class WatchAppUpdater(private val context: Context) {
 
     private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000; readTimeout = 120_000; instanceFollowRedirects = true
+    }
+
+    /** The phone's watch-update log (Android/data/.../files/watch-update-log.txt), every step. */
+    private fun log(msg: String) {
+        runCatching {
+            val f = File(context.getExternalFilesDir(null) ?: return, "watch-update-log.txt")
+            if (f.length() > 200_000) f.writeText(f.readLines().takeLast(500).joinToString("\n", postfix = "\n"))
+            f.appendText("${java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} $msg\n")
+        }
     }
 
     private fun sha256(f: File): String {

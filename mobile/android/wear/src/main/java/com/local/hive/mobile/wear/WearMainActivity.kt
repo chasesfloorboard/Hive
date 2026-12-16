@@ -29,6 +29,14 @@ class WearMainActivity : ComponentActivity() {
         },
     )
 
+    override fun onResume() {
+        super.onResume()
+        // Every time Hive comes on screen, not only when it starts fresh: tell the phone this version (it sends a
+        // newer one), and install a build that arrived while Hive was closed (Android shows the prompt now).
+        com.local.hive.mobile.wear.update.PhoneSentUpdate.reportVersion(this)
+        Thread({ com.local.hive.mobile.wear.update.PhoneSentUpdate.installStaged(this) }, "hive-staged-update").start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keep Hive on screen while dozing (always-on), so a glance shows the cover without waking the app.
@@ -36,8 +44,7 @@ class WearMainActivity : ComponentActivity() {
         ensureNotificationPermission()
         // Keep the watch app current on its own (no adb/cable/Wi-Fi pairing): see WearUpdater.
         com.local.hive.mobile.wear.update.WearUpdater(this).checkInBackground()
-        // ...and tell the phone this version, so it sends a newer one itself (see PhoneSentUpdate).
-        com.local.hive.mobile.wear.update.PhoneSentUpdate.reportVersion(this)
+        // (The phone is told this version every time Hive comes on screen: see onResume.)
         setContent { HiveWearApp(ambient = ambient) }
     }
 
