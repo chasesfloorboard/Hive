@@ -6,7 +6,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Fits a square cover to the round watch face as a fisheye: the middle swells (magnified about 1.5 times)
+ * Fits a square cover to the round watch face as a fisheye: the middle swells (magnified about 1.3 times)
  * and the whole square, corners included, bends to fill the circle -- nothing cropped off. Done once per cover, on its pixels, so it also shows in ambient.
  * The mapping is the "elliptical grid" disc-to-square mapping (C. Fong, 2015): smooth, no seams, and almost
  * no change at the centre.
@@ -27,7 +27,7 @@ object CoverBulge {
      * r·(1 − S + S·r), so the centre is magnified 1/(1 − S) times, easing to none at the rim -- the rim still
      * maps to the square's edges, so the whole cover still fits the circle.
      */
-    const val SWELL = 0.35
+    const val SWELL = 0.25
 
     /** Where the point (u, v) of the round face samples the square cover: the fisheye swell, then disc-to-square. */
     fun sample(u: Double, v: Double): Pair<Double, Double> {
@@ -56,6 +56,29 @@ object CoverBulge {
 
     /** The output size: the watch panel's, so the swell is drawn at full resolution, not stretched after. */
     private const val OUT_SIDE = 480
+    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+    /**
+     * Where each pixel corner of an [n]x[n] face samples the cover (fractions 0..1, two floats per corner,
+     * (n+1)^2 corners). Corners outside the circle take the rim's point straight out from the centre, so a
+     * pixel the rim crosses still interpolates sensibly.
+     */
+    fun corners(n: Int): FloatArray {
+        val g1 = n + 1
+        val out = FloatArray(g1 * g1 * 2)
+        for (gy in 0..n) for (gx in 0..n) {
+            var u = 2.0 * gx / n - 1.0; var v = 2.0 * gy / n - 1.0
+            val r = sqrt(u * u + v * v)
+            if (r > 1.0) { u /= r; v /= r }
+            val (x, y) = sample(u, v)
+            val i = 2 * (gy * g1 + gx)
+            out[i] = ((x + 1.0) / 2.0).toFloat(); out[i + 1] = ((y + 1.0) / 2.0).toFloat()
+        }
+        return out
+    }
+
+    /** Samples per screen pixel, per side (3: nine points averaged). */
+    private const val SS = 3
     /** A bigger cover is shrunk to this first (the phone sends 360 px). */
     private const val MAX_SOURCE = 720
     @Volatile private var cached: FloatArray? = null
@@ -72,12 +95,29 @@ object CoverBulge {
             .let { if (crop == side) it else Bitmap.createScaledBitmap(it, side, side, true) }
         val px = IntArray(side * side).also { square.getPixels(it, 0, side, 0, 0, side, side) }
         val n = OUT_SIDE
-        val map = cached ?: coords(n).also { cached = it }
-        val black = 0xFF000000.toInt()
+        // Supersampled: each screen pixel averages SS x SS points across the patch of cover it covers. Towards
+        // the rim the fisheye squeezes a lot of cover into few pixels, and one sample per pixel there made the
+        // edges and fine detail break up and look jagged. Where each point samples comes from a table at the
+        // pixel corners ((n+1)^2, ~1.8 MB), interpolated inside each pixel.
+        val grid = cached ?: corners(n).also { cached = it }
         val last = (side - 1).toFloat()
-        val out = IntArray(n * n) { i ->
-            val fx = map[2 * i]
-            if (fx.isNaN()) black else bilinear(px, side, fx * last, map[2 * i + 1] * last)
+        val out = IntArray(n * n)
+        val g1 = n + 1
+        for (y in 0 until n) for (x in 0 until n) {
+            val i00 = 2 * (y * g1 + x); val i10 = i00 + 2; val i01 = i00 + 2 * g1; val i11 = i01 + 2
+            var r = 0; var g = 0; var b = 0
+            for (sy in 0 until SS) for (sx in 0 until SS) {
+                val ax = (sx + 0.5f) / SS; val ay = (sy + 0.5f) / SS
+                // Outside the circle: black (a pixel the rim crosses blends with it: a smooth edge).
+                val u = 2f * (x + ax) / n - 1f; val v = 2f * (y + ay) / n - 1f
+                if (u * u + v * v > 1f) continue
+                val fx = lerp(lerp(grid[i00], grid[i10], ax), lerp(grid[i01], grid[i11], ax), ay)
+                val fy = lerp(lerp(grid[i00 + 1], grid[i10 + 1], ax), lerp(grid[i01 + 1], grid[i11 + 1], ax), ay)
+                val c = bilinear(px, side, fx * last, fy * last)
+                r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
+            }
+            val total = SS * SS
+            out[y * n + x] = (0xFF shl 24) or ((r / total) shl 16) or ((g / total) shl 8) or (b / total)
         }
         Bitmap.createBitmap(out, n, n, Bitmap.Config.ARGB_8888)
     }.getOrDefault(src)

@@ -62,4 +62,14 @@ class CoverBulgeTest {
         val (cx, cy) = CoverBulge.sample(d, d)
         assertEquals(1.0, cx, 1e-6); assertEquals(1.0, cy, 1e-6)
     }
+
+    @Test
+    fun theCornerTableSamplesTheCentreAndStaysOnTheCoverPastTheRim() {
+        val n = 40
+        val g = CoverBulge.corners(n)
+        val mid = 2 * ((n / 2) * (n + 1) + n / 2)
+        assertEquals(0.5, g[mid].toDouble(), 1e-6)
+        // Every corner, including those outside the circle (taken at the rim), lands on the cover.
+        assertTrue(g.all { it in 0f..1f })
+    }
 }
