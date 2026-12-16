@@ -49,7 +49,10 @@ internal fun PlaylistMixUpOnce(vm: MainViewModel) {
     androidx.compose.runtime.LaunchedEffect(library.isNotEmpty()) {
         if (library.isEmpty() || found != null) return@LaunchedEffect
         val list = runCatching { mixUpSongs(context, vm) }.getOrNull() ?: return@LaunchedEffect
-        if (list.isEmpty()) finish() else found = list
+        if (list.isEmpty()) {
+            android.widget.Toast.makeText(context, "Download clean-up: nothing left to remove", android.widget.Toast.LENGTH_LONG).show()
+            finish()
+        } else found = list
     }
     val done = { finish(); found = null }
     found?.let { list ->
@@ -57,21 +60,17 @@ internal fun PlaylistMixUpOnce(vm: MainViewModel) {
     }
 }
 
-private const val DONE = "mixup-cleanup-done"
+// "-2": 3.0.183/184 wrongly left out every song PC sync had copied (the bad downloads had already gone to
+// the PC), found nothing and marked itself done; this shows the list again, once.
+private const val DONE = "mixup-cleanup-done-2"
 
-/** Each song the rule picks out, with its album. Songs copied from the PC by song sync are left out. */
+/** Each song the rule picks out, with its album. */
 private suspend fun mixUpSongs(context: android.content.Context, vm: MainViewModel): List<Pair<Track, String>> = withContext(Dispatchers.IO) {
     // Straight from the database, not the screen's lists, so nothing runs on half-loaded likes.
     val dao = (context.applicationContext as com.local.hive.mobile.HiveAppBase).database.dao()
     val library = dao.allTracks()
     val loved = dao.loveStates().first().filter { it.loved }.mapTo(HashSet()) { it.trackId }
-    val pcPaths = runCatching { com.local.hive.mobile.link.FileMirror(context.applicationContext).mirroredPhonePaths() }.getOrDefault(emptySet())
-    val pcNames = pcPaths.groupBy { it.substringAfterLast('/') }
-    val fromPc = library.filter { t ->
-        val rel = "/" + "${t.folder.trim('/')}/${t.fileName}".lowercase()
-        pcNames[t.fileName.lowercase()]?.any { it.endsWith(rel) } == true
-    }.mapTo(HashSet()) { it.id }
-    PlaylistMixUp.candidates(library, loved, fromPc).map { it to it.album }
+    PlaylistMixUp.candidates(library, loved).map { it to it.album }
 }
 
 @Composable

@@ -8,7 +8,8 @@ package com.local.hive.mobile.data
  *     cut-off -- downloads after the cut-off are never touched, so downloading a whole playlist later is fine;
  *  2. except a whole album that was downloaded (3+ songs in its album folder) -- kept;
  *  3. except an album with a liked song in the library -- all of that album's songs are kept.
- * Songs copied from the PC by song sync are never included (the caller passes them in [fromPc]).
+ * Where a file came from isn't recorded (song sync's ledger lists every file on both sides, the bad downloads
+ * included, once they reached the PC), so the list is shown for review before anything is deleted.
  */
 object PlaylistMixUp {
     const val FROM_MS = 1797039000000L   // 2026-12-11 17:30 Pacific: 3.0.152 went out at 18:01
