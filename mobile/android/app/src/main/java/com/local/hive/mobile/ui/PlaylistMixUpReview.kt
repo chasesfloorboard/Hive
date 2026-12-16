@@ -14,7 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,84 +25,77 @@ import com.local.hive.mobile.data.Track
 import com.local.hive.mobile.ui.theme.Hive
 import com.local.hive.mobile.ui.theme.HiveText
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 /**
- * Settings → Library details → "Songs the Dec 11 download bug added": finds the unliked playlist songs the
- * 3.0.152 bug downloaded (see [PlaylistMixUp]) and lets the user delete them after reviewing the list.
- * Android confirms before any file goes.
+ * The one-time cleanup of the songs the 3.0.152 download bug added (see [PlaylistMixUp]). Shown once, the
+ * first time this update opens and the library has loaded: the list of matching songs, all ticked (untick to
+ * keep), and one Delete. Android confirms before any file goes. Never shown again, whatever the answer.
  */
 @Composable
-internal fun PlaylistMixUpRow(vm: MainViewModel) {
+internal fun PlaylistMixUpOnce(vm: MainViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
-    var looking by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    if (prefs.getBoolean(DONE, false)) return
+    val library by vm.tracks.collectAsStateWithLifecycle()
     var found by remember { mutableStateOf<List<Pair<Track, String>>?>(null) }
-    var status by remember { mutableStateOf("Unliked playlist songs downloaded by mistake on Dec 11–14, to review and delete") }
-    SettingRow("Songs the Dec 11 download bug added", status) {
-        HiveButton(if (looking) "Looking…" else "Review", enabled = !looking) {
-            looking = true
-            scope.launch {
-                val list = runCatching { mixUpSongs(context, vm) }.getOrDefault(emptyList())
-                looking = false
-                if (list.isEmpty()) status = "None found: nothing left from that download"
-                else found = list
-            }
-        }
+    androidx.compose.runtime.LaunchedEffect(library.isNotEmpty()) {
+        if (library.isEmpty() || found != null) return@LaunchedEffect
+        val list = runCatching { mixUpSongs(context, vm) }.getOrNull() ?: return@LaunchedEffect
+        if (list.isEmpty()) prefs.edit().putBoolean(DONE, true).apply() else found = list
     }
+    val done = { prefs.edit().putBoolean(DONE, true).apply(); found = null }
     found?.let { list ->
-        MixUpDialog(list, onDismiss = { found = null }, onDeleted = { n -> found = null; status = "Deleted ${countOf(n, "song")}"; vm.rescan() })
+        MixUpDialog(list, onDismiss = done, onDeleted = { done(); vm.rescan() })
     }
 }
 
-/** Each song the bug brought in, with the playlist it came from. */
-private suspend fun mixUpSongs(context: android.content.Context, vm: MainViewModel): List<Pair<Track, String>> = withContext(Dispatchers.Default) {
+private const val DONE = "mixup-cleanup-done"
+
+/** Each song the rule picks out, with its album. Songs copied from the PC by song sync are left out. */
+private suspend fun mixUpSongs(context: android.content.Context, vm: MainViewModel): List<Pair<Track, String>> = withContext(Dispatchers.IO) {
+    // Straight from the database, not the screen's lists, so nothing runs on half-loaded likes.
     val dao = (context.applicationContext as com.local.hive.mobile.HiveAppBase).database.dao()
-    val library = vm.tracks.value
-    // Every library song in a playlist (not Favorites), and which playlist: as itself, or as the streamed song
-    // it was downloaded from.
-    val from = HashMap<Long, String>()
-    for (p in dao.allPlaylistsOnce()) {
-        if (p.name.trim().equals("Favorites", ignoreCase = true)) continue
-        val entries = dao.entriesOnce(p.id)
-        entries.filter { it.trackId != 0L }.forEach { from.putIfAbsent(it.trackId, p.name) }
-        val keys = entries.mapNotNull { it.streamKey.ifBlank { null } }
-        if (keys.isNotEmpty()) dao.streamTracks(keys).forEach { s -> vm.localMatch(s)?.let { from.putIfAbsent(it.id, p.name) } }
-    }
-    PlaylistMixUp.candidates(library, vm.lovedIds.value, from.keys).map { it to from[it.id].orEmpty() }
+    val library = dao.allTracks()
+    val loved = dao.loveStates().first().filter { it.loved }.mapTo(HashSet()) { it.trackId }
+    val pcPaths = runCatching { com.local.hive.mobile.link.FileMirror(context.applicationContext).mirroredPhonePaths() }.getOrDefault(emptySet())
+    val pcNames = pcPaths.groupBy { it.substringAfterLast('/') }
+    val fromPc = library.filter { t ->
+        val rel = "/" + "${t.folder.trim('/')}/${t.fileName}".lowercase()
+        pcNames[t.fileName.lowercase()]?.any { it.endsWith(rel) } == true
+    }.mapTo(HashSet()) { it.id }
+    PlaylistMixUp.candidates(library, loved, fromPc).map { it to it.album }
 }
 
 @Composable
-private fun MixUpDialog(list: List<Pair<Track, String>>, onDismiss: () -> Unit, onDeleted: (Int) -> Unit) {
+private fun MixUpDialog(list: List<Pair<Track, String>>, onDismiss: () -> Unit, onDeleted: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val c = Hive.colors
     var keep by remember { mutableStateOf(emptySet<Long>()) }
     val chosen = list.map { it.first }.filter { it.id !in keep }
-    var deleting by remember { mutableStateOf(0) }
     val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == android.app.Activity.RESULT_OK) onDeleted(deleting)
+        if (r.resultCode == android.app.Activity.RESULT_OK) onDeleted()
     }
     HiveDialog(onDismiss = onDismiss) {
-        Text("Songs the download bug added", style = HiveText.year, color = c.text)
-        Text("Unliked songs from your playlists, downloaded by mistake. Untick any you want to keep.", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+        Text("Clean up the download mix-up", style = HiveText.year, color = c.text)
+        Text("On Dec 11 a bug downloaded every playlist\u2019s songs. These are the ones you haven\u2019t liked (whole albums, and albums with a liked song, are kept). Untick any to keep. This is shown only once.", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
-            items(list, key = { it.first.id }) { (t, playlist) ->
+            items(list, key = { it.first.id }) { (t, album) ->
                 val ticked = t.id !in keep
                 Row(Modifier.fillMaxWidth().clickable { keep = if (ticked) keep + t.id else keep - t.id }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(ticked, { keep = if (ticked) keep + t.id else keep - t.id })
                     Column(Modifier.weight(1f)) {
                         Text(t.title, style = HiveText.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${t.artist} · from $playlist", style = HiveText.small, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${t.artist} · $album", style = HiveText.small, color = c.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            HiveButton("Cancel") { onDismiss() }
+            HiveButton("Keep them all") { onDismiss() }
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
             HiveButton("Delete ${countOf(chosen.size, "song")}", primary = true, enabled = chosen.isNotEmpty()) {
-                deleting = chosen.size
                 val request = android.provider.MediaStore.createDeleteRequest(context.contentResolver, chosen.map { it.uri })
                 launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(request.intentSender).build())
             }

@@ -9,22 +9,26 @@ class PlaylistMixUpTest {
         Track(id, "Song $id", "Artist", "Album", "", 0, 200_000, 0, 0, 0, "", folder, "$id.flac", at, 0)
 
     @Test
-    fun unlikedPlaylistSongsTheBugBroughtInAreFound() {
-        val library = listOf(t(1, "Music/A/Saving Up"), t(2, "Music/B/girl$"), t(3, "Music/C/Mourn"))
-        val found = PlaylistMixUp.candidates(library, loved = setOf(3), inPlaylists = setOf(1, 2, 3))
-        assertEquals(setOf(1L, 2L), found.map { it.id }.toSet())
+    fun unlikedSinglesAddedSinceTheBugAreRemoved() {
+        val library = listOf(t(1, "Music/Dom Dolla/Saving Up - Single"), t(2, "Music/Peggy Gou/1+1=11 - Single"))
+        assertEquals(setOf(1L, 2L), PlaylistMixUp.candidates(library, loved = emptySet()).map { it.id }.toSet())
     }
 
     @Test
-    fun likedSongsAlbumDownloadsSongsOutsidePlaylistsAndOtherDaysAreKept() {
-        val album = (10L..13L).map { t(it, "Music/Corbin/Mourn") } // a whole album downloaded then
-        val library = album + listOf(
-            t(20, "Music/D/Single"),                                  // not in any playlist
-            t(21, "Music/E/Old", at = PlaylistMixUp.FROM_MS - 1),     // before the bug
-            t(22, "Music/F/New", at = PlaylistMixUp.UNTIL_MS + 1),    // after
-            t(23, "Music/G/Liked"),                                   // liked
-        )
-        val found = PlaylistMixUp.candidates(library, loved = setOf(23), inPlaylists = library.map { it.id }.toSet() - 20)
+    fun wholeAlbumsAlbumsWithALikedSongLikedSongsAndPcSongsAreKept() {
+        val wholeAlbum = (10L..13L).map { t(it, "Music/Calvin Harris/18 Months") }
+        val likedAlbum = listOf(t(20, "Music/Corbin/Mourn"), t(21, "Music/Corbin/Mourn"))
+        val library = wholeAlbum + likedAlbum + listOf(t(30, "Music/X/Liked - Single"), t(31, "Music/Y/From PC"))
+        val found = PlaylistMixUp.candidates(library, loved = setOf(20, 30), fromPc = setOf(31))
         assertEquals(emptyList<Long>(), found.map { it.id })
+    }
+
+    @Test
+    fun itIsOneTimeOnlySongsAddedInTheBugWindowCount() {
+        val library = listOf(
+            t(1, "Music/A/Before", at = PlaylistMixUp.FROM_MS - 1),
+            t(2, "Music/B/Later playlist download", at = PlaylistMixUp.UNTIL_MS + 1),
+        )
+        assertEquals(emptyList<Long>(), PlaylistMixUp.candidates(library, loved = emptySet()).map { it.id })
     }
 }

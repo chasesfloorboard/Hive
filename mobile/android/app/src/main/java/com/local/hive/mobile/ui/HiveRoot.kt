@@ -201,6 +201,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
     var shareSong by remember { mutableStateOf<com.local.hive.mobile.data.Track?>(null) }
     var shareStream by remember { mutableStateOf<com.local.hive.mobile.data.StreamTrack?>(null) }
     RestoreOfferDialog(vm)
+    PlaylistMixUpOnce(vm)
     WelcomeDialog(vm)
     CrashPrompt()
     var addTarget by remember { mutableStateOf<List<Track>?>(null) }

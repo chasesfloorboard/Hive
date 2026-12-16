@@ -201,7 +201,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.advancedSettings(vm: 
         }
     }
     item { Section("Themes", "") { ThemeMoreRows(vm) } }
-    item { Section("Library details", "") { LibraryInfoRows(vm); ClearUnlikedRatingsRow(vm); PlaylistMixUpRow(vm) } }
+    item { Section("Library details", "") { LibraryInfoRows(vm); ClearUnlikedRatingsRow(vm) } }
     item { Section("Hive on your PC", "") { DeletedSongsRow(vm, always = true) } }
     item {
         Section("About", "") {

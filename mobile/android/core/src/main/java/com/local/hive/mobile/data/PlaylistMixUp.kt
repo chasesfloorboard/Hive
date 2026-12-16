@@ -1,36 +1,34 @@
 package com.local.hive.mobile.data
 
 /**
- * The 3.0.152 "download songs not on this device" bug: it downloaded the streamed songs of EVERY playlist,
- * not just the liked songs in Favorites (fixed in 3.0.166, which scopes the download to the page you're on).
- * Nothing on the files says where they came from, but the batch has a clear fingerprint, and this picks it
- * out so the user can review and delete it:
- *  - added while that version was out (from Dec 11 2026, 17:30 Pacific, through Dec 14, so downloads that
- *    were still queued when the fix arrived count too);
- *  - in one of the user's playlists (not Favorites) -- that's how it got pulled in;
- *  - not liked;
- *  - not part of a whole album downloaded then: the user downloads albums and singles, which arrive as a
- *    folder of songs together, while the bug brought single songs from scattered albums.
- * A single the user downloaded on purpose in that window and also keeps in a playlist would match too, which
- * is why it's a list to review (everything starts ticked; untick to keep), never an automatic delete.
+ * A ONE-TIME cleanup of the 3.0.152 "download songs not on this device" bug: it downloaded (through Soulseek)
+ * the streamed songs of every playlist, not just the liked songs in Favorites (scoped in 3.0.166). Nothing on
+ * the files records where they came from, so the user's own rule picks them out:
+ *  1. not liked, and added to the phone between the bug (Dec 11 2026, 17:30 Pacific) and this cleanup's
+ *     cut-off -- downloads after the cut-off are never touched, so downloading a whole playlist later is fine;
+ *  2. except a whole album that was downloaded (3+ songs in its album folder) -- kept;
+ *  3. except an album with a liked song in the library -- all of that album's songs are kept.
+ * Songs copied from the PC by song sync are never included (the caller passes them in [fromPc]).
  */
 object PlaylistMixUp {
     const val FROM_MS = 1797039000000L   // 2026-12-11 17:30 Pacific: 3.0.152 went out at 18:01
-    const val UNTIL_MS = 1797321600000L  // 2026-12-15 00:00 Pacific: queued downloads had long finished
-    /** This many songs or more added together into one album folder is an album the user downloaded. */
-    const val ALBUM_DOWNLOAD = 3
+    const val UNTIL_MS = 1797408000000L  // 2026-12-16 00:00 Pacific: the cut-off; nothing added later is touched
+    /** This many songs or more in one album folder is a whole album: kept. */
+    const val WHOLE_ALBUM = 3
+
+    private fun albumOf(t: Track) = t.folder.trim().trimEnd('/').lowercase()
 
     fun candidates(
         library: List<Track>,
         loved: Set<Long>,
-        inPlaylists: Set<Long>,
+        fromPc: Set<Long> = emptySet(),
         from: Long = FROM_MS,
         until: Long = UNTIL_MS,
     ): List<Track> {
-        val added = library.filter { it.dateAdded in from until until }
-        val perFolder = added.groupingBy { it.folder.trim().lowercase() }.eachCount()
-        return added.filter { t ->
-            t.id !in loved && t.id in inPlaylists && (perFolder[t.folder.trim().lowercase()] ?: 0) < ALBUM_DOWNLOAD
+        val byAlbum = library.groupBy(::albumOf)
+        val keptAlbums = byAlbum.filter { (_, songs) -> songs.size >= WHOLE_ALBUM || songs.any { it.id in loved } }.keys
+        return library.filter { t ->
+            t.dateAdded in from until until && t.id !in loved && t.id !in fromPc && albumOf(t) !in keptAlbums
         }.sortedByDescending { it.dateAdded }
     }
 }
