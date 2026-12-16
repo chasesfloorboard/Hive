@@ -42,7 +42,7 @@ class WearControlService : WearableListenerService() {
     private fun runCommand(command: String) {
         // Hive is playing (its service runs in this process): act on its player directly, at once.
         WearCommands.player?.let { live ->
-            if (command == WearLink.CMD_REFRESH) (WearCommands.publisher ?: WearPublisher(this)).publishFrom(live)
+            if (command == WearLink.CMD_REFRESH) (WearCommands.publisher ?: WearPublisher(this)).publishFrom(live, force = true)
             else WearCommands.apply(live, command)
             return
         }

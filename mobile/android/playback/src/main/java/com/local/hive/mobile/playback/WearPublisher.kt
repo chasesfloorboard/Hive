@@ -45,8 +45,15 @@ class WearPublisher(context: Context) {
     @Volatile private var nextKey: String? = null
     @Volatile private var nextBytes: ByteArray? = null
 
-    /** Reads the player on the caller's (main) thread, then publishes with art off-thread. */
-    fun publishFrom(player: Player) {
+    // The covers the watch was last sent, so a play/pause doesn't send the same pictures again.
+    @Volatile private var sentArt: String? = null
+    @Volatile private var sentNext: String? = null
+
+    /**
+     * Reads the player on the caller's (main) thread, then publishes with art off-thread. [force]: send the
+     * covers even if this watch was sent them already (the watch app opened and asked for everything).
+     */
+    fun publishFrom(player: Player, force: Boolean = false) {
         val state = stateOf(player)
         val item = player.currentMediaItem
         val key = item?.mediaId
@@ -59,14 +66,14 @@ class WearPublisher(context: Context) {
         val nextItemData = nextItem?.mediaMetadata?.artworkData
         val nextItemUri = nextItem?.mediaMetadata?.artworkUri
         scope.launch {
-            // The new song and play/pause go to the watch at once; a cover still to be read and shrunk follows
-            // in a second push. Waiting for both covers first is what held a skip back on the watch.
-            val artReady = !state.hasSong || (key != null && (key == artKey || key == nextKey))
-            val nextReady = nextItem == null || (nextItemKey != null && (nextItemKey == nextKey || nextItemKey == artKey))
-            if (!artReady || !nextReady) pushMessage(state, if (artReady) artFor(key, artData, artUri) else null, null)
+            // Over Bluetooth a picture takes a while, so the watch gets things in order of need, each as its own
+            // small message: the song and play/pause at once (a few hundred bytes), then the cover, then the next
+            // song's cover for the next skip. A cover the watch was already sent isn't sent again.
+            pushMessage(state, null, null)
             val art = if (state.hasSong) artFor(key, artData, artUri) else null
+            if (art != null && (force || key != sentArt)) { pushMessage(state, art, null); sentArt = key }
             val nextArt = if (nextItem != null) nextArtFor(nextItemKey, nextItemData, nextItemUri) else null
-            pushMessage(state, art, nextArt) // fast path: the open watch app updates near-instantly
+            if (nextArt != null && (force || nextItemKey != sentNext)) { pushMessage(state, null, nextArt); sentNext = nextItemKey }
             publish(state, art)              // DataItem: the Tile, and a watch that opens cold
         }
     }
@@ -156,14 +163,14 @@ class WearPublisher(context: Context) {
         /** How many upcoming songs to send — enough for a glance on the wrist, not the whole queue. */
         private const val UP_NEXT_MAX = 15
 
-        /** Cover art is scaled to this many px on its long edge before going over the Data Layer; the watch
-         *  panel is 480 px and shows the cover full-bleed, so anything smaller is upscaled and looks soft. */
-        private const val ART_MAX = 480
+        /** Cover art is scaled to this many px on its long edge before going over the Data Layer. The watch
+         *  panel is 480 px, but a 480 px cover (up to ~88 KB) took a second or more over Bluetooth; 360 px at
+         *  ~32 KB arrives about three times sooner and still looks sharp under the watch's fisheye. */
+        private const val ART_MAX = 360
 
-        /** Byte ceiling for one encoded cover. The watch's fast path is a ~95 KB message (see [pushMessage]);
-         *  this keeps the single-cover payload under it with room for the state JSON, so the current cover is
-         *  always delivered rather than dropped. */
-        private const val ART_BYTE_BUDGET = 88_000
+        /** Byte ceiling for one encoded cover: small enough to cross Bluetooth quickly (each cover now goes in
+         *  its own message, see [publishFrom]), well under the ~95 KB message limit. */
+        private const val ART_BYTE_BUDGET = 32_000
 
         /** JPEG qualities tried, best first, when fitting a cover into [ART_BYTE_BUDGET]. */
         private val ART_QUALITY_LADDER = intArrayOf(92, 85, 78, 70, 62, 55)
