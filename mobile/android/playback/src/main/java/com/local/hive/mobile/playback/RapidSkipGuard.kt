@@ -13,26 +13,34 @@ package com.local.hive.mobile.playback
 class RapidSkipGuard(
     /** This many quick abandonments in a row trip the guard. */
     private val threshold: Int = 4,
-    /** They only count as a run while they fall within this long a window of each other's start. */
+    /** They count as one run while each falls within this long a window of the PREVIOUS one. */
     private val windowMs: Long = 12_000L,
 ) {
     private var count = 0
-    private var firstAt = 0L
+    private var lastAt = 0L
 
-    /** Record a track abandoning itself (an error, or a near-instant end) at [now]; true once it trips. */
+    /**
+     * Record a track abandoning itself (an error, or a near-instant end) at [now]; true once it trips.
+     *
+     * The window is measured from the PREVIOUS abandonment, not the first of the run. A single unplayable
+     * song (e.g. a stream that errors at 0 ms, is retried, and auto-skips straight back to itself under
+     * repeat) fails on a steady cadence — a few seconds apart, paced by the failing network call — which a
+     * window anchored on the first failure never caught: the third failure already fell outside it and reset
+     * the count, so the run never reached [threshold] and the player retried that song forever.
+     */
     fun recordSkip(now: Long): Boolean {
-        if (count == 0 || now - firstAt > windowMs) {
+        if (count == 0 || now - lastAt > windowMs) {
             count = 1
-            firstAt = now
         } else {
             count++
         }
+        lastAt = now
         return count >= threshold
     }
 
     /** A track that actually played clears the run so the next isolated hiccup starts from zero. */
     fun reset() {
         count = 0
-        firstAt = 0L
+        lastAt = 0L
     }
 }

@@ -36,12 +36,28 @@ class RapidSkipGuardTest {
         assertFalse("after a good play the next failure starts over", g.recordSkip(1_500L))
     }
 
-    @Test fun theWindowIsMeasuredFromTheRunsStart() {
+    @Test fun theWindowIsMeasuredFromThePreviousFailureNotTheFirst() {
         val g = RapidSkipGuard(threshold = 4, windowMs = 12_000L)
+        // Each failure is within the window of the one before it, so they form one run even though the
+        // fourth is 24s after the first. (The old code anchored the window on the first failure, so this
+        // run reset before it ever reached the threshold.)
         assertFalse(g.recordSkip(0L))
-        assertFalse(g.recordSkip(5_000L))
-        assertFalse(g.recordSkip(10_000L))
-        // 13s after the run began: outside the window, so this opens a new run instead of tripping.
-        assertFalse("a straggler past the window opens a fresh run", g.recordSkip(13_000L))
+        assertFalse(g.recordSkip(8_000L))
+        assertFalse(g.recordSkip(16_000L))
+        assertTrue("steady failures 8s apart are still one run", g.recordSkip(24_000L))
+    }
+
+    @Test fun aSingleUnplayableSongThatRetriesEvery8sIsStopped() {
+        // The real bug: a stream that errors at 0ms, retries, and auto-skips back to itself under repeat,
+        // failing on a steady ~8s cadence paced by the failing network call. It must trip and be paused,
+        // not retried forever.
+        val g = RapidSkipGuard(threshold = 4, windowMs = 12_000L)
+        var now = 0L
+        var tripped = false
+        repeat(6) {
+            tripped = tripped || g.recordSkip(now)
+            now += 8_000L
+        }
+        assertTrue("a song failing every 8s eventually trips the breaker", tripped)
     }
 }

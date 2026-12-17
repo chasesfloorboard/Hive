@@ -302,9 +302,24 @@ class YouTubeMusic(context: Context, private val http: OkHttpClient = com.local.
         }
 
         fun score(wantTitle: String, wantArtist: String, wantSec: Int, title: String, artists: String, sec: Int): Score {
-            val titleScore = similarity(wantTitle, title)
-            val artistScore = if (wantArtist.isNotBlank()) containment(firstArtist(wantArtist), artists)
-                else if (titleScore >= 0.99 && wantSec > 0 && sec > 0 && kotlin.math.abs(wantSec - sec) <= 3) 1.0 else 0.0
+            // A spoken request often arrives as one phrase with no separate artist field — Google drops the
+            // "by", so "play Can't Get You Out of My Head by Kylie Minogue" becomes the whole string in the
+            // title with a blank artist. Then the candidate's own title AND artist should both show up in
+            // those words: credit the artist from the phrase, and let the title match by containment too, so
+            // the extra artist words don't drag the title similarity down. "coverage" (how much of the spoken
+            // words the candidate's title+artist explain) guards against a short/generic candidate title
+            // ("Head") scoring a spurious containment hit.
+            val spokenPhrase = wantArtist.isBlank()
+            val coverage = if (spokenPhrase) containment(wantTitle, "$title $artists") else 0.0
+            val titleScore = if (spokenPhrase) maxOf(similarity(wantTitle, title), containment(title, wantTitle))
+                else similarity(wantTitle, title)
+            val artistScore = when {
+                wantArtist.isNotBlank() -> containment(firstArtist(wantArtist), artists)
+                spokenPhrase && coverage >= 0.8 && artists.isNotBlank() && containment(firstArtist(artists), wantTitle) >= 0.5 ->
+                    containment(firstArtist(artists), wantTitle)
+                titleScore >= 0.99 && wantSec > 0 && sec > 0 && kotlin.math.abs(wantSec - sec) <= 3 -> 1.0
+                else -> 0.0
+            }
             val diff = if (wantSec > 0 && sec > 0) kotlin.math.abs(wantSec - sec) else 0
             val durationOk = wantSec == 0 || sec == 0 || diff <= maxOf(8.0, wantSec * 0.05)
             val total = titleScore * 0.55 + artistScore * 0.35 + (if (durationOk) 0.1 else 0.0) - (if (wantSec > 0 && sec > 0) minOf(0.3, diff / 120.0) else 0.0)
