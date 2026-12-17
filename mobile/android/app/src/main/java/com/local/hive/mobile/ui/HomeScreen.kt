@@ -485,6 +485,16 @@ fun TrackList(
     var restRevealed by remember(dimFrom, tracks) { mutableStateOf(false) }
     val dimBlur by animateDpAsState(if (!restRevealed && dimFrom != null) 3.dp else 0.dp, tween(260), label = "dimBlur")
     val dimAlpha by animateFloatAsState(if (!restRevealed && dimFrom != null) 0.45f else 1f, tween(260), label = "dimAlpha")
+    // Searching reorders the list drastically (matches jump to the top). Animating that
+    // reorder makes rows glide and cross-fade through each other, leaving transient gaps and
+    // ghosted rows — the "weird glitch" seen searching Favorites. Snap the reorder instead,
+    // both when entering a search and when clearing it (so the first frame after the search
+    // state flips is still suppressed), while keeping the glide for ordinary in-place changes
+    // (a sort, a deletion, a new song). Worse the larger the list, so it matters most here.
+    val searchingNow = dimFrom != null
+    var wasSearching by remember { mutableStateOf(searchingNow) }
+    val suppressPlacement = searchingNow || wasSearching
+    LaunchedEffect(searchingNow) { wasSearching = searchingNow }
     if (rows == null) PickableList(tracks = tracks) else PickableList(tracks = rows.mapNotNull { it.track }, streams = rows.filter { it.track == null }.mapNotNull { it.stream })
     val play = { if (rows == null) vm.play(tracks, fromSearch = fromSearch) else vm.playRows(rows, fromSearch = fromSearch) }
     val shuffle = { if (rows == null) vm.shuffle(tracks, fromSearch = fromSearch) else vm.playRows(rows, shuffle = true, fromSearch = fromSearch) }
@@ -506,9 +516,10 @@ fun TrackList(
                     else ListHeader(emptyList<Unit>(), null, { "" }, {}, "$count · ${formatLength(tracks.sumOf { it.durationMs })}", shuffle, play)
                 }
                 if (rows == null) itemsIndexed(tracks, key = { _, t -> t.id }, contentType = { _, _ -> "track" }) { i, t ->
-                    // Rows glide into place when the list changes (a sort, a deletion, a new song).
+                    // Rows glide into place when the list changes (a sort, a deletion, a new song),
+                    // but snap during a search reorder (see suppressPlacement above).
                     // While searching, the non-matching rest (index >= dimFrom) is dimmed so the matches stand out.
-                    Box(Modifier.animateItem()) {
+                    Box(if (suppressPlacement) Modifier.animateItem(placementSpec = null) else Modifier.animateItem()) {
                         val isRest = dimFrom != null && i >= dimFrom
                         val rowModifier = if (isRest) {
                             if (dimBlur > 0.dp) Modifier.blur(dimBlur).alpha(dimAlpha) else Modifier.alpha(dimAlpha)
@@ -523,7 +534,7 @@ fun TrackList(
                         }
                     }
                 } else itemsIndexed(rows, key = { _, r -> r.track?.id?.toString() ?: r.stream?.key.orEmpty() }, contentType = { _, _ -> "track" }) { i, r ->
-                    Box(Modifier.animateItem()) {
+                    Box(if (suppressPlacement) Modifier.animateItem(placementSpec = null) else Modifier.animateItem()) {
                         val isRest = dimFrom != null && i >= dimFrom
                         val rowModifier = if (isRest) {
                             if (dimBlur > 0.dp) Modifier.blur(dimBlur).alpha(dimAlpha) else Modifier.alpha(dimAlpha)
