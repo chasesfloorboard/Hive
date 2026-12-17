@@ -257,11 +257,18 @@ class LockPlayerActivity : ComponentActivity() {
             stepAsideForAlarm()
             return
         }
-        // The power button turned the screen off (a Pixel's screen still reads "on" for ~4 s while it fades):
-        // that's sleep, never "another app covered the player" -- or a quick off/on would keep it away.
-        if (LockPlayerPolicy.isSleepStop(displayAwake = awake, interactive = interactive)) {
+        // The power button turned the screen off (a Pixel's screen still reads "on" and interactive for
+        // ~4 s while it fades): that's sleep, never "another app covered the player". isSleepStop catches it
+        // once the display/interactive flags flip; isStopWhileScreenGoingOff catches the common case where
+        // onStop lands during the fade, while a screen-off we just received hasn't woken since -- without it
+        // a plain screen off/on quicker than the fade latches the player away until the next full sleep.
+        val goingOff = LockPlayerPolicy.isStopWhileScreenGoingOff(
+            LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt, System.currentTimeMillis(),
+        )
+        if (LockPlayerPolicy.isSleepStop(displayAwake = awake, interactive = interactive) || goingOff) {
             reassertRunnable?.let { mainHandler.removeCallbacks(it) }
             reassertRunnable = null
+            if (goingOff) CarLog.lockPlayer(this, "stop during screen power-down; sleeping, not yielding")
             // Screen went to sleep: finish cleanly so next wake starts completely fresh
             if (activeInstance === this) activeInstance = null
             finishAndRemoveTask()

@@ -213,4 +213,36 @@ class LockPlayerPolicyTest {
         LockPlayerPolicy.noteWake(6_500L)
         assertFalse(LockPlayerPolicy.isCameraDoublePressWake(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt))
     }
+
+    @Test
+    fun aStopDuringTheScreenPowerDownIsSleepNotAForegroundCover() {
+        // Screen-off arrived at 10 s, onStop lands ~0.6 s into the Pixel AOD fade, nothing woke it since:
+        // this is the screen sleeping, even though Display 0 still reads awake/interactive.
+        assertTrue(LockPlayerPolicy.isStopWhileScreenGoingOff(screenOffAtMs = 10_000L, wokeAfterOffAtMs = 0L, nowMs = 10_600L))
+        // Right at the fade edge (within the 6 s window) still counts.
+        assertTrue(LockPlayerPolicy.isStopWhileScreenGoingOff(10_000L, 0L, 16_000L))
+    }
+
+    @Test
+    fun aStopThatIsReallyAForegroundCoverDoesNotCountAsScreenGoingOff() {
+        // The screen woke since the last screen-off (wokeAfterOffAt set), so a stop now is the user bringing
+        // an app forward, not the screen sleeping -- the player must still yield.
+        assertFalse(LockPlayerPolicy.isStopWhileScreenGoingOff(screenOffAtMs = 10_000L, wokeAfterOffAtMs = 10_200L, nowMs = 13_000L))
+        // No screen-off ever recorded.
+        assertFalse(LockPlayerPolicy.isStopWhileScreenGoingOff(screenOffAtMs = 0L, wokeAfterOffAtMs = 0L, nowMs = 13_000L))
+        // Long past the fade window (minutes later): a stop now is a real cover, not the sleep still settling.
+        assertFalse(LockPlayerPolicy.isStopWhileScreenGoingOff(10_000L, 0L, 70_000L))
+    }
+
+    @Test
+    fun theOffThenOnReproDoesNotLatchThePlayerAway() {
+        // Reproduces the phone's car-log failure: player up, screen off, onStop lands during the fade, then
+        // the screen comes back on. With the going-off guard, onStop is sleep (no yield set), so the wake
+        // shows the player again instead of "not shown: yielded to a foreground app".
+        LockPlayerPolicy.noteScreenOff(100_000L)
+        assertTrue(LockPlayerPolicy.isStopWhileScreenGoingOff(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt, 100_650L))
+        LockPlayerPolicy.noteWake(102_000L)
+        // Once woken, a later stop is no longer treated as the screen powering down.
+        assertFalse(LockPlayerPolicy.isStopWhileScreenGoingOff(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt, 102_100L))
+    }
 }

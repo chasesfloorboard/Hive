@@ -85,6 +85,24 @@ object LockPlayerPolicy {
      */
     fun isSleepStop(displayAwake: Boolean, interactive: Boolean): Boolean = !displayAwake || !interactive
 
+    /**
+     * How long after a screen-off a stop still counts as the screen powering down. A Pixel holds Display 0
+     * in STATE_ON and may keep `PowerManager.isInteractive` true for up to ~4 s while it fades to AOD, and
+     * the activity's `onStop` lands ~0.5-1 s into that fade -- so 6 s clears the fade with margin while
+     * staying far below any real "the user went to sleep, then minutes later opened an app" gap.
+     */
+    const val SLEEP_FADE_WINDOW_MS = 6_000L
+
+    /**
+     * Whether a stop is the screen powering down (not another app covering the player). True when a
+     * screen-off / doze arrived recently and nothing has woken the screen since. This is the signal
+     * [isSleepStop] alone misses: during a Pixel's AOD fade the display still reads awake and interactive,
+     * so a sleep looks like a foreground-app cover and wrongly latches the player away. A real foreground
+     * cover always follows a wake (which sets [wokeAfterOffAt]), so this never fires while the screen is up.
+     */
+    fun isStopWhileScreenGoingOff(screenOffAtMs: Long, wokeAfterOffAtMs: Long, nowMs: Long): Boolean =
+        screenOffAtMs > 0L && wokeAfterOffAtMs == 0L && nowMs - screenOffAtMs in 0..SLEEP_FADE_WINDOW_MS
+
     /** Lead window before a scheduled alarm trigger (covers sunrise/pre-wake screens before alarm audio starts). */
     const val ALARM_PRE_WINDOW_MS = 5_000L
 
