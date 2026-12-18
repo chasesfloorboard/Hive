@@ -45,8 +45,13 @@ interface PlaybackUiBridge {
     fun sessionActivityIntent(context: Context): PendingIntent
     /** Whether the app's own UI was the foreground app just before the screen locked. */
     fun wasRecentlyForeground(): Boolean
-    /** Show Hive's lock-screen player if it's enabled and wanted. */
-    fun showLockPlayerIfWanted(context: Context, hiveForeground: Boolean)
+    /**
+     * Show Hive's lock-screen player if it's enabled and wanted. [bypassShowCooldown] is set for an
+     * authoritative broadcast wake (ACTION_SCREEN_ON / ACTION_DREAMING_STOPPED), which carries the launch
+     * grant the card needs on Android 14+: it must raise the card even when a non-broadcast DisplayListener
+     * wake moments earlier already set the show cooldown with a launch the OS silently dropped.
+     */
+    fun showLockPlayerIfWanted(context: Context, hiveForeground: Boolean, bypassShowCooldown: Boolean = false)
     /**
      * The screen went off or came on while locked. [realDisplayOff] is true only for a genuine
      * Display-0 power-off (STATE_ON -> off, seen via the DisplayListener), NOT the spurious

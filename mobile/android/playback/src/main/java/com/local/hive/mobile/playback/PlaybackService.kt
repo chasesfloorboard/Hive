@@ -329,14 +329,22 @@ class PlaybackService : MediaLibraryService() {
             wakeLockCheckRunnable = r
             mainHandler.postDelayed(r, LockPlayerPolicy.POST_WAKE_LOCK_CHECK_DELAY_MS)
         }
-        fun handleWakeSignal(source: String) {
+        fun handleWakeSignal(source: String, privileged: Boolean) {
             LockPlayerPolicy.isDreaming = false
             val locked = isKeyguardLockedNow()
             val wants = wantsLockPlayer(player)
-            CarLog.lockPlayer(this@PlaybackService, "$source; wants=$wants, locked=$locked")
+            CarLog.lockPlayer(this@PlaybackService, "$source; wants=$wants, locked=$locked, privileged=$privileged")
             if (wants && locked) {
                 cancelPostWakeLockCheck()
-                bridge.showLockPlayerIfWanted(this@PlaybackService, bridge.wasRecentlyForeground())
+                // A broadcast wake (ACTION_SCREEN_ON / DREAMING_STOPPED) carries the launch grant the card
+                // needs on Android 14+ (enforced on 16/17). It bypasses the show cooldown so that a
+                // non-broadcast DisplayListener "display 0 ON" that fired moments earlier -- whose background
+                // startActivity the OS silently dropped, yet which still armed the cooldown -- can no longer
+                // suppress this launch. That suppression was the Pixel/Android-17 "card stopped showing" bug.
+                // Gated to API 34+: below it the callback's own start succeeds, so bypassing here would just
+                // launch a second time.
+                val bypass = privileged && android.os.Build.VERSION.SDK_INT >= 34
+                bridge.showLockPlayerIfWanted(this@PlaybackService, bridge.wasRecentlyForeground(), bypassShowCooldown = bypass)
             } else if (wants) {
                 // Keyguard can engage ~25–80 ms after DREAMING_STOPPED when re-locking & waking quickly.
                 schedulePostWakeLockCheck(source)
@@ -378,7 +386,7 @@ class PlaybackService : MediaLibraryService() {
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "screen OFF received; wants=${wantsLockPlayer(player)}")
                     }
-                    Intent.ACTION_SCREEN_ON -> handleWakeSignal("screen ON received")
+                    Intent.ACTION_SCREEN_ON -> handleWakeSignal("screen ON received", privileged = true)
                     Intent.ACTION_DREAMING_STARTED -> {
                         LockPlayerPolicy.isDreaming = true
                         refreshNextAlarm()
@@ -386,7 +394,7 @@ class PlaybackService : MediaLibraryService() {
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "dreaming STARTED; wants=${wantsLockPlayer(player)}")
                     }
-                    Intent.ACTION_DREAMING_STOPPED -> handleWakeSignal("dreaming STOPPED")
+                    Intent.ACTION_DREAMING_STOPPED -> handleWakeSignal("dreaming STOPPED", privileged = true)
                     Intent.ACTION_USER_PRESENT -> {
                         LockPlayerPolicy.isDreaming = false
                         LockPlayerPolicy.clearFiredAlarmWindow()
@@ -498,7 +506,10 @@ class PlaybackService : MediaLibraryService() {
                             CarLog.lockPlayer(this@PlaybackService, "display 0 OFF (${LockPlayerPolicy.displayStateName(prev)}->${LockPlayerPolicy.displayStateName(state)}); wants=${wantsLockPlayer(player)}")
                         }
                         DisplayTransition.TURNED_ON -> {
-                            handleWakeSignal("display 0 ON (${LockPlayerPolicy.displayStateName(prev)}->on)")
+                            // A DisplayListener callback carries no launch grant on Android 14+, so its own
+                            // show attempt may be dropped; mark it non-privileged so it doesn't bypass (or,
+                            // via the cooldown it arms, suppress) the broadcast wake that follows.
+                            handleWakeSignal("display 0 ON (${LockPlayerPolicy.displayStateName(prev)}->on)", privileged = false)
                         }
                         DisplayTransition.NONE -> Unit
                     }

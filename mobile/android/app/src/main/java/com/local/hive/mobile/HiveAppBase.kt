@@ -97,7 +97,7 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
         )
     override fun wasRecentlyForeground() = MainActivity.wasRecentlyForeground()
-    override fun showLockPlayerIfWanted(context: android.content.Context, hiveForeground: Boolean) = LockPlayerActivity.showIfWanted(context, hiveForeground, freshWake = true)
+    override fun showLockPlayerIfWanted(context: android.content.Context, hiveForeground: Boolean, bypassShowCooldown: Boolean) = LockPlayerActivity.showIfWanted(context, hiveForeground, freshWake = true, bypassCooldown = bypassShowCooldown)
     override fun lockScreenChanged(realDisplayOff: Boolean) = LockPlayerActivity.screenChanged(realDisplayOff)
     override fun dismissLockPlayerForAlarm() = LockPlayerActivity.dismissForAlarm()
     /** Coil, with album art read at full quality (see [com.local.hive.mobile.data.AlbumArtFetcher]) and network fetching. */
