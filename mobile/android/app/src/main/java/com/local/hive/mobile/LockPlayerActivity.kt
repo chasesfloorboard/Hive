@@ -466,7 +466,9 @@ class LockPlayerActivity : ComponentActivity() {
         fun permitted(context: Context) = Settings.canDrawOverlays(context)
 
         /** A call ringing or on (phone, or a call app like WhatsApp): the phone's sound is set for calls then. */
-        fun inCall(context: Context) = (context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).mode != android.media.AudioManager.MODE_NORMAL
+        fun inCall(context: Context) = com.local.hive.mobile.playback.LockPlayerPolicy.isRealCallAudioMode(
+            (context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).mode,
+        )
 
         /**
          * Called as the screen comes on locked.

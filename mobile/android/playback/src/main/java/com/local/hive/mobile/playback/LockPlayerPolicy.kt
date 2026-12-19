@@ -21,6 +21,23 @@ object LockPlayerPolicy {
     /** Matches android.view.Display.STATE_ON (constant integer so pure JVM unit tests need no stub). */
     const val STATE_ON = 2
 
+    // AudioManager modes that mean a REAL phone/VoIP call is ringing or connected. Literal ints so
+    // pure JVM unit tests need no android stub: MODE_RINGTONE=1, MODE_IN_CALL=2, MODE_IN_COMMUNICATION=3.
+    const val AUDIO_MODE_RINGTONE = 1
+    const val AUDIO_MODE_IN_CALL = 2
+    const val AUDIO_MODE_IN_COMMUNICATION = 3
+
+    /**
+     * Whether the phone's audio mode means a real call is ringing or on, so the music lock player must
+     * step aside for the system call screen. Deliberately matches ONLY the three call modes above and
+     * EXCLUDES every other non-NORMAL mode — above all MODE_ASSISTANT_CONVERSATION, which Google
+     * Assistant sets constantly in the car. The old test ("mode != MODE_NORMAL") treated every Assistant
+     * reply, call-screening and ringtone-preview as "a call in progress" and silently suppressed the lock
+     * player on the very next screen wake. Mirrors PlaybackService.onACall() so both agree on "a call".
+     */
+    fun isRealCallAudioMode(audioMode: Int): Boolean =
+        audioMode == AUDIO_MODE_RINGTONE || audioMode == AUDIO_MODE_IN_CALL || audioMode == AUDIO_MODE_IN_COMMUNICATION
+
     /**
      * Window after opening in which a cover is SystemUI's own brief wake transition (a notification /
      * keyguard / AOD-exit takeover), which may be re-asserted once. On real devices that cover lands

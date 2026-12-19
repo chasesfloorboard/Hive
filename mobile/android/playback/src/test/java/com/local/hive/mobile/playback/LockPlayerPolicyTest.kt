@@ -25,6 +25,24 @@ class LockPlayerPolicyTest {
     }
 
     @Test
+    fun realCallAudioModeMatchesOnlyActualCallModesNotAssistantOrOtherModes() {
+        // Real call modes: ringtone (1), in-call (2), VoIP/in-communication (3) -> step aside.
+        assertTrue(LockPlayerPolicy.isRealCallAudioMode(1))
+        assertTrue(LockPlayerPolicy.isRealCallAudioMode(2))
+        assertTrue(LockPlayerPolicy.isRealCallAudioMode(3))
+        // NORMAL (0) is never a call.
+        assertFalse(LockPlayerPolicy.isRealCallAudioMode(0))
+        // The regression this guards: every OTHER non-NORMAL mode must NOT read as a call, above all
+        // MODE_ASSISTANT_CONVERSATION (Google Assistant, used constantly in the car), plus call-screening
+        // (4) and the redirect modes (5, 6). The old "mode != MODE_NORMAL" test suppressed the lock
+        // player for all of these.
+        assertFalse(LockPlayerPolicy.isRealCallAudioMode(4))
+        assertFalse(LockPlayerPolicy.isRealCallAudioMode(5))
+        assertFalse(LockPlayerPolicy.isRealCallAudioMode(6))
+        assertFalse(LockPlayerPolicy.isRealCallAudioMode(14)) // a higher assistant/other mode value
+    }
+
+    @Test
     fun reassertAllowedOnceWithinWakeWindowWhileLockedAndDisplayOn() {
         assertTrue(
             LockPlayerPolicy.shouldReassertOnStop(
