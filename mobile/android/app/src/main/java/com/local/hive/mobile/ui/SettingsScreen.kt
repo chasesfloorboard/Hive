@@ -280,15 +280,31 @@ private fun LockScreenRow() {
     // Coming back from Android's permission page, the switch reflects what was allowed.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var permitted by remember { mutableStateOf(com.local.hive.mobile.LockPlayerActivity.permitted(context)) }
+    // Full-screen-intent permission: lets the card launch reliably on every wake (Android auto-denies it).
+    var fsiOk by remember { mutableStateOf(com.local.hive.mobile.LockPlayerFsi.canUse(context)) }
     androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permitted = com.local.hive.mobile.LockPlayerActivity.permitted(context) }
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                permitted = com.local.hive.mobile.LockPlayerActivity.permitted(context)
+                fsiOk = com.local.hive.mobile.LockPlayerFsi.canUse(context)
+            }
+        }
         lifecycle.lifecycle.addObserver(o); onDispose { lifecycle.lifecycle.removeObserver(o) }
     }
-    SettingRow("Player on the lock screen", if (on && !permitted) "Allow “Display over other apps” for Hive" else "While music plays") {
+    val subtitle = when {
+        on && !permitted -> "Allow “Display over other apps” for Hive"
+        on && !fsiOk -> "Allow “Full-screen notifications” for Hive so it shows every time"
+        else -> "While music plays"
+    }
+    SettingRow("Player on the lock screen", subtitle) {
         HiveToggle(listOf("Off", "On"), if (on && permitted) 1 else 0, { i ->
             on = i == 1
             com.local.hive.mobile.LockPlayerActivity.setEnabled(context, on)
-            if (on && !permitted) context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")))
+            if (on && !permitted) {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")))
+            } else if (on && !fsiOk && android.os.Build.VERSION.SDK_INT >= 34) {
+                runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${context.packageName}"))) }
+            }
         })
     }
 }

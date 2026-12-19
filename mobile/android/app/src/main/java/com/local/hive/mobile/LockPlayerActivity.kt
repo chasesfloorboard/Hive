@@ -131,6 +131,7 @@ class LockPlayerActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         super.onCreate(savedInstanceState)
+        LockPlayerFsi.cancel(this) // the full-screen intent has launched us; clear its notification
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -503,12 +504,11 @@ class LockPlayerActivity : ComponentActivity() {
                 LockPlayerPolicy.noteWake(now)
                 val off = LockPlayerPolicy.screenOffAt
                 val woke = LockPlayerPolicy.wokeAfterOffAt
-                if (LockPlayerPolicy.isCameraDoublePressWake(off, woke)) {
-                    // Power pressed twice: the camera is opening over the lock screen. Stay out of its way.
-                    if (!yieldedToForegroundApp) { yieldedToForegroundApp = true; yieldedAt = now }
-                } else if (yieldedToForegroundApp && LockPlayerPolicy.offOnCycleEndsYield(yieldedAt, off, woke)) {
-                    // The user turned the screen off and on again since the player stepped aside: show it again,
-                    // even when the screen hadn't finished powering down.
+                // The user turned the screen off and on since the player stepped aside for another app: show it
+                // again. A quick off/on counts — that IS how the user re-checks the lock player (it used to be
+                // misread as a camera double-press and wrongly kept the card hidden). A genuine camera launch
+                // still covers the card on its own via isForegroundAppCover, so the card never fights it.
+                if (yieldedToForegroundApp && LockPlayerPolicy.offOnCycleEndsYield(yieldedAt, off, woke)) {
                     yieldedToForegroundApp = false
                     CarLog.lockPlayer(context, "screen turned off and on since it stepped aside; showing again")
                 }
@@ -539,8 +539,16 @@ class LockPlayerActivity : ComponentActivity() {
             lastShowAttemptAt = System.currentTimeMillis()
             hiveWasForeground = hiveForeground
             val open = launchIntent(context)
-            val direct = runCatching { context.startActivity(open, launchOptions().toBundle()) }
-            CarLog.lockPlayer(context, "startActivity ${if (direct.isSuccess) "sent" else "refused: ${direct.exceptionOrNull()?.message}"}")
+            if (LockPlayerFsi.canUse(context)) {
+                // Full-screen intent — NOT subject to the background-activity-launch check, so the card
+                // launches reliably on every locked wake (no BAL_BLOCK, no overlay compositing race).
+                LockPlayerFsi.fire(context, open)
+                CarLog.lockPlayer(context, "startActivity sent (full-screen intent)")
+            } else {
+                // Until USE_FULL_SCREEN_INTENT is granted, fall back to the direct start (racy on Android 14+).
+                val direct = runCatching { context.startActivity(open, launchOptions().toBundle()) }
+                CarLog.lockPlayer(context, "startActivity ${if (direct.isSuccess) "sent (direct, no FSI permission)" else "refused: ${direct.exceptionOrNull()?.message}"}")
+            }
         }
 
     }

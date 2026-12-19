@@ -207,14 +207,14 @@ class LockPlayerPolicyTest {
     }
 
     @Test
-    fun aQuickScreenOffAndOnBringsThePlayerBackButTheCameraDoublePressDoesNot() {
+    fun anyScreenOffAndOnBringsThePlayerBackIncludingAQuickCycle() {
         val yielded = 10_000L
         // Off, then on 1.2 s later (before the Pixel screen fully powered down): the player comes back.
         assertTrue(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 13_200L))
-        // Power double-pressed for the camera (second press ~250 ms after the first): it stays away.
-        assertTrue(LockPlayerPolicy.isCameraDoublePressWake(12_000L, 12_250L))
-        assertFalse(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 12_250L))
-        // No off since it stepped aside (e.g. a wake signal while still in the camera): it stays away.
+        // A quick off/on (250 ms) is exactly how the user re-checks the lock player — it brings the card back
+        // too. (This used to be misread as a camera double-press and wrongly kept the card hidden.)
+        assertTrue(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 12_250L))
+        // No off since it stepped aside (e.g. a wake signal while still in another app): it stays away.
         assertFalse(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 9_000L, wokeAtMs = 13_000L))
         // Not woken yet.
         assertFalse(LockPlayerPolicy.offOnCycleEndsYield(yielded, screenOffAtMs = 12_000L, wokeAtMs = 0L))
@@ -223,13 +223,13 @@ class LockPlayerPolicyTest {
     @Test
     fun laterWakeSignalsOfTheSameWakeKeepTheFirstWakeTime() {
         LockPlayerPolicy.noteScreenOff(1_000L)
-        LockPlayerPolicy.noteWake(1_200L) // screen on (camera double-press)
+        LockPlayerPolicy.noteWake(1_200L) // screen on
         LockPlayerPolicy.noteWake(1_900L) // "dreaming stopped" arriving later on the same wake
-        assertTrue(LockPlayerPolicy.isCameraDoublePressWake(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt))
+        assertEquals(1_200L, LockPlayerPolicy.wokeAfterOffAt) // the first wake time is kept
         LockPlayerPolicy.noteScreenOff(5_000L)
-        assertEquals(0L, LockPlayerPolicy.wokeAfterOffAt)
+        assertEquals(0L, LockPlayerPolicy.wokeAfterOffAt) // a new screen-off clears it
         LockPlayerPolicy.noteWake(6_500L)
-        assertFalse(LockPlayerPolicy.isCameraDoublePressWake(LockPlayerPolicy.screenOffAt, LockPlayerPolicy.wokeAfterOffAt))
+        assertEquals(6_500L, LockPlayerPolicy.wokeAfterOffAt)
     }
 
     @Test
