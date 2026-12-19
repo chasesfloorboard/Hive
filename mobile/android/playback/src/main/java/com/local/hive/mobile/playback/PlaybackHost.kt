@@ -53,6 +53,13 @@ interface PlaybackUiBridge {
      */
     fun showLockPlayerIfWanted(context: Context, hiveForeground: Boolean, bypassShowCooldown: Boolean = false)
     /**
+     * Hold (or release) the tiny invisible SYSTEM_ALERT_WINDOW overlay that keeps Hive's background
+     * launch of the lock card allowed on Android 14+ (BAL_ALLOW_SAW_PERMISSION instead of BAL_BLOCK).
+     * Held only while the card is [wanted] AND the phone is locked; released on unlock. The app-side
+     * implementation additionally requires the card to be enabled and the draw-over-apps permission granted.
+     */
+    fun holdLockPlayerLaunchOverlay(wanted: Boolean)
+    /**
      * The screen went off or came on while locked. [realDisplayOff] is true only for a genuine
      * Display-0 power-off (STATE_ON -> off, seen via the DisplayListener), NOT the spurious
      * ACTION_SCREEN_OFF / "dreaming" broadcasts that fire while Display 0 stays on (e.g. the AOD flap a

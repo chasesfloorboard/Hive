@@ -311,6 +311,11 @@ class PlaybackService : MediaLibraryService() {
             val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager ?: return false
             return km.isKeyguardLocked || km.inKeyguardRestrictedInputMode() || km.isDeviceLocked
         }
+        // Hold the invisible SAW overlay exactly while the card is wanted AND the phone is locked, so the
+        // background launch on the next wake is BAL-allowed (see LockPlayerLaunchOverlay). Released on unlock.
+        fun syncLaunchOverlay() {
+            bridge.holdLockPlayerLaunchOverlay(wantsLockPlayer(player) && isKeyguardLockedNow())
+        }
         fun cancelPostWakeLockCheck() {
             wakeLockCheckRunnable?.let { mainHandler.removeCallbacks(it) }
             wakeLockCheckRunnable = null
@@ -336,6 +341,7 @@ class PlaybackService : MediaLibraryService() {
             CarLog.lockPlayer(this@PlaybackService, "$source; wants=$wants, locked=$locked, privileged=$privileged")
             if (wants && locked) {
                 cancelPostWakeLockCheck()
+                syncLaunchOverlay()
                 // A broadcast wake (ACTION_SCREEN_ON / DREAMING_STOPPED) carries the launch grant the card
                 // needs on Android 14+ (enforced on 16/17). It bypasses the show cooldown so that a
                 // non-broadcast DisplayListener "display 0 ON" that fired moments earlier -- whose background
@@ -385,6 +391,7 @@ class PlaybackService : MediaLibraryService() {
                         cancelPostWakeLockCheck()
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "screen OFF received; wants=${wantsLockPlayer(player)}")
+                        syncLaunchOverlay()
                     }
                     Intent.ACTION_SCREEN_ON -> handleWakeSignal("screen ON received", privileged = true)
                     Intent.ACTION_DREAMING_STARTED -> {
@@ -393,6 +400,7 @@ class PlaybackService : MediaLibraryService() {
                         cancelPostWakeLockCheck()
                         bridge.lockScreenChanged()
                         CarLog.lockPlayer(this@PlaybackService, "dreaming STARTED; wants=${wantsLockPlayer(player)}")
+                        syncLaunchOverlay()
                     }
                     Intent.ACTION_DREAMING_STOPPED -> handleWakeSignal("dreaming STOPPED", privileged = true)
                     Intent.ACTION_USER_PRESENT -> {
@@ -400,6 +408,7 @@ class PlaybackService : MediaLibraryService() {
                         LockPlayerPolicy.clearFiredAlarmWindow()
                         cancelPostWakeLockCheck()
                         CarLog.lockPlayer(this@PlaybackService, "user PRESENT received")
+                        syncLaunchOverlay()
                     }
                     android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> {
                         refreshNextAlarm()
@@ -466,6 +475,7 @@ class PlaybackService : MediaLibraryService() {
                     lastKeyguardLocked = locked
                     if (!wasLocked && locked) {
                         bridge.lockScreenChanged()
+                        syncLaunchOverlay()
                         val displayOn = LockPlayerPolicy.isDefaultDisplayOn(this@PlaybackService)
                         val dreaming = LockPlayerPolicy.isDreaming
                         val wants = wantsLockPlayer(player)
@@ -476,6 +486,7 @@ class PlaybackService : MediaLibraryService() {
                         }
                     } else if (!locked) {
                         cancelPostWakeLockCheck()
+                        syncLaunchOverlay()
                     }
                 }
                 keyguardLockedListener = kl
@@ -504,6 +515,7 @@ class PlaybackService : MediaLibraryService() {
                             // keeps Display 0 on): this is the real sleep that lets the lock player come back.
                             bridge.lockScreenChanged(realDisplayOff = true)
                             CarLog.lockPlayer(this@PlaybackService, "display 0 OFF (${LockPlayerPolicy.displayStateName(prev)}->${LockPlayerPolicy.displayStateName(state)}); wants=${wantsLockPlayer(player)}")
+                            syncLaunchOverlay()
                         }
                         DisplayTransition.TURNED_ON -> {
                             // A DisplayListener callback carries no launch grant on Android 14+, so its own
@@ -532,6 +544,8 @@ class PlaybackService : MediaLibraryService() {
                         bridge.showLockPlayerIfWanted(this@PlaybackService, bridge.wasRecentlyForeground())
                     }
                 }
+                // Keep the launch overlay in step with play/pause while locked (music may start after lock).
+                syncLaunchOverlay()
             }
         })
         // Listens that couldn't be sent last time go now.
@@ -1035,8 +1049,9 @@ class PlaybackService : MediaLibraryService() {
     private var driveStartedAt = 0L
     private var driveReclaimed = false
 
-    private fun onACall() = getSystemService(android.media.AudioManager::class.java)?.mode in
-        listOf(android.media.AudioManager.MODE_IN_CALL, android.media.AudioManager.MODE_IN_COMMUNICATION, android.media.AudioManager.MODE_RINGTONE)
+    private fun onACall() = LockPlayerPolicy.isRealCallAudioMode(
+        getSystemService(android.media.AudioManager::class.java)?.mode ?: 0, // 0 == MODE_NORMAL (no call)
+    )
 
     private suspend fun ensureRestored(targetPlayer: Player? = session?.player): Boolean {
         val p = targetPlayer ?: return false
@@ -1126,6 +1141,7 @@ class PlaybackService : MediaLibraryService() {
         alarmPlaybackCallback = null
         LockPlayerPolicy.isDreaming = false
         LockPlayerPolicy.alarmAudioActive = false
+        runCatching { bridge.holdLockPlayerLaunchOverlay(false) } // never leak the SAW overlay when the service dies
         session?.player?.let { memory.saveCursor(it) }
         if (::crossfader.isInitialized) crossfader.close()
         scope.cancel()
