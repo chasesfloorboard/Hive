@@ -427,7 +427,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
                             onToast = { toast = it },
                         )
                     }
-                    SelectAllButton(selection, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 10.dp, top = 6.dp))
+                    SelectAllButton(selection, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 12.dp, bottom = playbarPadding + 8.dp))
                     CompositionLocalProvider(LocalEditor provides editor) { SelectionBar(vm, selection, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(bottom = playbarPadding + 8.dp), onAddToPlaylist = { addTarget = it }, onDelete = { deleteRequest(it) }, onToast = { toast = it },
                         onAutoDj = { tracks -> if (tracks.isNotEmpty()) autoDj = AutoDjRequest(autoDjLabel(tracks)) { tracks } }) }
                     DownloadBubble(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = bottomPadding + 16.dp), hidden = playerOpen || lyricsOpen || selection.active)

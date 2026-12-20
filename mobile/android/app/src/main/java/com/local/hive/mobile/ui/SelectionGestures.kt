@@ -48,28 +48,20 @@ fun PickableList(tracks: List<Track> = emptyList(), albums: List<Long> = emptyLi
     }
 }
 
-/** While picking, in the page's top-left corner (over its back button): Select all, then Deselect all. */
+/** While picking: Select all, then Deselect all. The caller places it (bottom-left, beside the action bar). */
 @Composable
 fun SelectAllButton(selection: Selection, modifier: Modifier = Modifier) {
-    AnimatedVisibility(selection.active, modifier, enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.9f), exit = fadeOut(tween(120))) {
-        SelectAllPill(all = selection.allPicked, onToggle = { selection.toggleAll() })
-    }
-}
-
-/**
- * The Select all / Deselect all pill itself. Shared by the library pages (via [SelectAllButton]) and the
- * queue, so the control looks and sits the same everywhere instead of top on one screen, bottom on another.
- */
-@Composable
-fun SelectAllPill(all: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val c = Hive.colors
-    Row(
-        modifier.minimumInteractiveComponentSize().height(42.dp).hiveGlass(HiveShape.pill).clip(HiveShape.pill).clickable(onClick = onToggle).padding(start = 12.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (all) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = c.accent, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(if (all) "Deselect all" else "Select all", style = HiveText.rowStrong, color = c.text)
+    AnimatedVisibility(selection.active, modifier, enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.9f), exit = fadeOut(tween(120))) {
+        val all = selection.allPicked
+        Row(
+            Modifier.minimumInteractiveComponentSize().height(42.dp).hiveGlass(HiveShape.pill).clip(HiveShape.pill).clickable { selection.toggleAll() }.padding(start = 12.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (all) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = c.accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (all) "Deselect all" else "Select all", style = HiveText.rowStrong, color = c.text)
+        }
     }
 }
 
