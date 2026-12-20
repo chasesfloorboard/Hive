@@ -116,8 +116,8 @@ class LockPlayerActivity : ComponentActivity() {
     }
 
     private fun callChanged() {
-        if (inCall(this)) {
-            if (!steppedAside) { steppedAside = true; CarLog.lockPlayer(this, "steps aside for a call"); moveTaskToBack(true) }
+        if (incomingCallRinging(this)) {
+            if (!steppedAside) { steppedAside = true; CarLog.lockPlayer(this, "steps aside for a ringing call"); moveTaskToBack(true) }
         } else if (steppedAside) {
             steppedAside = false
             val locked = (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
@@ -211,8 +211,8 @@ class LockPlayerActivity : ComponentActivity() {
         reassertRunnable = null
         mainHandler.removeCallbacks(idleWatch)
         mainHandler.postDelayed(idleWatch, 1_000)
-        // Never over a call or an active/firing alarm: those screens come first.
-        if (inCall(this)) { steppedAside = true; moveTaskToBack(true); return }
+        // Never over a ringing call or an active/firing alarm: those screens come first.
+        if (incomingCallRinging(this)) { steppedAside = true; moveTaskToBack(true); return }
         if (LockPlayerPolicy.isAlarmActive(this)) { stepAsideForAlarm(); return }
     }
 
@@ -311,7 +311,7 @@ class LockPlayerActivity : ComponentActivity() {
                 displayOn = true,
                 leaving = leaving,
                 sentAway = sentAway,
-                inCall = inCall(this),
+                inCall = incomingCallRinging(this),
                 elapsedSinceOpenMs = elapsed,
                 reassertAttempts = reassertAttempts,
                 alarmActive = false,
@@ -327,7 +327,7 @@ class LockPlayerActivity : ComponentActivity() {
                 val alarmNow = LockPlayerPolicy.isAlarmActive(this@LockPlayerActivity)
                 if (alarmNow) {
                     stepAsideForAlarm()
-                } else if (stillOn && stillLocked && !resumed && !leaving && !sentAway && !isFinishing && !inCall(this@LockPlayerActivity)) {
+                } else if (stillOn && stillLocked && !resumed && !leaving && !sentAway && !isFinishing && !incomingCallRinging(this@LockPlayerActivity)) {
                     showIfWanted(this@LockPlayerActivity, hiveWasForeground, freshWake = false, bypassCooldown = true)
                 }
             }
@@ -466,8 +466,12 @@ class LockPlayerActivity : ComponentActivity() {
         /** Android lets an app open a screen from the background only with "Display over other apps". */
         fun permitted(context: Context) = Settings.canDrawOverlays(context)
 
-        /** A call ringing or on (phone, or a call app like WhatsApp): the phone's sound is set for calls then. */
-        fun inCall(context: Context) = com.local.hive.mobile.playback.LockPlayerPolicy.isRealCallAudioMode(
+        /**
+         * A call actively RINGING (incoming). The card stands down only for this — never covering the
+         * system's Answer button. During an answered call it DOES show (the user asked for it always, and
+         * dismisses it themselves). WhatsApp/phone ringing both set MODE_RINGTONE.
+         */
+        fun incomingCallRinging(context: Context) = com.local.hive.mobile.playback.LockPlayerPolicy.isIncomingCallRinging(
             (context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).mode,
         )
 
@@ -527,7 +531,7 @@ class LockPlayerActivity : ComponentActivity() {
             val blocked = when {
                 !enabled(context) -> "disabled in settings"
                 !permitted(context) -> "no draw-over-other-apps permission"
-                inCall(context) -> "a call is in progress"
+                incomingCallRinging(context) -> "a call is ringing"
                 LockPlayerPolicy.isAlarmActive(context) -> "an alarm is active"
                 yieldedToForegroundApp -> "yielded to a foreground app (until the screen truly sleeps)"
                 sentAway -> "the user sent it away"

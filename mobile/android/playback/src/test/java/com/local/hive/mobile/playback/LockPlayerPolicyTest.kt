@@ -43,6 +43,20 @@ class LockPlayerPolicyTest {
     }
 
     @Test
+    fun incomingCallRingingMatchesOnlyTheRingtoneModeSoAnsweredCallsStillShowTheCard() {
+        // Only RINGTONE (1, incoming not-yet-answered) stands the card down — it must never cover Answer.
+        assertTrue(LockPlayerPolicy.isIncomingCallRinging(1))
+        // An ANSWERED call (in-call 2, VoIP 3) no longer suppresses: the user asked the card to show over
+        // it and dismisses it themselves. This is the behaviour change from "suppress on any call".
+        assertFalse(LockPlayerPolicy.isIncomingCallRinging(2))
+        assertFalse(LockPlayerPolicy.isIncomingCallRinging(3))
+        // Normal and every other mode: not ringing.
+        assertFalse(LockPlayerPolicy.isIncomingCallRinging(0))
+        assertFalse(LockPlayerPolicy.isIncomingCallRinging(4))
+        assertFalse(LockPlayerPolicy.isIncomingCallRinging(14))
+    }
+
+    @Test
     fun reassertAllowedOnceWithinWakeWindowWhileLockedAndDisplayOn() {
         assertTrue(
             LockPlayerPolicy.shouldReassertOnStop(

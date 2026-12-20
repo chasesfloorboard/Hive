@@ -39,6 +39,14 @@ object LockPlayerPolicy {
         audioMode == AUDIO_MODE_RINGTONE || audioMode == AUDIO_MODE_IN_CALL || audioMode == AUDIO_MODE_IN_COMMUNICATION
 
     /**
+     * Whether a call is actively RINGING (incoming, not yet answered). This is the only call state for
+     * which the lock player still steps aside: the system's incoming-call screen owns the display then, and
+     * the full-screen card must never cover the Answer button. Once the call is answered (IN_CALL /
+     * IN_COMMUNICATION) the user has asked for the card to show over it — they dismiss it themselves.
+     */
+    fun isIncomingCallRinging(audioMode: Int): Boolean = audioMode == AUDIO_MODE_RINGTONE
+
+    /**
      * Window after opening in which a cover is SystemUI's own brief wake transition (a notification /
      * keyguard / AOD-exit takeover), which may be re-asserted once. On real devices that cover lands
      * within ~50-150 ms of the player opening; anything later is the user bringing another app to the
