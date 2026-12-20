@@ -161,9 +161,10 @@ fun QueueList(
     }
 
     Column(modifier) {
+      Box(Modifier.weight(1f)) {
         LazyColumn(
             state = listState, contentPadding = PaddingValues(bottom = 20.dp),
-            modifier = Modifier.weight(1f).hiveScrollbar(listState).pointerInput(Unit) {
+            modifier = Modifier.fillMaxSize().hiveScrollbar(listState).pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     var speed = 0f
@@ -275,11 +276,16 @@ fun QueueList(
                     }
                 }
         }
-        // While picking: the actions at the bottom, as in the library: Select all, how many, Actions and ✕.
+        // Select all floats at the top-left while picking — the same pill and position as the library pages
+        // (never bottom on one screen and top on another). The Actions stay in the bottom bar below.
+        androidx.compose.animation.AnimatedVisibility(picking, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp), enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+            SelectAllPill(all = picked.size == keys.size, onToggle = { picked = if (picked.size == keys.size) emptySet() else keys.toSet() })
+        }
+      }
+        // While picking: the Actions at the bottom, as in the library: how many, Actions and ✕.
         androidx.compose.animation.AnimatedVisibility(picking, enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut()) {
             QueuePickBar(
-                vm, picked.size, all = picked.size == keys.size,
-                onToggleAll = { picked = if (picked.size == keys.size) emptySet() else keys.toSet() },
+                vm, picked.size,
                 onPlayNext = { vm.player.playNextFromQueue(indicesOf(picked)); picked = emptySet() },
                 lovable = { indicesOf(picked).mapNotNull { tracks[it].trackId } },
                 // The playing song stays (Select all, then Remove, clears the rest of the queue).
@@ -357,9 +363,9 @@ private fun queueStream(item: QueueItem): StreamTrack? {
     return StreamTrack(id, if (id.startsWith("sp:")) "Spotify" else "Apple Music", item.title, item.artist, "", item.durationMs, item.artworkUri.orEmpty(), "", "")
 }
 
-/** The queue's picking bar: Select all (then Deselect all), how many are picked, Actions and ✕. */
+/** The queue's picking bar: how many are picked, Actions and ✕. (Select all floats at the top-left.) */
 @Composable
-private fun QueuePickBar(vm: MainViewModel, n: Int, all: Boolean, onToggleAll: () -> Unit, onPlayNext: () -> Unit, lovable: () -> List<Long>, onRemove: () -> Unit, onDone: () -> Unit) {
+private fun QueuePickBar(vm: MainViewModel, n: Int, onPlayNext: () -> Unit, lovable: () -> List<Long>, onRemove: () -> Unit, onDone: () -> Unit) {
     val c = Hive.colors
     var open by remember { mutableStateOf(false) }
     val library by vm.tracks.collectAsStateWithLifecycle()
@@ -368,12 +374,7 @@ private fun QueuePickBar(vm: MainViewModel, n: Int, all: Boolean, onToggleAll: (
             .shadow(22.dp, HiveShape.pill, ambientColor = c.accentGlow).hiveGlass(HiveShape.pill, strength = 0.3f).padding(start = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.height(44.dp).clip(HiveShape.pill).clickable(onClick = onToggleAll).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (all) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = c.accent, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (all) "Deselect all" else "Select all", style = HiveText.rowStrong, color = c.text)
-        }
-        Text(countOf(n, "song"), style = HiveText.rowSub, color = c.textDim, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp))
+        Text(countOf(n, "song"), style = HiveText.rowSub, color = c.textDim, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 14.dp))
         Box {
             Row(
                 Modifier.height(40.dp).clip(HiveShape.pill).background(c.accent).clickable { open = true }.padding(horizontal = 14.dp),
