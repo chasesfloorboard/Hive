@@ -79,7 +79,7 @@ object CoverBulge {
 
     /** Samples per screen pixel, per side (3: nine points averaged). */
     private const val SS = 3
-    /** A bigger cover is shrunk to this first (the phone sends 360 px). */
+    /** A bigger cover is shrunk to this first (the phone sends the full cover at 640 px, the quick one at 360). */
     private const val MAX_SOURCE = 720
     @Volatile private var cached: FloatArray? = null
 

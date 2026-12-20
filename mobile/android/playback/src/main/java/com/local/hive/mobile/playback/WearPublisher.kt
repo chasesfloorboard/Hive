@@ -199,9 +199,15 @@ class WearPublisher(context: Context) {
     }
 
     companion object {
-        /** Full-quality covers sent ahead of time for the watch's storage: the panel's own size, little compression. */
-        private const val FULL_MAX = 480
-        private const val FULL_BUDGET = 140_000
+        /**
+         * Full-quality covers sent ahead of time for the watch's storage (no rush — they're pre-sent per
+         * upcoming song, so this is the cover shown during normal playback). 640 px, not the panel's 480:
+         * the watch's fisheye (CoverBulge) magnifies the centre ~1.33x (SWELL), so a 480 px source is
+         * upscaled at the centre and high-contrast art (text/logos) breaks up. 640 (=480·1.33, within the
+         * warp's 720 px ceiling) keeps the magnified centre at full detail. Little compression.
+         */
+        private const val FULL_MAX = 640
+        private const val FULL_BUDGET = 250_000
         /** Covers of songs already past kept on the watch (for Previous). */
         private const val KEEP_PAST = 4
 
