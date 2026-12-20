@@ -203,6 +203,10 @@ class LockPlayerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         setShowWhenLocked(true)
+        // Clear the full-screen-intent notification here, not only in onCreate: this is a singleInstance
+        // activity, so a re-launch by a later wake's intent runs onNewIntent (NOT onCreate) and would otherwise
+        // leave its "Hive / Now playing" notification sitting in the shade. onResume runs on every show path.
+        LockPlayerFsi.cancel(this)
         resumed = true
         resumedAt = System.currentTimeMillis()
         touchedAt = resumedAt
@@ -397,6 +401,11 @@ class LockPlayerActivity : ComponentActivity() {
         @Volatile private var resumed = false
         /** Bounded wake-transition re-assertions used on the current wake (reset only when Display 0 sleeps). */
         @Volatile private var reassertAttempts = 0
+        /** When the full-screen intent was last posted, to collapse the burst of triggers that fire on one wake
+         *  (onResume + callChanged + the wake broadcast) into a single post instead of re-alerting several times. */
+        @Volatile private var lastFsiFireAt = 0L
+        /** A re-fire within this window of the last is a duplicate of the same wake; the reassert loop (~2s) is longer. */
+        private const val FSI_REFIRE_DEBOUNCE_MS = 1_000L
         /**
          * The user brought another app to the front over the lock player (the camera via double-press
          * power, a tapped notification, any launched app): the player yielded to it just like Back/Home
@@ -418,6 +427,7 @@ class LockPlayerActivity : ComponentActivity() {
             if (realDisplayOff) yieldedToForegroundApp = false
             lastShowAttemptAt = 0L
             reassertAttempts = 0
+            lastFsiFireAt = 0L // every genuine off/on wake re-fires at once; the debounce only collapses one wake's burst
             screenChangedAt = System.currentTimeMillis()
             activeInstance?.let { inst ->
                 inst.reassertRunnable?.let { inst.mainHandler.removeCallbacks(it) }
@@ -546,8 +556,16 @@ class LockPlayerActivity : ComponentActivity() {
             if (LockPlayerFsi.canUse(context)) {
                 // Full-screen intent — NOT subject to the background-activity-launch check, so the card
                 // launches reliably on every locked wake (no BAL_BLOCK, no overlay compositing race).
-                LockPlayerFsi.fire(context, open)
-                CarLog.lockPlayer(context, "startActivity sent (full-screen intent)")
+                // One wake triggers showIfWanted several times before the card resumes; collapse that burst
+                // into a single post so the notification isn't re-alerted (the ~2s reassert loop still re-fires).
+                val now = System.currentTimeMillis()
+                if (now - lastFsiFireAt < FSI_REFIRE_DEBOUNCE_MS) {
+                    CarLog.lockPlayer(context, "full-screen intent already posted this wake; not re-firing")
+                } else {
+                    lastFsiFireAt = now
+                    LockPlayerFsi.fire(context, open)
+                    CarLog.lockPlayer(context, "startActivity sent (full-screen intent)")
+                }
             } else {
                 // Until USE_FULL_SCREEN_INTENT is granted, fall back to the direct start (racy on Android 14+).
                 val direct = runCatching { context.startActivity(open, launchOptions().toBundle()) }

@@ -27,6 +27,9 @@ object LockPlayerFsi {
     const val CHANNEL_ID = "lock-player-fsi"
     private const val NOTIFICATION_ID = 0x10C4
 
+    /** A demoted (couldn't-go-full-screen) notification self-clears after this, so it never lingers in the shade. */
+    private const val DEMOTED_TIMEOUT_MS = 6_000L
+
     /** Whether a full-screen intent will actually launch full-screen (permission granted). Pre-34 it always can. */
     fun canUse(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 34) return true
@@ -70,6 +73,11 @@ object LockPlayerFsi {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .setFullScreenIntent(pi, true)
+            // When the intent launches the card, LockPlayerActivity.onCreate cancels this at once. But when it
+            // CAN'T go full-screen (locked yet something else — e.g. an in-call screen — owns the display) the
+            // system demotes it to an ordinary notification and onCreate never runs, so it would otherwise sit
+            // in the shade as a stray "Hive / Now playing". A short timeout makes any such leftover self-clear.
+            .setTimeoutAfter(DEMOTED_TIMEOUT_MS)
             .build()
         runCatching { nm.notify(NOTIFICATION_ID, n) }
             .onFailure { CarLog.lockPlayer(context, "fsi notify failed: ${it.message}") }
