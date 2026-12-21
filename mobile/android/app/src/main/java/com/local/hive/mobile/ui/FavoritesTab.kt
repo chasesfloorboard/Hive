@@ -298,6 +298,11 @@ private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<T
     // What the grid shows: the arranged order, or the order mid-drag.
     val shown = remember { androidx.compose.runtime.mutableStateListOf<FavoriteTile>() }
     var dragging by remember { mutableStateOf<String?>(null) }
+    // A long-press picks a tile through the grid's drag detector; because each tile's own click has no
+    // long-press of its own, Compose still delivers a click on release, which would toggle that pick
+    // straight back off. Remember the tile a long-press just acted on and swallow that one click, so a
+    // held album stays picked. Only a real tap toggles it; a drag (which cancels the tile's click) clears it.
+    var longPressedKey by remember { mutableStateOf<String?>(null) }
     var pointerPos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var grabOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var draggedSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
@@ -385,6 +390,8 @@ private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<T
                             val tile = shown.firstOrNull { it.key == key } ?: return@detectDragGesturesAfterLongPress
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             if (selection?.hasGroup(groupKey(tile)) != true) pick(tile)
+                            // A held album stays picked: swallow the click this press delivers on release.
+                            longPressedKey = key
                             dragging = key
                             pointerPos = start
                             grabOffset = androidx.compose.ui.geometry.Offset(start.x - hit.offset.x, start.y - hit.offset.y)
@@ -393,6 +400,8 @@ private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<T
                         onDrag = { change, amount ->
                             if (dragging == null) return@detectDragGesturesAfterLongPress
                             change.consume()
+                            // A real drag cancels the tile's trailing click, so there's nothing to swallow.
+                            longPressedKey = null
                             pointerPos += amount
                             trySwapAtPointer()
                         },
@@ -433,8 +442,10 @@ private fun FavoritesHome(vm: MainViewModel, nav: HomeNavigation, tracks: List<T
                 ) {
                     FavoriteSquare(t.title, listOfNotNull(t.art), round = false, icon = when (t.kind) { "artist" -> Icons.Rounded.Person; "album" -> Icons.Rounded.LibraryMusic; else -> Icons.AutoMirrored.Rounded.QueueMusic }, picked = picked,
                         perfect = t.kind == "album" && t.route.removePrefix("album/").toLongOrNull()?.let { it in perfectIds } == true) {
-                        // While picking, a tap picks or un-picks; otherwise it opens.
-                        if (selection?.active == true) pick(t) else nav.open(t.route)
+                        // The click right after a long-press on this tile is swallowed, so a held album
+                        // stays picked. Otherwise, while picking a tap picks or un-picks; else it opens.
+                        if (longPressedKey == t.key) longPressedKey = null
+                        else if (selection?.active == true) pick(t) else nav.open(t.route)
                     }
                 }
             }
