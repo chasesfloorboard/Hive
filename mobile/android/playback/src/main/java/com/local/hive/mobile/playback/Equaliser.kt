@@ -155,6 +155,16 @@ class EqualiserProcessor : BaseAudioProcessor() {
     private var channels = 2
     private var rate = 44_100
     private var encoding = C.ENCODING_PCM_16BIT
+
+    // A gentle duck under a phone call: the output glides toward [duckTarget] (1 = full) a little each
+    // frame, so the level slides instead of stepping — a step is a click, and Hive's volume history is
+    // one long fight with clicks. Kept across a flush, so a crossfade's seek mid-call doesn't un-duck.
+    @Volatile private var duckTarget = 1f
+    private var duckNow = 1f
+    private var duckStep = 1f // per-frame move toward the target, set from the rate in onConfigure
+
+    /** Glide the output to [factor] of full (1 = off) over about [DUCK_GLIDE_MS], for ducking under a call. */
+    fun setDuck(factor: Float) { duckTarget = factor.coerceIn(0f, 1f) }
     // Per band, per channel: the two delay-line values (transposed direct form II).
     private var z1 = FloatArray(0)
     private var z2 = FloatArray(0)
@@ -187,6 +197,7 @@ class EqualiserProcessor : BaseAudioProcessor() {
         channels = inputAudioFormat.channelCount
         rate = inputAudioFormat.sampleRate
         encoding = inputAudioFormat.encoding
+        duckStep = 1000f / (rate * DUCK_GLIDE_MS)
         dirty = true
         return inputAudioFormat
     }
@@ -217,15 +228,22 @@ class EqualiserProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(size).order(ByteOrder.nativeOrder())
         val input = inputBuffer.order(ByteOrder.nativeOrder())
         val fading = fadeDone < fadeFrames
-        if (filters.isEmpty() && preampGain == 1f && !fading) { out.put(input); out.flip(); return }
+        val ducking = duckNow != 1f || duckTarget != 1f
+        if (filters.isEmpty() && preampGain == 1f && !fading && !ducking) { out.put(input); out.flip(); return }
         val float = encoding == C.ENCODING_PCM_FLOAT
         var ch = 0
         var gain = preampGain
         while (input.hasRemaining()) {
             var x = if (float) input.getFloat() else input.getShort() / 32768f
-            // Equal-power fade-in (sine), per frame.
-            if (ch == 0 && fadeDone < fadeFrames) { gain = preampGain * sin(fadeDone.toFloat() / fadeFrames * PI.toFloat() / 2); fadeDone++ }
-            else if (ch == 0 && fadeDone == fadeFrames) gain = preampGain
+            if (ch == 0) {
+                // Equal-power fade-in (sine), per frame.
+                if (fadeDone < fadeFrames) { gain = preampGain * sin(fadeDone.toFloat() / fadeFrames * PI.toFloat() / 2); fadeDone++ }
+                else gain = preampGain
+                // Slide the duck toward its target one step a frame, so a call ducks and lifts smoothly.
+                if (duckNow < duckTarget) duckNow = (duckNow + duckStep).coerceAtMost(duckTarget)
+                else if (duckNow > duckTarget) duckNow = (duckNow - duckStep).coerceAtLeast(duckTarget)
+                gain *= duckNow
+            }
             x *= gain
             for (b in filters.indices) {
                 val f = filters[b]
@@ -248,5 +266,10 @@ class EqualiserProcessor : BaseAudioProcessor() {
         if (ms > 0) pendingFadeMs = ms
         fadeFrames = 0; fadeDone = 0
     }
-    override fun onReset() { filters = emptyArray(); z1 = FloatArray(0); z2 = FloatArray(0); dirty = true }
+    override fun onReset() { filters = emptyArray(); z1 = FloatArray(0); z2 = FloatArray(0); dirty = true; duckNow = 1f; duckTarget = 1f }
+
+    companion object {
+        /** How long the duck takes to glide fully in or out, in ms. */
+        const val DUCK_GLIDE_MS = 150f
+    }
 }

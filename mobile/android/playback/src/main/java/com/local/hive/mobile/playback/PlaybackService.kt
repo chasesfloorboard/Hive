@@ -181,7 +181,9 @@ class PlaybackService : MediaLibraryService() {
         val player = ExoPlayer.Builder(this, renderers(equaliser))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources, HiveExtractorsFactory()))
             .setLoadControl(quickStart())
-            .setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true)
+            // Hive handles audio focus itself (CallAwareAudioFocus) so a call can duck the music instead
+            // of pausing it. "Becoming noisy" (headphones out) is separate and still pauses.
+            .setAudioAttributes(musicAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
@@ -200,11 +202,28 @@ class PlaybackService : MediaLibraryService() {
         // The queue's name in the car's and other controllers' queue view.
         player.playlistMetadata = androidx.media3.common.MediaMetadata.Builder().setTitle("Up next").build()
         player.addListener(PlayCounter(app.playRecorder, app.scrobbler, scope, player))
+        // Hive's own audio focus: a call ducks the music (both players, through the crossfader) rather
+        // than stopping it; everything else follows the ordinary contract. See CallAwareAudioFocus.
+        audioFocus = CallAwareAudioFocus(
+            audioManager = getSystemService(AUDIO_SERVICE) as android.media.AudioManager,
+            player = player,
+            handler = mainHandler,
+            callOn = { onACall() },
+            setDuck = { crossfader.setDuck(it) },
+            onLostForGood = { reclaimForDrive() },
+            log = { CarLog.note(this, "call-duck", it) },
+        )
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) reclaimForDrive()
-                // The user paused or picked something themselves: the drive's start is over.
-                else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) driveStartedAt = 0L
+                // The focus controller's own play/pause carry selfPausing: leave those alone.
+                if (audioFocus.selfPausing) return
+                if (playWhenReady) {
+                    if (!audioFocus.acquire()) player.playWhenReady = false
+                } else {
+                    audioFocus.abandon()
+                    // The user paused or picked something themselves: the drive's start is over.
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) driveStartedAt = 0L
+                }
             }
         })
         // The songs the player has open (this one, and the ones either side a skip or crossfade opens):
@@ -1036,6 +1055,7 @@ class PlaybackService : MediaLibraryService() {
         session.setMediaButtonPreferences(buttons)
     }
     private lateinit var crossfader: Crossfader
+    private lateinit var audioFocus: CallAwareAudioFocus
     private var lastSearch: List<MediaItem> = emptyList()
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -1143,6 +1163,7 @@ class PlaybackService : MediaLibraryService() {
         LockPlayerPolicy.alarmAudioActive = false
         runCatching { bridge.holdLockPlayerLaunchOverlay(false) } // never leak the SAW overlay when the service dies
         session?.player?.let { memory.saveCursor(it) }
+        if (::audioFocus.isInitialized) audioFocus.abandon()
         if (::crossfader.isInitialized) crossfader.close()
         scope.cancel()
         session?.run {

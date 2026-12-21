@@ -82,6 +82,40 @@ class EqualiserTest {
         assertNull(EqState.presetForGenre(EqState.BUILT_IN, "Podcast"))
     }
 
+    private fun duckRun(eq: EqualiserProcessor, frames: Int): FloatArray {
+        val input = ByteBuffer.allocateDirect(frames * 2 * 4).order(ByteOrder.nativeOrder())
+        repeat(frames * 2) { input.putFloat(0.5f) }
+        input.flip()
+        eq.queueInput(input)
+        val out = eq.output
+        return FloatArray(frames * 2) { out.getFloat() }
+    }
+
+    /** Ducking under a call glides the level down — no instant step (a step is an audible click). */
+    @Test fun aCallDucksTheOutputSmoothlyToAFifth() {
+        val eq = EqualiserProcessor()
+        eq.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        eq.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        eq.setDuck(0.2f)
+        val v = duckRun(eq, 12_000)
+        // The first frame is still near full: the duck slid in, it didn't jump.
+        assertEquals(0.5f, v[0], 0.01f)
+        assertEquals(v[0], v[1], 0f) // both channels alike
+        // By the end it sits at a fifth of full.
+        assertEquals(0.1f, v.last(), 1e-3f)
+    }
+
+    /** Lifting the duck when the call ends glides back to full. */
+    @Test fun liftingTheDuckReturnsToFull() {
+        val eq = EqualiserProcessor()
+        eq.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        eq.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        eq.setDuck(0.2f)
+        duckRun(eq, 12_000) // settle at the ducked level
+        eq.setDuck(1f)
+        val v = duckRun(eq, 12_000)
+        assertEquals(0.5f, v.last(), 1e-3f)
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
