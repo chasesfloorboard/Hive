@@ -471,17 +471,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     suspend fun streamAlbumRoute(s: StreamTrack): String? {
         fun enc(x: String): String = android.net.Uri.encode(x)
-        // A song playing FROM a service goes to that service's own album page — what the user is browsing.
-        // The now-playing track carries a blank url, so this routes by its am:/sp: key, not s.url.
+        // Prefer the LOCAL copy the phone already has, even for a song playing FROM a service — downloading
+        // an album you'd streamed should take you to your own album, not back to the service's page.
+        com.local.hive.mobile.data.LocalAlbumMatch.idFor(s.album, s.artist, dao.albums().first())?.let { return "album/$it" }
+        // No local copy: the song's own service album page (the now-playing track carries a blank url, so
+        // this routes by its am:/sp: key, not s.url).
         if (s.key.startsWith("am:")) app.streamingGateway.appleAlbumOf(s.key.removePrefix("am:"))?.let { return "apple/c?url=" + enc(it) }
         if (s.key.startsWith("sp:")) app.streamingGateway.spotifyAlbumOf(s.key.removePrefix("sp:"))?.let { return "spotify/c?url=" + enc(it) }
-        fun norm(x: String) = x.lowercase().replace(Regex("""\s*[(\[].*?(deluxe|edition|remaster|version|expanded).*?[)\]]"""), "").trim()
-        if (s.album.isNotBlank()) {
-            val albums = dao.albums().first()
-            val here = albums.filter { norm(it.album) == norm(s.album) }
-            (here.firstOrNull { norm(it.artist) == norm(s.artist) || norm(s.artist).startsWith(norm(it.artist)) } ?: here.singleOrNull())
-                ?.let { return "album/${it.albumId}" }
-        }
         return when {
             s.key.startsWith(com.local.hive.mobile.link.PcLibrary.MEDIA_PREFIX) -> {
                 val t = app.pcLibrary.tracks.value.firstOrNull { com.local.hive.mobile.link.PcLibrary.MEDIA_PREFIX + it.id == s.key } ?: return null
