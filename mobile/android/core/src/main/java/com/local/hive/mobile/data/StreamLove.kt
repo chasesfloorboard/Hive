@@ -36,12 +36,18 @@ private val featuring = Regex("""[(\[](feat\.?|ft\.?|with)[^)\]]*[)\]]""")
 // Letters of any script count (a Korean or Japanese title has a key); other Latin letters (ø, ß) are dropped as before, so older keys still match.
 private val notAlnum = Regex("""[^a-z0-9\p{L}\p{N}]+|(?![a-z])\p{IsLatin}""")
 private val artistSplit = Regex(""",|&| feat\.? | ft\.? """, RegexOption.IGNORE_CASE)
+// A trailing MusicBrainz-style numeric disambiguation on an artist name, e.g. "Nirvana (2)". A Soulseek
+// upload tagged from MusicBrainz carries it; the streaming service (Apple Music / Spotify), and so the Like,
+// does not — strip it so a disambiguated download still matches the plain artist the song was liked as.
+private val artistDisambig = Regex(""" ?\(\d+\)\s*$""")
 
 private fun norm(v: String) = Normalizer.normalize(v.lowercase(), Normalizer.Form.NFKD)
     .replace(marks, "").replace(featuring, " ").replace(notAlnum, "")
 
-/** The PC's streamLoveKey: first artist and title, lower case, letters and digits only, "(feat. …)" dropped. */
-fun streamLoveKey(artist: String, title: String) = norm(artist.split(artistSplit).first()) + "|" + norm(title)
+/** The PC's streamLoveKey: first artist and title, lower case, letters and digits only, "(feat. …)" and a
+ *  trailing "(2)"-style artist disambiguation dropped. */
+fun streamLoveKey(artist: String, title: String) =
+    norm(artist.split(artistSplit).first().replace(artistDisambig, "")) + "|" + norm(title)
 
 /**
  * Two albums name the same release. Case, diacritics and punctuation are

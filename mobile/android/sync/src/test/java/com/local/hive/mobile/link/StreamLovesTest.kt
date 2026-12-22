@@ -28,6 +28,22 @@ class StreamLovesTest {
         for ((song, key) in pc) assertEquals(key, StreamLoves.key(song.first, song.second))
     }
 
+    @Test fun aMusicBrainzArtistDisambiguationDoesNotBreakTheMatch() {
+        // A Soulseek upload tagged from MusicBrainz carries a "(2)"-style disambiguation on the artist; the
+        // streaming service (and so the Like) does not. The download must still match the Like it was
+        // downloaded to inherit, so both sides have to key the same.
+        assertEquals("portishead|roads", StreamLoves.key("Portishead (2)", "Roads"))
+        assertEquals("portishead|roads", StreamLoves.key("Portishead", "ROADS"))
+        // With features on both sides, keyed on the primary artist + title (features dropped) all the same.
+        assertEquals(
+            StreamLoves.key("Artist, Guest", "The Song (feat. Other)"),
+            StreamLoves.key("Artist (10) & Guest feat. Other", "The Song"),
+        )
+        // The disambiguation is only stripped as a trailing parenthesised number, not digits inside a name.
+        assertEquals("nirvana|something", StreamLoves.key("Nirvana (2)", "Something"))
+        assertEquals("blink182|dammit", StreamLoves.key("blink-182", "Dammit"))
+    }
+
     @Test fun aLikeIsOnlyAutoCarriedOntoTheSameRelease() {
         // Same release, written differently: case, punctuation and diacritics folded.
         assertTrue(sameAlbum("King of the Mischievous South, Vol. 2", "KING OF THE MISCHIEVOUS SOUTH VOL. 2"))

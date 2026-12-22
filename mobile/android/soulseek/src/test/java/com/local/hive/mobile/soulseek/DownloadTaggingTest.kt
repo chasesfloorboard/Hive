@@ -20,15 +20,25 @@ class DownloadTaggingTest {
         FieldKey.YEAR to "2024-07-19", FieldKey.TRACK to "4/15",
     )
 
-    @Test fun authoritativeOverwritesStrangersReleaseTags() {
+    @Test fun authoritativeOverwritesAllTheStrangersTagsIncludingTitleAndArtist() {
         val plan = DownloadTagging.plan(strangers, pick, authoritative = true)
         // The release the user chose wins over the uploader's wrong one.
         assertEquals("KING OF THE MISCHIEVOUS SOUTH", plan[FieldKey.ALBUM])
         assertEquals("2024", plan[FieldKey.YEAR])
         assertEquals("4", plan[FieldKey.TRACK])
-        // The song's own title/artist are left as the file has them (the file's name the features).
-        assertNull("title is not forced over the file's", plan[FieldKey.TITLE])
-        assertNull("artist is not forced over the file's", plan[FieldKey.ARTIST])
+        // The chosen release's own title/artist now win too, so the download reads the same as the streaming
+        // album (and a streamed Like, keyed by artist+title, lands on the file).
+        assertEquals(pick.title, plan[FieldKey.TITLE])
+        assertEquals(pick.artist, plan[FieldKey.ARTIST])
+    }
+
+    @Test fun aBlankPickTitleOrArtistKeepsTheFiles() {
+        // Authoritative, but the pick names no title/artist for this track: keep what the file carries.
+        val partial = DownloadTagging.Pick(album = "KING OF THE MISCHIEVOUS SOUTH", year = "2024", trackNumber = 4)
+        val plan = DownloadTagging.plan(strangers, partial, authoritative = true)
+        assertNull("blank pick title never erases the file's", plan[FieldKey.TITLE])
+        assertNull("blank pick artist never erases the file's", plan[FieldKey.ARTIST])
+        assertEquals("KING OF THE MISCHIEVOUS SOUTH", plan[FieldKey.ALBUM])
     }
 
     @Test fun nonAuthoritativeOnlyFillsBlanks() {

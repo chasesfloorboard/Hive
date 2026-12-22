@@ -11,11 +11,13 @@ import org.jaudiotagger.tag.FieldKey
  * "King of the Mischievous South"). Filling only blank fields keeps the stranger's tags and quietly
  * mislabels the album.
  *
- * So the RELEASE identity — album, album artist, year, track number — is taken from the user's pick when
- * [authoritative] is true (an album/track they chose off a streaming service, whose recording the
- * downloader already matched by duration, so it IS the right song): the pick overwrites a stranger's tag.
- * The song's own title/artist stay as the file has them when present (a Soulseek file's title often carries
- * the featured artists); they're filled from the pick only when the file left them blank.
+ * So ALL of the identity — title, artist, album, album artist, year, track number — is taken from the
+ * user's pick when [authoritative] is true (an album/track they chose off a streaming service, whose
+ * recording the downloader already matched by duration within 10 s, so the file IS that exact track): the
+ * pick overwrites whatever the uploader tagged. This is deliberate: the user wants the Apple Music / Spotify
+ * tags on the download (so a streamed Like, keyed by artist+title, lands on the file, and the album reads
+ * the same on both sides), not a stranger's MusicBrainz-style "(2)" artist disambiguation or a renamed
+ * title. A blank pick value never overwrites. When [authoritative] is false the pick only fills blanks.
  *
  * Pure and side-effect-free: returns the FieldKey -> value pairs to SET on the tag, leaving out every field
  * that should keep its current value. [YouTubeFallback.cleanAndTagDownload] applies the result to the file.
@@ -33,19 +35,18 @@ object DownloadTagging {
     fun plan(current: Map<FieldKey, String>, pick: Pick, authoritative: Boolean): Map<FieldKey, String> {
         val out = LinkedHashMap<FieldKey, String>()
         fun cur(k: FieldKey) = current[k]?.trim().orEmpty()
-        // The song's own identity: keep what the file has (it may name featured artists); fill only when blank.
-        fun fillIfBlank(k: FieldKey, v: String) { if (v.isNotBlank() && cur(k).isBlank()) out[k] = v.trim() }
-        // The release identity: the user's pick wins when authoritative, overwriting a stranger's tag.
-        fun release(k: FieldKey, v: String) {
+        // The chosen release wins when authoritative, overwriting a stranger's tag; otherwise only fills a
+        // blank. A blank pick value never overwrites.
+        fun take(k: FieldKey, v: String) {
             if (v.isBlank()) return
             if (authoritative) { if (cur(k) != v.trim()) out[k] = v.trim() } else if (cur(k).isBlank()) out[k] = v.trim()
         }
-        fillIfBlank(FieldKey.TITLE, pick.title)
-        fillIfBlank(FieldKey.ARTIST, pick.artist)
-        release(FieldKey.ALBUM, pick.album)
-        release(FieldKey.ALBUM_ARTIST, pick.albumArtist)
-        release(FieldKey.YEAR, pick.year)
-        if (pick.trackNumber > 0) release(FieldKey.TRACK, pick.trackNumber.toString())
+        take(FieldKey.TITLE, pick.title)
+        take(FieldKey.ARTIST, pick.artist)
+        take(FieldKey.ALBUM, pick.album)
+        take(FieldKey.ALBUM_ARTIST, pick.albumArtist)
+        take(FieldKey.YEAR, pick.year)
+        if (pick.trackNumber > 0) take(FieldKey.TRACK, pick.trackNumber.toString())
         return out
     }
 
