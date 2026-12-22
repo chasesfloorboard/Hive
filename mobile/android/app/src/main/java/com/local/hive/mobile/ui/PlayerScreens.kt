@@ -632,6 +632,7 @@ private fun FullPlayerContent(
         val sleep by vm.sleep.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
         val shareSong = LocalShareSong.current
+        val shareStream = LocalShareStream.current
         if (signIn) SoulseekSignInDialog(onDismiss = { signIn = false }, onSignedIn = { signIn = false; downloadStreams(context, listOf(nowStream(now)), onToast) })
         val scope = rememberCoroutineScope()
         val queueShown by androidx.compose.animation.core.animateFloatAsState(if (queueOpen) 1f else 0f, if (queueOpen) Motion.open() else Motion.close(), label = "queue")
@@ -698,6 +699,8 @@ private fun FullPlayerContent(
                             val fromPc = now.trackId == null && now.mediaId?.startsWith(com.local.hive.mobile.link.PcLibrary.MEDIA_PREFIX) == true
                             if (streamed || fromPc) {
                                 val go = LocalStreamNav.current
+                                // A streamed song is shareable too: its Apple Music / Spotify song links, looked up by name.
+                                HiveMenuItem("Share", Icons.Rounded.Share) { menu = false; shareStream(nowStream(now)) }
                                 HiveMenuItem("Go to album", Icons.Rounded.Album) { menu = false; go.album(nowStream(now)) }
                                 HiveMenuItem("Go to artist", Icons.Rounded.Person) { menu = false; go.artist(nowStream(now)) }
                             }
