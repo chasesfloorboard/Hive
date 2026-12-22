@@ -230,8 +230,9 @@ object TagWriter {
      * Old iTunes ID3v2.3 tags use 3-character + space frame IDs ("TS2 ", "TSA ", "TSC ", "TSP ", "TST ", "CM1 ")
      * before TALB/TPE1/TIT2. jaudiotagger rejects the space as an invalid frame identifier and stops reading the
      * rest of the tag, which would wipe every frame after it on commit. Rewrite those 4-byte IDs in place first.
+     * Public so the Soulseek download tagger runs the same repair the tag editor does before it writes.
      */
-    internal fun repairId3FrameIds(file: File) {
+    fun repairId3FrameIds(file: File) {
         java.io.RandomAccessFile(file, "rw").use { raf ->
             if (raf.length() < 10) return
             val header = ByteArray(10).also { raf.readFully(it) }

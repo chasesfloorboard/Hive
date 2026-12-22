@@ -114,10 +114,20 @@ object YouTubeFallback {
         cover: ByteArray?,
         albumArtist: String = "",
         authoritative: Boolean = false,
+        onError: (Throwable) -> Unit = {},
     ): Boolean = runCatching {
+        // Old iTunes "XXX " frame IDs make jaudiotagger drop every frame after them on commit, so the
+        // chosen album's tags silently fail to write and the uploader's stay. The tag editor repairs these
+        // before writing (TagWriter.repairId3FrameIds); the download tagger must do the same or its whole
+        // authoritative pass is a no-op on such files.
+        if (file.extension.equals("mp3", ignoreCase = true)) com.local.hive.mobile.data.TagWriter.repairId3FrameIds(file)
         val audio = AudioFileIO.read(file)
         val tag = audio.tagOrCreateAndSetDefault
         var changed = false
+        // A download is fresh from someone else's library: their Love and star rating aren't the user's, so
+        // they go in this same write (one commit, not a second fragile pass over the file).
+        if (com.local.hive.mobile.data.LoveTag.read(tag)) { com.local.hive.mobile.data.LoveTag.set(tag, false); changed = true }
+        if (com.local.hive.mobile.data.LoveTag.clearRating(tag)) changed = true
         // What this download should be tagged with: the user's chosen release wins over a stranger's tags
         // when authoritative (see DownloadTagging); the song's own title/artist stay as the file has them.
         val keys = listOf(FieldKey.TITLE, FieldKey.ARTIST, FieldKey.ALBUM, FieldKey.ALBUM_ARTIST, FieldKey.YEAR, FieldKey.TRACK)
@@ -127,30 +137,35 @@ object YouTubeFallback {
         if (cover != null && cover.isNotEmpty()) {
             val hasCover = file.inputStream().use { com.local.hive.mobile.data.EmbeddedPictures.readTyped(it) }.isNotEmpty() || tag.artworkList.isNotEmpty()
             if (DownloadTagging.shouldWriteCover(hasCover, haveNewCover = true, authoritative = authoritative)) {
-                if (hasCover) runCatching { tag.deleteArtworkField() }
-                val mime = if (cover.size > 3 && cover[0] == 0x89.toByte() && cover[1] == 0x50.toByte()) "image/png" else "image/jpeg"
-                when (tag) {
-                    is org.jaudiotagger.tag.flac.FlacTag -> {
-                        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, it) }
-                        tag.addField(org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture(cover, 3, mime, "", size.outWidth.coerceAtLeast(0), size.outHeight.coerceAtLeast(0), 24, 0))
+                // A cover that won't embed (an odd container, an outsized image) must not sink the tag write
+                // with it: the album/artist/track tags still matter. Apply it on its own and keep the tags if
+                // it throws, so the authoritative release still lands even when its art can't.
+                runCatching {
+                    if (hasCover) runCatching { tag.deleteArtworkField() }
+                    val mime = if (cover.size > 3 && cover[0] == 0x89.toByte() && cover[1] == 0x50.toByte()) "image/png" else "image/jpeg"
+                    when (tag) {
+                        is org.jaudiotagger.tag.flac.FlacTag -> {
+                            val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, it) }
+                            tag.addField(org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture(cover, 3, mime, "", size.outWidth.coerceAtLeast(0), size.outHeight.coerceAtLeast(0), 24, 0))
+                        }
+                        is org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag -> {
+                            val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, it) }
+                            val pic = org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture(cover, 3, mime, "", size.outWidth.coerceAtLeast(0), size.outHeight.coerceAtLeast(0), 24, 0)
+                            tag.addField(tag.createField(org.jaudiotagger.tag.vorbiscomment.VorbisCommentFieldKey.METADATA_BLOCK_PICTURE, String(org.jaudiotagger.tag.vorbiscomment.util.Base64Coder.encode(pic.rawContent))))
+                        }
+                        else -> tag.setField(AndroidArtwork().apply {
+                            binaryData = cover
+                            mimeType = mime
+                            pictureType = 3
+                        })
                     }
-                    is org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag -> {
-                        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, it) }
-                        val pic = org.jaudiotagger.audio.flac.metadatablock.MetadataBlockDataPicture(cover, 3, mime, "", size.outWidth.coerceAtLeast(0), size.outHeight.coerceAtLeast(0), 24, 0)
-                        tag.addField(tag.createField(org.jaudiotagger.tag.vorbiscomment.VorbisCommentFieldKey.METADATA_BLOCK_PICTURE, String(org.jaudiotagger.tag.vorbiscomment.util.Base64Coder.encode(pic.rawContent))))
-                    }
-                    else -> tag.setField(AndroidArtwork().apply {
-                        binaryData = cover
-                        mimeType = mime
-                        pictureType = 3
-                    })
-                }
-                changed = true
+                    changed = true
+                }.onFailure(onError)
             }
         }
         if (changed) audio.commit()
         changed
-    }.getOrDefault(false)
+    }.onFailure(onError).getOrDefault(false)
 
     internal fun image(url: String): ByteArray = com.local.hive.mobile.data.backgroundHttp().newCall(Request.Builder().url(url).build()).execute().use { res ->
         if (!res.isSuccessful) throw IOException("Cover: ${res.code}")

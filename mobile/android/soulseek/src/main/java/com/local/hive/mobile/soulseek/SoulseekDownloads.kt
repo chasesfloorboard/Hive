@@ -543,27 +543,37 @@ class SoulseekWorker(context: Context, params: WorkerParameters) : CoroutineWork
             runCatching { part.delete() }
             throw SoulseekException("Downloaded file $name is not a valid audio container ($extension)")
         }
-        // Someone else's Loves and POPM/rating tags came along in the file; they aren't the user's, so they go before the library sees it.
-        if (com.local.hive.mobile.data.LoveTag.clearFile(part)) log("Cleared a previous owner's Love/rating tags from $name")
         val reqTrack = request.tracks.getOrNull(trackIndex)
         val artUrl = reqTrack?.artworkUrl?.ifBlank { null } ?: request.artworkUrl.ifBlank { null }
         val coverBytes = if (artUrl != null && artUrl.startsWith("https://")) {
             coverCache[artUrl] ?: runCatching { YouTubeFallback.image(artUrl) }.getOrNull()?.also { coverCache[artUrl] = it }
         } else null
-        if (reqTrack != null || coverBytes != null) {
-            YouTubeFallback.cleanAndTagDownload(
-                file = part,
-                title = reqTrack?.title.orEmpty(),
-                artist = reqTrack?.artist?.ifBlank { null } ?: request.artist,
-                album = reqTrack?.album?.ifBlank { null } ?: request.album,
-                albumArtist = request.artist,
-                year = reqTrack?.year?.ifBlank { null } ?: reqYear?.toString().orEmpty(),
-                trackNumber = reqTrack?.trackNumber ?: 0,
-                cover = coverBytes,
-                // The user picked this album off Apple Music / Spotify and the recording is duration-matched:
-                // its release tags + cover are authoritative, overwriting whatever the uploader had tagged.
-                authoritative = true,
-            )
+        if (artUrl != null && coverBytes == null) log("Couldn't fetch the album cover for $name; keeping the file's own")
+        // Tag it as the album the user picked off Apple Music / Spotify (its recording is duration-matched),
+        // strip the uploader's Love/rating, and give it that album's cover — all in one write. Authoritative:
+        // the chosen release wins over whatever the uploader had tagged.
+        YouTubeFallback.cleanAndTagDownload(
+            file = part,
+            title = reqTrack?.title.orEmpty(),
+            artist = reqTrack?.artist?.ifBlank { null } ?: request.artist,
+            album = reqTrack?.album?.ifBlank { null } ?: request.album,
+            albumArtist = request.artist,
+            year = reqTrack?.year?.ifBlank { null } ?: reqYear?.toString().orEmpty(),
+            trackNumber = reqTrack?.trackNumber ?: 0,
+            cover = coverBytes,
+            authoritative = true,
+            onError = { log("Couldn't tag $name: ${it.message ?: it}") },
+        )
+        // Confirm the tags actually took on this device: a silent tag-library failure would leave the
+        // uploader's album, cover and Love. If the chosen album didn't stick, the log says so.
+        if (reqTrack != null) runCatching {
+            val back = org.jaudiotagger.audio.AudioFileIO.read(part).tag
+            val wantAlbum = reqTrack.album.ifBlank { request.album }.trim()
+            val gotAlbum = back?.getFirst(org.jaudiotagger.tag.FieldKey.ALBUM)?.trim().orEmpty()
+            if (wantAlbum.isNotBlank() && !gotAlbum.equals(wantAlbum, ignoreCase = true))
+                log("Tag check: $name still reads album [$gotAlbum], wanted [$wantAlbum]")
+            else if (com.local.hive.mobile.data.LoveTag.read(back))
+                log("Tag check: $name kept a previous owner's Love")
         }
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, safe(name.substringBeforeLast('.')).take(120) + "." + extension)
