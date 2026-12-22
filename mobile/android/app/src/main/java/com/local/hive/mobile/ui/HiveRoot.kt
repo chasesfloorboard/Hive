@@ -273,7 +273,10 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
         )
     }
 
-    CompositionLocalProvider(LocalOpenSettings provides openSettings, LocalStreamNav provides streamNav) { Box(Modifier.fillMaxSize()) {
+    // Share is provided at the very top so it reaches every surface, not just the NavHost: the player and its
+    // queue (in HiveGlassLayers' overlay lambda) and the Track Info / collection sheets (below) all sit outside
+    // the NavHost, and previously saw the default no-op — their Share menu item opened nothing.
+    CompositionLocalProvider(LocalOpenSettings provides openSettings, LocalStreamNav provides streamNav, LocalShareSong provides { shareSong = it }, LocalShareStream provides { shareStream = it }) { Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(c.bg)) {
             val themeName by vm.themeName.collectAsStateWithLifecycle()
             val useThemeAmbient = themeName == com.local.hive.mobile.ui.theme.ThemeStore.COVER_ART || c.bg.luminance() > 0.4f
@@ -285,7 +288,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
             HiveGlassLayers(
                 Modifier.fillMaxSize(),
                 content = {
-                    CompositionLocalProvider(LocalSelection provides selection, LocalToast provides { toast = it }, LocalEditor provides editor, LocalShareSong provides { shareSong = it }, LocalShareStream provides { shareStream = it }) {
+                    CompositionLocalProvider(LocalSelection provides selection, LocalToast provides { toast = it }, LocalEditor provides editor) {
                     // No SharedTransitionLayout around the NavHost: it turns on lookahead for
                     // every page, so each list row was measured and placed twice per frame
                     // (a quarter of the UI thread while scrolling). Covers use the cover
