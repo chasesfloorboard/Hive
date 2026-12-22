@@ -49,4 +49,42 @@ class LocalAlbumMatchTest {
         val lib = listOf(album("Hits", "A"), album("Hits", "B"))
         assertNull(LocalAlbumMatch.idFor("Hits", "C", lib))
     }
+
+    // --- ownedLocalAlbum: does the phone already have this streamed album? ---
+
+    @Test fun aFullyDownloadedAlbumResolvesToItsLocalCopy() {
+        assertEquals(42L, LocalAlbumMatch.ownedLocalAlbum(listOf(42L, 42L, 42L, 42L)))
+    }
+
+    @Test fun mostlyDownloadedCounts() {
+        // Three of four songs matched to the same local album (one failed to match on duration).
+        assertEquals(42L, LocalAlbumMatch.ownedLocalAlbum(listOf(42L, 42L, 42L, null)))
+    }
+
+    @Test fun onlyHalfDownloadedKeepsTheServicePage() {
+        // Two of four — you may still want to download the rest there, so don't hijack.
+        assertNull(LocalAlbumMatch.ownedLocalAlbum(listOf(42L, null, 42L, null)))
+    }
+
+    @Test fun aLoneSharedSongDoesNotHijackToSomeBigLocalAlbum() {
+        // Only one of five streamed songs happens to sit on a local album — not "owned".
+        assertNull(LocalAlbumMatch.ownedLocalAlbum(listOf(7L, null, null, null, null)))
+    }
+
+    @Test fun ownsNothingWhenNoSongMatches() {
+        assertNull(LocalAlbumMatch.ownedLocalAlbum(listOf(null, null, null)))
+    }
+
+    @Test fun theDominantLocalAlbumWinsAmongMatches() {
+        // Three songs on album 42, one stray on 9: still resolves to 42 (3 of 4 ≥ half).
+        assertEquals(42L, LocalAlbumMatch.ownedLocalAlbum(listOf(42L, 42L, 9L, 42L)))
+    }
+
+    @Test fun emptyAlbumOwnsNothing() {
+        assertNull(LocalAlbumMatch.ownedLocalAlbum(emptyList()))
+    }
+
+    @Test fun aSingleDownloadedTrackResolves() {
+        assertEquals(5L, LocalAlbumMatch.ownedLocalAlbum(listOf(5L)))
+    }
 }

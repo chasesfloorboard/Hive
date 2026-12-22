@@ -24,4 +24,20 @@ object LocalAlbumMatch {
         return (here.firstOrNull { norm(it.artist) == norm(artist) || norm(artist).startsWith(norm(it.artist)) }
             ?: here.singleOrNull())?.albumId
     }
+
+    /**
+     * The local albumId a STREAMED album is, judged by how many of its songs the phone already has.
+     * [songAlbumIds] is, in the streamed album's track order, the local albumId each song matched to
+     * (null where the phone doesn't have that song). Returns the one local album that at least TWO-THIRDS
+     * of the streamed album's songs belong to, so a fully- or mostly-downloaded album resolves to the
+     * local copy, while a half-downloaded one keeps the service page (you may still want to download the
+     * rest there) and a streamed album that merely shares a song or two with some big local album does
+     * not hijack to it. Null when no local album clears that bar.
+     */
+    fun ownedLocalAlbum(songAlbumIds: List<Long?>): Long? {
+        val total = songAlbumIds.size
+        if (total == 0) return null
+        val (id, n) = songAlbumIds.filterNotNull().groupingBy { it }.eachCount().maxByOrNull { it.value } ?: return null
+        return if (n * 3 >= total * 2) id else null
+    }
 }

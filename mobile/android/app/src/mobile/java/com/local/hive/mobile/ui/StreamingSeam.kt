@@ -34,6 +34,7 @@ internal fun NavGraphBuilder.streamingRoutes(
         AppleCollectionScreen(
             vm, entry.arguments?.getString("url").orEmpty(), bottomPadding, onBack = { nav.popBackStack() },
             onOpen = { url -> nav.navigate(appleRoute(url)) }, onOpenPlaylist = onOpenPlaylist, onToast = onToast,
+            onOpenLocalAlbum = { id -> nav.navigate("album/$id") { entry.destination.route?.let { popUpTo(it) { inclusive = true } }; launchSingleTop = true } },
         )
     }
     page("spotify") {
@@ -47,6 +48,7 @@ internal fun NavGraphBuilder.streamingRoutes(
             vm, entry.arguments?.getString("url").orEmpty(), bottomPadding, onBack = { nav.popBackStack() },
             onOpen = { nextUrl -> nav.navigate("spotify/c?url=${enc(nextUrl)}") },
             onOpenPlaylist = onOpenPlaylist, onToast = onToast,
+            onOpenLocalAlbum = { id -> nav.navigate("album/$id") { entry.destination.route?.let { popUpTo(it) { inclusive = true } }; launchSingleTop = true } },
         )
     }
 }

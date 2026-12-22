@@ -418,13 +418,13 @@ private fun AmCollection.page() = ServicePage("Apple Music", kind, name, curator
 private fun SpCollection.page() = ServicePage("Spotify", kind, name, owner, "", artwork, url, songs.map { it.toStream() })
 
 @Composable
-fun AppleCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit) {
+fun AppleCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit, onOpenLocalAlbum: (Long) -> Unit = {}) {
     val svm = rememberStreamingVm()
-    ServiceCollectionScreen(vm, url, "Apple Music", { svm.appleMusic.collection(url).page() }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast)
+    ServiceCollectionScreen(vm, url, "Apple Music", { svm.appleMusic.collection(url).page() }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast, onOpenLocalAlbum)
 }
 
 @Composable
-fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit = {}, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit) {
+fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, onBack: () -> Unit, onOpen: (String) -> Unit = {}, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit, onOpenLocalAlbum: (Long) -> Unit = {}) {
     val svm = rememberStreamingVm()
     val cleanUrl = url.removePrefix("spotify:")
     ServiceCollectionScreen(vm, cleanUrl, "Spotify", {
@@ -445,7 +445,7 @@ fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, o
             // Spotify's public pages carry no release year; borrow the album's from Apple Music's catalogue (same album + artist).
             if (p.kind == "album" && p.year.isBlank()) p.copy(year = runCatching { svm.appleMusic.albumYear(p.songs.firstOrNull()?.artist.orEmpty(), p.name) }.getOrElse { "" }) else p
         }
-    }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast)
+    }, bottomPadding, onBack, onOpen, onOpenPlaylist, onToast, onOpenLocalAlbum)
 }
 
 /**
@@ -456,6 +456,7 @@ fun SpotifyCollectionScreen(vm: MainViewModel, url: String, bottomPadding: Dp, o
 private fun ServiceCollectionScreen(
     vm: MainViewModel, key: String, service: String, load: suspend () -> ServicePage, bottomPadding: Dp,
     onBack: () -> Unit, onOpen: (String) -> Unit, onOpenPlaylist: (Long) -> Unit, onToast: (String) -> Unit,
+    onOpenLocalAlbum: (Long) -> Unit = {},
 ) {
     val c = Hive.colors
     val context = LocalContext.current
@@ -477,6 +478,13 @@ private fun ServiceCollectionScreen(
     val collection = (page as? Load.Ready)?.value
     val matches = remember(collection, library) { collection?.songs?.map { vm.localMatch(it) }.orEmpty() }
     val inLibrary = matches.count { it != null }
+    // An album you've actually downloaded opens your LOCAL copy, not the service's page — "if I have it
+    // locally, always bring me to the local page". Fires once the songs resolve, only for a real album.
+    LaunchedEffect(collection?.url, inLibrary) {
+        if (collection?.kind == "album") {
+            com.local.hive.mobile.data.LocalAlbumMatch.ownedLocalAlbum(matches.map { it?.albumId })?.let(onOpenLocalAlbum)
+        }
+    }
 
     fun startDownload(replaces: Boolean = false, keepBoth: Boolean = false) {
         val col = collection ?: return
