@@ -25,4 +25,48 @@ class NewestCoversTest {
         // No album name: each song stands alone.
         assertEquals(false, coverAlbumKey("Artist", "", "x") == coverAlbumKey("Artist", "", "y"))
     }
+
+    @Test
+    fun aStreamedFeaturedArtistFoldsOntoTheLocalAlbumArtist() {
+        // Streamed carries the track artist with guests; local carries just the album artist. One cover.
+        assertEquals(
+            coverAlbumKey("Headliner", "The Record", "local:5"),
+            coverAlbumKey("Headliner, Guest One", "The Record", "sp:abc"),
+        )
+        assertEquals(
+            coverAlbumKey("Headliner", "The Record", "local:5"),
+            coverAlbumKey("Headliner feat. Guest One", "The Record", "am:abc"),
+        )
+    }
+
+    @Test
+    fun twoReleasesSharingATitleByDifferentArtistsStayApart() {
+        assertEquals(
+            false,
+            coverAlbumKey("One Artist", "Shared Title - Single", "x") ==
+                coverAlbumKey("Another Artist", "Shared Title - Single", "y"),
+        )
+    }
+
+    @Test
+    fun aGroupNameWithAnAmpersandIsNotTruncated() {
+        // Only commas/feat. mark guests; "&"/"x" belong to real group names, so they're kept.
+        assertEquals(
+            coverAlbumKey("Band & The Players", "Their Album", "x"),
+            coverAlbumKey("Band & The Players", "Their Album", "y"),
+        )
+        assertEquals(
+            false,
+            coverAlbumKey("Band & The Players", "Their Album", "x") ==
+                coverAlbumKey("Band", "Their Album", "y"),
+        )
+    }
+
+    @Test
+    fun aCurlyApostropheInTheAlbumFoldsOntoAStraightOne() {
+        assertEquals(
+            coverAlbumKey("Artist", "Don't Look", "x"),
+            coverAlbumKey("Artist", "Don\u2019t Look", "y"),
+        )
+    }
 }

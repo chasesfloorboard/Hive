@@ -15,6 +15,21 @@ fun newestCovers(candidates: List<CoverCandidate>, count: Int = 4): List<Any> =
         .take(count)
         .map { it.cover!! }
 
-/** The album a song belongs to, for [CoverCandidate.albumKey]: the same album local or streamed gives the same key. */
-fun coverAlbumKey(albumArtist: String, album: String, songKey: String): String =
-    if (album.isBlank()) "song:$songKey" else "${albumArtist.trim().lowercase()}\u0000${album.trim().lowercase()}"
+/**
+ * The album a song belongs to, for [CoverCandidate.albumKey]: the same album, local or streamed, gives the
+ * same key, so its cover shows once. A streamed song carries its TRACK artist, which lists the featured
+ * guests ("Headliner, Guest"), while the local copy carries the ALBUM artist ("Headliner") — so the key
+ * uses the primary artist (before the first comma / "feat."), folding the two together. The album text
+ * itself still distinguishes releases (a single stays a single), so two different releases that merely
+ * share a title by different artists (one artist's single vs another's, same title) stay apart.
+ */
+fun coverAlbumKey(albumArtist: String, album: String, songKey: String): String {
+    if (album.isBlank()) return "song:$songKey"
+    val artist = albumArtist.lowercase()
+        .substringBefore(',')
+        .substringBefore(" feat.").substringBefore(" feat ")
+        .substringBefore(" ft.").substringBefore(" featuring ")
+        .trim()
+    val name = album.trim().lowercase().replace('\u2019', '\'').replace('\u2018', '\'')
+    return "$artist\u0000$name"
+}
