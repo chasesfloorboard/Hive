@@ -519,6 +519,14 @@ fun CoverSheet(vm: MainViewModel, tracks: List<Track>, onDismiss: () -> Unit, on
  * The songs of an album matched to a release's songs: by track number when
  * the album has them, else by title, else in order.
  */
+/**
+ * The track and disc numbers to tag a matched song with. The album's own numbers win when it has them (so a
+ * multi-disc set numbers each disc from 1, not continuously); otherwise the track falls back to its match
+ * position and no disc is written. Disc is only set for a genuinely multi-disc release.
+ */
+internal fun autoTagNumbering(trackNumber: Int, discNumber: Int, matchIndex: Int, multiDisc: Boolean): Pair<String, String?> =
+    (trackNumber.takeIf { it > 0 } ?: (matchIndex + 1)).toString() to discNumber.takeIf { multiDisc && it > 0 }?.toString()
+
 internal fun <T> matchRelease(tracks: List<Track>, release: List<T>, title: (T) -> String): List<Pair<Track, Int>> {
     fun norm(s: String) = s.lowercase().replace(Regex("""\s*[(\[].*?[)\]]"""), "").replace(Regex("[^a-z0-9]+"), "")
     if (tracks.size == 1) {
@@ -640,9 +648,14 @@ fun AutoTagSheet(vm: MainViewModel, tracks: List<Track>, onDismiss: () -> Unit, 
                         val cover = if (withCover && r.coverUrl.isNotBlank()) vm.download(r.coverUrl)?.let { coverJpeg(it) } else null
                         val year = r.year.take(4).ifBlank { null }
                         // MusicBrainz's basic release lookup carries no genre, so genre is left as it is.
+                        val multiDisc = r.tracks.any { it.discNumber > 1 }
                         val edits = matches.associate { (t, i) ->
                             val s = r.tracks[i]
-                            t to TagEdit(title = s.title, artist = s.artist.ifBlank { r.artist }, album = r.title, albumArtist = r.artist, year = year, genre = null, track = "${i + 1}")
+                            val (track, disc) = autoTagNumbering(s.trackNumber, s.discNumber, i, multiDisc)
+                            t to TagEdit(
+                                title = s.title, artist = s.artist.ifBlank { r.artist }, album = r.title,
+                                albumArtist = r.artist, year = year, genre = null, track = track, disc = disc,
+                            )
                         }
                         write(edits.keys.toList()) { allowed -> vm.saveEdits(edits.filterKeys { it in allowed }, cover?.let { com.local.hive.mobile.data.CoverEdit(front = it) }) { onToast(it); onDismiss() } }
                         busy = false
