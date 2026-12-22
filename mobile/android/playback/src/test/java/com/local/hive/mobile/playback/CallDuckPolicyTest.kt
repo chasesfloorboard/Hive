@@ -34,4 +34,23 @@ class CallDuckPolicyTest {
     @Test fun theDuckLevelMatchesTheSystemNavDuck() {
         assertEquals(0.2f, CallDuckPolicy.DUCK_LEVEL, 0f)
     }
+
+    // --- acquire (starting playback) ---
+
+    @Test fun grantedFocusJustPlays() {
+        assertEquals(AcquireAction.Play, CallDuckPolicy.onAcquire(focusGranted = true, callOn = false))
+        // Even during a call, if the system did grant focus, play normally.
+        assertEquals(AcquireAction.Play, CallDuckPolicy.onAcquire(focusGranted = true, callOn = true))
+    }
+
+    @Test fun refusedFocusDuringACallPlaysDuckedUnderIt() {
+        // A call locks focus so the request is refused — but the user wants the music under the call,
+        // not silence. (This is the vc376 regression being fixed: it used to refuse to play here.)
+        assertEquals(AcquireAction.PlayDuckedUnderCall, CallDuckPolicy.onAcquire(focusGranted = false, callOn = true))
+    }
+
+    @Test fun refusedFocusWithNoCallDoesNotPlay() {
+        // No call: a refusal is a genuine denial (another app owns the sound), so don't play.
+        assertEquals(AcquireAction.Refuse, CallDuckPolicy.onAcquire(focusGranted = false, callOn = false))
+    }
 }

@@ -9,6 +9,9 @@ import androidx.media3.common.Player
 /** What Hive does with the sound when audio focus changes. */
 enum class FocusAction { Duck, Restore, Pause }
 
+/** What Hive does when it asks for focus as playback starts. */
+enum class AcquireAction { Play, PlayDuckedUnderCall, Refuse }
+
 /**
  * The pure rule for how Hive answers an audio-focus change.
  *
@@ -37,6 +40,19 @@ object CallDuckPolicy {
         LOSS_TRANSIENT_CAN_DUCK -> FocusAction.Duck
         else -> FocusAction.Restore
     }
+
+    /**
+     * What to do when Hive asks for focus to start playing. Normally focus must be granted to play. But a
+     * call locks focus, so the request is refused while a call is on — and the user still wants the music,
+     * played under the call (routed through the call's own channel, the low-quality sound heard under a
+     * call). So a refusal during a call means "play, ducked" rather than "don't play". A refusal with no
+     * call on is a genuine denial — don't play.
+     */
+    fun onAcquire(focusGranted: Boolean, callOn: Boolean): AcquireAction = when {
+        focusGranted -> AcquireAction.Play
+        callOn -> AcquireAction.PlayDuckedUnderCall
+        else -> AcquireAction.Refuse
+    }
 }
 
 /**
@@ -55,7 +71,7 @@ object CallDuckPolicy {
 class CallAwareAudioFocus(
     private val audioManager: AudioManager,
     private val player: Player,
-    handler: Handler,
+    private val handler: Handler,
     /** Whether a real call is ringing or on, right now. */
     private val callOn: () -> Boolean,
     /** Set the output level (1 = full), for ducking. Wired to the crossfader so both players follow. */
@@ -76,25 +92,60 @@ class CallAwareAudioFocus(
             .setOnAudioFocusChangeListener({ onFocusChange(it) }, handler)
             .build()
 
+    private companion object {
+        /** How often, while playing under a call, we re-check whether the call has ended. */
+        const val RECLAIM_POLL_MS = 1000L
+    }
+
     private var held = false
     private var ducked = false
     /** We paused for a transient loss (e.g. Assistant) and should resume when focus returns. */
     private var resumeOnGain = false
+    /** Playing ducked under a call we couldn't take focus from; grab focus + go full when it ends. */
+    private var playingUnderCall = false
 
     /** True while this class is driving the player itself, so the service's listener leaves it alone. */
     var selfPausing = false
         private set
 
-    /** Ask for focus as playback starts; false means it was refused and the caller should not play. */
+    /**
+     * Ask for focus as playback starts. True means go ahead and play. False means it was refused and the
+     * caller should not play — EXCEPT during a call: a call locks focus so the request is refused, but the
+     * music should still play, ducked, routed through the call's own channel (the low-quality mode the
+     * user hears under a call). So during a call this returns true and ducks, then takes real focus and
+     * lifts the duck once the call ends.
+     */
     fun acquire(): Boolean {
-        if (!held) held = audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        return held
+        if (held) return true
+        val granted = audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return when (CallDuckPolicy.onAcquire(granted, callOn())) {
+            AcquireAction.Play -> { held = true; true }
+            AcquireAction.PlayDuckedUnderCall -> {
+                ducked = true; setDuck(CallDuckPolicy.DUCK_LEVEL)
+                if (!playingUnderCall) { playingUnderCall = true; handler.postDelayed(::reclaimAfterCall, RECLAIM_POLL_MS) }
+                log("play ducked under a call (the call holds focus)")
+                true
+            }
+            AcquireAction.Refuse -> false
+        }
+    }
+
+    /** While playing ducked under a call, watch for the call to end, then take focus and go full. */
+    private fun reclaimAfterCall() {
+        if (!playingUnderCall) return
+        if (callOn()) { handler.postDelayed(::reclaimAfterCall, RECLAIM_POLL_MS); return }
+        playingUnderCall = false
+        if (audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) held = true
+        lift()
+        log("call ended — back to full volume")
     }
 
     /** Give focus back (the user stopped, or the service is going away) and lift any duck. */
     fun abandon() {
         if (held) { audioManager.abandonAudioFocusRequest(request); held = false }
         resumeOnGain = false
+        playingUnderCall = false
+        handler.removeCallbacks(::reclaimAfterCall)
         lift()
     }
 
