@@ -705,6 +705,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun fullCover(track: Track): ByteArray? = tagEdit.fullCover(track)
     fun savePicture(bytes: ByteArray, name: String, onDone: (String) -> Unit) = tagEdit.savePicture(bytes, name, onDone)
     suspend fun download(url: String): ByteArray? = tagEdit.download(url)
+
+    // ---- per-song start/stop trim (play only a slice of the file; see [com.local.hive.mobile.data.SongTrim]) ----
+    /** The song's current start and stop, as friendly m:ss text for the editor (blank when unset). */
+    suspend fun trimText(trackId: Long): Pair<String, String> =
+        dao.trim(trackId)?.let { com.local.hive.mobile.data.SongTrim.display(it.startMs) to com.local.hive.mobile.data.SongTrim.display(it.endMs) } ?: ("" to "")
+
+    /** Validates and saves (or clears, when blank/no-op) the song's start/stop; [onDone] gets the error, else a confirmation. */
+    fun setTrim(track: Track, startText: String, endText: String, onDone: (String) -> Unit) = viewModelScope.launch {
+        com.local.hive.mobile.data.SongTrim.validate(startText, endText, track.durationMs)?.let { onDone(it); return@launch }
+        val trim = com.local.hive.mobile.data.SongTrim.from(startText, endText, track.durationMs)
+        if (trim == null) {
+            dao.clearTrim(track.id)
+            onDone("Start/stop cleared — plays the whole song")
+        } else {
+            dao.upsertTrim(com.local.hive.mobile.data.TrackTrim(track.id, trim.startMs, trim.endMs, System.currentTimeMillis()))
+            val from = com.local.hive.mobile.data.SongTrim.display(trim.startMs).ifBlank { "the start" }
+            val to = com.local.hive.mobile.data.SongTrim.display(trim.endMs).ifBlank { "the end" }
+            onDone("Plays $from to $to")
+        }
+    }
     // ---- compliant, keyless discovery (metadata, covers, lyrics, radio, podcasts) — both editions ----
     // Lives in its own holder [DiscoveryVm] now; MainViewModel delegates so screens keep calling
     // vm.searchAlbums / vm.radio / vm.podcasts / … unchanged while the concern leaves this file.

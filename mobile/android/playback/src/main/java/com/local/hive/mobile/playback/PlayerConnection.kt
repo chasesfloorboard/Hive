@@ -8,6 +8,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.local.hive.mobile.data.SongTrim
 import com.local.hive.mobile.data.StreamTrack
 import com.local.hive.mobile.data.Track
 import kotlinx.coroutines.CoroutineScope
@@ -459,11 +460,21 @@ fun StreamTrack.toMediaItem(uri: String): MediaItem = MediaItem.Builder()
 
 /** A library song as a player item. Its cover is always its own local album art (never a service cover),
  *  so an owned song shows one consistent picture on the player, the bar, and after a restart. */
-fun Track.toMediaItem(): MediaItem {
+fun Track.toMediaItem(trim: SongTrim.Trim? = TrimRegistry.trimFor(id)): MediaItem {
     val isLoose = album.isBlank() || album.equals("beautiful sounds pc", ignoreCase = true) || album.equals("<unknown>", ignoreCase = true)
     return MediaItem.Builder()
         .setMediaId(id.toString())
         .setUri(uri)
+        .apply {
+            // A per-song start/stop trim (Hive's START_TIME/END_TIME) clips playback to its slice. It rides on
+            // the item's localConfiguration, so it survives the session's onSetMediaItems pass-through.
+            if (trim != null && !trim.isEmpty) setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(trim.startMs.coerceAtLeast(0L))
+                    .apply { if (trim.endMs > 0L) setEndPositionMs(trim.endMs) }
+                    .build()
+            )
+        }
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)

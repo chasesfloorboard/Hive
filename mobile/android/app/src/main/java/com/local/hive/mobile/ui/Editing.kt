@@ -80,15 +80,17 @@ class Editor(
     val editTags: (List<Track>) -> Unit,
     val changeCover: (List<Track>) -> Unit,
     val autoTag: (List<Track>) -> Unit,
+    val setStartStop: (List<Track>) -> Unit = {},
 )
 
 val LocalEditor = staticCompositionLocalOf { Editor({}, {}, {}) }
 
-/** What HiveRoot has open: one of the three sheets, for these songs. */
+/** What HiveRoot has open: one of the sheets, for these songs. */
 sealed class EditSheet(val tracks: List<Track>) {
     class Tags(tracks: List<Track>) : EditSheet(tracks)
     class Cover(tracks: List<Track>) : EditSheet(tracks)
     class AutoTag(tracks: List<Track>) : EditSheet(tracks)
+    class Trim(tracks: List<Track>) : EditSheet(tracks)
 }
 
 @Composable
@@ -97,7 +99,45 @@ fun EditSheets(vm: MainViewModel, sheet: EditSheet?, onDismiss: () -> Unit, onTo
         is EditSheet.Tags -> TagEditorSheet(vm, sheet.tracks, onDismiss, onToast)
         is EditSheet.Cover -> CoverSheet(vm, sheet.tracks, onDismiss, onToast)
         is EditSheet.AutoTag -> AutoTagSheet(vm, sheet.tracks, onDismiss, onToast)
+        is EditSheet.Trim -> sheet.tracks.firstOrNull()?.let { TrimSheet(vm, it, onDismiss, onToast) }
         null -> {}
+    }
+}
+
+/**
+ * Set a song's start and stop time, so it plays only the slice between them (Hive's per-song trim; the
+ * mobile side of desktop's START_TIME/END_TIME). Blank either field for "from the start" / "to the end";
+ * clearing both plays the whole song again. Validated by [com.local.hive.mobile.data.SongTrim].
+ */
+@Composable
+fun TrimSheet(vm: MainViewModel, track: Track, onDismiss: () -> Unit, onToast: (String) -> Unit) {
+    val c = Hive.colors
+    var start by remember(track) { mutableStateOf("") }
+    var end by remember(track) { mutableStateOf("") }
+    var loaded by remember(track) { mutableStateOf(false) }
+    LaunchedEffect(track) { val (s, e) = vm.trimText(track.id); start = s; end = e; loaded = true }
+    val error = com.local.hive.mobile.data.SongTrim.validate(start, end, track.durationMs)
+    var saving by remember { mutableStateOf(false) }
+
+    EditSheet(onDismiss) {
+        EditHeader("Start & stop time", listOf(track))
+        Text(
+            "Play only part of this song. Leave a field blank for the song's own start or end. " +
+                "Song length ${com.local.hive.mobile.data.SongTrim.display(track.durationMs).ifBlank { "unknown" }}.",
+            style = HiveText.small, color = c.textDim,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HiveField(start, { start = it }, "Start (m:ss)", Modifier.weight(1f), type = KeyboardType.Text, capitalization = KeyboardCapitalization.None)
+            HiveField(end, { end = it }, "Stop (m:ss)", Modifier.weight(1f), type = KeyboardType.Text, capitalization = KeyboardCapitalization.None)
+        }
+        if (error != null && loaded) Text(error, style = HiveText.small, color = Color(0xFFFF7A7A))
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+            HiveButton("Cancel") { onDismiss() }
+            HiveButton(if (saving) "Saving…" else "Save", primary = true, enabled = !saving && error == null && loaded) {
+                saving = true
+                vm.setTrim(track, start, end) { onToast(it); onDismiss() }
+            }
+        }
     }
 }
 

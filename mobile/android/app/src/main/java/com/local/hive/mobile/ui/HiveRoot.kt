@@ -228,7 +228,7 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
     LaunchedEffect(route?.id) { selection.clear() }
     var infoTarget by remember { mutableStateOf<Track?>(null) }
     var editSheet by remember { mutableStateOf<EditSheet?>(null) }
-    val editor = remember { Editor(editTags = { editSheet = EditSheet.Tags(it) }, changeCover = { editSheet = EditSheet.Cover(it) }, autoTag = { editSheet = EditSheet.AutoTag(it) }) }
+    val editor = remember { Editor(editTags = { editSheet = EditSheet.Tags(it) }, changeCover = { editSheet = EditSheet.Cover(it) }, autoTag = { editSheet = EditSheet.AutoTag(it) }, setStartStop = { editSheet = EditSheet.Trim(it) }) }
     var autoDj by remember { mutableStateOf<AutoDjRequest?>(null) }
     var collection by remember { mutableStateOf<AutoDjRequest?>(null) }
     val actions = TrackActions(

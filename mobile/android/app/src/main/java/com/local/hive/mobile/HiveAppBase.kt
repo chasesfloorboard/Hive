@@ -259,6 +259,14 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
             }
         }
         // A playlist made, changed or deleted here reaches Hive a few seconds later, not at the next sync.
+        // Per-song start/stop trims (Hive's START_TIME/END_TIME) drive ExoPlayer's clipping for every library
+        // item built anywhere (see SongTrim/TrimRegistry); keep the registry in step with the table.
+        scope.launch {
+            database.dao().trims().collect { rows ->
+                com.local.hive.mobile.playback.TrimRegistry.trims =
+                    rows.associate { it.trackId to com.local.hive.mobile.data.SongTrim.Trim(it.startMs, it.endMs) }
+            }
+        }
         scope.launch {
             database.dao().playlists().map { l -> l.map { it.id to it.updatedAt } }.distinctUntilChanged().drop(1).debounce(3_000)
                 .collect { if (linkStore.pairing != null) syncPlaylists() }

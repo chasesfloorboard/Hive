@@ -58,6 +58,20 @@ data class LoveState(
 )
 
 /**
+ * A per-song start/stop trim: play only `[startMs, endMs)` of the file ([endMs] `0` = to the
+ * natural end). This is the mobile cache of Hive desktop's `START_TIME`/`END_TIME` tags (see
+ * [SongTrim]); kept apart from [Track] like [LoveState] so a library rescan never loses it, while
+ * the file tag is the durable, cross-device copy.
+ */
+@Entity(tableName = "track_trim")
+data class TrackTrim(
+    @PrimaryKey val trackId: Long,
+    val startMs: Long,
+    val endMs: Long,
+    val changedAt: Long,
+)
+
+/**
  * An album in Favorites, as in Samsung Music: separate from loving its songs.
  * Keyed by name rather than MediaStore's album id so it survives a rescan.
  */
@@ -648,6 +662,20 @@ interface LibraryDao {
     @Query("SELECT t.* FROM tracks t JOIN ratings r ON r.trackId = t.id WHERE r.stars >= :min ORDER BY r.stars DESC, t.title COLLATE NOCASE")
     fun ratedAtLeast(min: Float): Flow<List<Track>>
 
+    // ---- start/stop trims ----
+
+    @Query("SELECT * FROM track_trim")
+    fun trims(): Flow<List<TrackTrim>>
+
+    @Query("SELECT * FROM track_trim WHERE trackId = :trackId")
+    suspend fun trim(trackId: Long): TrackTrim?
+
+    @Upsert
+    suspend fun upsertTrim(trim: TrackTrim)
+
+    @Query("DELETE FROM track_trim WHERE trackId = :trackId")
+    suspend fun clearTrim(trackId: Long)
+
     // ---- favorite albums ----
 
     @Query("SELECT * FROM favorite_albums ORDER BY addedAt DESC")
@@ -835,10 +863,10 @@ interface LibraryDao {
 }
 
 @Database(
-    entities = [Track::class, LoveState::class, PcMatch::class, Play::class, FavoriteAlbum::class, Playlist::class, PlaylistEntry::class, StreamTrack::class, Rating::class, SyncedSong::class, HistoryEntry::class, FavoriteItem::class, LostTrack::class],
-    version = 13,
+    entities = [Track::class, LoveState::class, PcMatch::class, Play::class, FavoriteAlbum::class, Playlist::class, PlaylistEntry::class, StreamTrack::class, Rating::class, SyncedSong::class, HistoryEntry::class, FavoriteItem::class, LostTrack::class, TrackTrim::class],
+    version = 14,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8, spec = LibraryDatabase.SeedHistory::class), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11, spec = LibraryDatabase.SendOwnRatings::class), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8, spec = LibraryDatabase.SeedHistory::class), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11, spec = LibraryDatabase.SendOwnRatings::class), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14)],
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
