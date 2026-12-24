@@ -59,18 +59,6 @@ class Crossfader(
     private val _handover = kotlinx.coroutines.flow.MutableStateFlow<Handover?>(null)
     /** The crossfade under way, for the screens (they show the song fading out until it's done). */
     val handover: kotlinx.coroutines.flow.StateFlow<Handover?> = _handover
-    /** The current duck level (1 = full), kept so a voice created mid-call starts ducked too. */
-    @Volatile private var duck = 1f
-
-    /**
-     * Duck (or lift) the sound to [factor] of full, on both players — under a call, say. Applied at the
-     * equaliser's output, after the crossfade's own volume, so the two never fight each other.
-     */
-    fun setDuck(factor: Float) {
-        duck = factor
-        mainProcessor.setDuck(factor)
-        voiceProcessor?.setDuck(factor)
-    }
 
     init {
         scope.launch {
@@ -193,7 +181,7 @@ class Crossfader(
         } else {
             // The main player has this song: the next one starts on a fresh voice, fading in.
             voice?.let { release(it) }
-            val processor = EqualiserProcessor().also { mainProcessor.copyCurveTo(it); it.setDuck(duck) }
+            val processor = EqualiserProcessor().also { mainProcessor.copyCurveTo(it) }
             val v = newCompanion(processor)
             voice = v; voiceProcessor = processor
             v.addListener(object : Player.Listener {
