@@ -69,6 +69,14 @@ data class TrackTrim(
     val startMs: Long,
     val endMs: Long,
     val changedAt: Long,
+    /**
+     * A trim made on the phone and not yet confirmed on the PC: its start/stop goes to Hive over the Link
+     * (as `START_TIME`/`END_TIME` tag edits) and, until the PC reports the same slice back, the phone's value
+     * is never overwritten by what the PC currently has. Cleared on this phone shows as a `(0, 0)` pending
+     * row (a no-op clip) so the clear itself reaches the PC instead of the old PC value re-adopting. See
+     * [TrimSync] and `SyncEngine.adoptTrims`.
+     */
+    @androidx.room.ColumnInfo(defaultValue = "0") val pending: Boolean = false,
 )
 
 /**
@@ -667,6 +675,10 @@ interface LibraryDao {
     @Query("SELECT * FROM track_trim")
     fun trims(): Flow<List<TrackTrim>>
 
+    /** A one-shot snapshot of every trim, for the sync pass (which reconciles against the PC). */
+    @Query("SELECT * FROM track_trim")
+    suspend fun allTrims(): List<TrackTrim>
+
     @Query("SELECT * FROM track_trim WHERE trackId = :trackId")
     suspend fun trim(trackId: Long): TrackTrim?
 
@@ -675,6 +687,10 @@ interface LibraryDao {
 
     @Query("DELETE FROM track_trim WHERE trackId = :trackId")
     suspend fun clearTrim(trackId: Long)
+
+    /** The phone's trim is now confirmed on the PC: stop shielding it from the PC's value. */
+    @Query("UPDATE track_trim SET pending = 0 WHERE trackId = :trackId")
+    suspend fun settleTrim(trackId: Long)
 
     // ---- favorite albums ----
 
@@ -864,12 +880,23 @@ interface LibraryDao {
 
 @Database(
     entities = [Track::class, LoveState::class, PcMatch::class, Play::class, FavoriteAlbum::class, Playlist::class, PlaylistEntry::class, StreamTrack::class, Rating::class, SyncedSong::class, HistoryEntry::class, FavoriteItem::class, LostTrack::class, TrackTrim::class],
-    version = 14,
+    version = 15,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8, spec = LibraryDatabase.SeedHistory::class), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11, spec = LibraryDatabase.SendOwnRatings::class), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8, spec = LibraryDatabase.SeedHistory::class), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11, spec = LibraryDatabase.SendOwnRatings::class), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14), AutoMigration(from = 14, to = 15, spec = LibraryDatabase.ProtectExistingTrims::class)],
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
+
+    /**
+     * A trim set on the phone before start/stop sync existed (vc392) has no "pending" mark, so a first
+     * sync against a PC that doesn't report the slice would read it as "the PC has no trim" and clear it.
+     * Mark every existing trim pending so it is shielded until the PC is known to carry it.
+     */
+    class ProtectExistingTrims : androidx.room.migration.AutoMigrationSpec {
+        override fun onPostMigrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+            db.execSQL("UPDATE track_trim SET pending = 1")
+        }
+    }
 
     /** Ratings made on the phone before they went to the PC go there once. */
     class SendOwnRatings : androidx.room.migration.AutoMigrationSpec {

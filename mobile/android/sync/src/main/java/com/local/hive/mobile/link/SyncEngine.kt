@@ -8,6 +8,8 @@ import com.local.hive.mobile.data.LoveState
 import com.local.hive.mobile.data.Play
 import com.local.hive.mobile.data.Rating
 import com.local.hive.mobile.data.StreamLove
+import com.local.hive.mobile.data.TrackTrim
+import com.local.hive.mobile.data.TrimSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -350,6 +352,9 @@ class SyncEngine(
         // Ratings: the newer one wins, on either side.
         val mine = dao.allRatings().associateBy { it.trackId }
         adoptRatings(matches.mapNotNull { m -> pcById[m.pcId]?.let { Triple(m.trackId, it.rating.toFloat(), it.ratedAt) } }, mine)
+        // Start/stop trims: adopt the PC's START_TIME/END_TIME for each matched song, shielding a trim just
+        // set on the phone until the PC confirms it (see TrimSync).
+        adoptTrims(matches.mapNotNull { m -> pcById[m.pcId]?.let { Triple(m.trackId, it.startTime, it.endTime) } })
         step("favorites: ${adopt.count { !it.pending }} loved from Hive, ${adopt.count { it.pending }} to send to Hive, ${matches.size} of ${phone.size} songs matched")
         store.lastSeq = library.seq
         store.fullSyncDone = true
@@ -447,6 +452,26 @@ class SyncEngine(
         if (changes.isEmpty()) return
         dao.upsertRatings(changes)
         dao.forgetClearedRatings()
+    }
+
+    /**
+     * Hive's start/stop trim for each matched song ([trackId], `START_TIME`, `END_TIME`), reconciled into the
+     * phone's `track_trim` cache by [TrimSync]: adopt the PC's slice, clear one the PC dropped, settle a phone
+     * edit the PC has now echoed, and never overwrite a phone edit still waiting for the PC.
+     */
+    private suspend fun adoptTrims(pc: List<Triple<Long, String, String>>) {
+        if (pc.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val rows = dao.allTrims().associateBy { it.trackId }
+        for ((trackId, start, end) in pc) {
+            val row = rows[trackId]
+            when (val action = TrimSync.decide(start, end, row?.startMs, row?.endMs, row?.pending ?: false)) {
+                is TrimSync.Action.Adopt -> dao.upsertTrim(TrackTrim(trackId, action.startMs, action.endMs, now, pending = false))
+                TrimSync.Action.Clear -> dao.clearTrim(trackId)
+                TrimSync.Action.Settle -> dao.settleTrim(trackId)
+                TrimSync.Action.Keep -> {}
+            }
+        }
     }
 
     /** Ratings and play counts changed in Hive since the last look: the phone shows the same. */

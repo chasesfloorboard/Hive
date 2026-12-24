@@ -34,6 +34,13 @@ data class TagEdit(
     val track: String? = null,
     val disc: String? = null,
     val lyrics: String? = null,
+    /**
+     * Per-song start/stop trim as plain-seconds strings (Hive desktop's `START_TIME`/`END_TIME` tags; blank
+     * clears). Not shown in the tag editor — set only by the start/stop sheet — and carried here so a phone
+     * trim travels to the PC on the same pipe as other tag edits (see [SongTrim], [pcTags]).
+     */
+    val startTime: String? = null,
+    val endTime: String? = null,
     /** Love, kept in the file as Hive on the PC keeps it (see [LoveTag]); not one of the PC's tag-editor fields. */
     val loved: Boolean? = null,
     /** Removes any embedded star rating (POPM, FMPS_Rating, RATING) from the file. */
@@ -46,6 +53,7 @@ data class TagEdit(
         title?.let { put("title", it) }; artist?.let { put("artist", it) }; album?.let { put("album", it) }
         albumArtist?.let { put("albumArtist", it) }; genre?.let { put("genre", it) }; year?.let { put("year", it) }
         track?.let { put("track", it) }; disc?.let { put("disk", it) }; lyrics?.let { put("lyrics", it) }
+        startTime?.let { put("startTime", it) }; endTime?.let { put("endTime", it) }
     }
 }
 

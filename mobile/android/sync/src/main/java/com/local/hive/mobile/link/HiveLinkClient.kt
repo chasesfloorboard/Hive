@@ -66,6 +66,9 @@ fun helloProof(token: String, nonce: String, serverId: String): String {
     val cover: String = "",
     /** File size in bytes (0 from an older Hive). */
     val size: Long = 0,
+    /** Per-song start/stop trim as Hive keeps it (`START_TIME`/`END_TIME`; seconds or `m:ss`). Blank from a Hive that predates trim sync. */
+    val startTime: String = "",
+    val endTime: String = "",
 )
 @Serializable data class LibraryResponse(val seq: Long, val tracks: List<PcTrack>)
 @Serializable data class LoveEvent(val seq: Long, val id: String, val loved: Boolean, val at: Long, val origin: String = "")

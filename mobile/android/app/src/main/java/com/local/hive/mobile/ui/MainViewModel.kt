@@ -711,19 +711,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun trimText(trackId: Long): Pair<String, String> =
         dao.trim(trackId)?.let { com.local.hive.mobile.data.SongTrim.display(it.startMs) to com.local.hive.mobile.data.SongTrim.display(it.endMs) } ?: ("" to "")
 
-    /** Validates and saves (or clears, when blank/no-op) the song's start/stop; [onDone] gets the error, else a confirmation. */
+    /**
+     * Validates and saves (or clears, when blank/no-op) the song's start/stop, then sends the same slice to
+     * Hive on the PC as a `START_TIME`/`END_TIME` tag edit (the trim travels on the ordinary tag-edit pipe;
+     * see [TagEditVm]/`PcEdits`). The row is marked `pending` so a sync can't overwrite it before the PC has
+     * it. [onDone] gets the validation error, else a confirmation.
+     */
     fun setTrim(track: Track, startText: String, endText: String, onDone: (String) -> Unit) = viewModelScope.launch {
         com.local.hive.mobile.data.SongTrim.validate(startText, endText, track.durationMs)?.let { onDone(it); return@launch }
         val trim = com.local.hive.mobile.data.SongTrim.from(startText, endText, track.durationMs)
+        val now = System.currentTimeMillis()
+        val message: String
         if (trim == null) {
-            dao.clearTrim(track.id)
-            onDone("Start/stop cleared — plays the whole song")
+            // Nothing to trim. If a trim existed, hold the clear as a (0, 0) pending row so it reaches the PC
+            // instead of the PC's old value re-adopting on the next sync; if there was never one, do nothing.
+            if (dao.trim(track.id) == null) { onDone("Plays the whole song"); return@launch }
+            dao.upsertTrim(com.local.hive.mobile.data.TrackTrim(track.id, 0L, 0L, now, pending = true))
+            message = "Start/stop cleared — plays the whole song"
         } else {
-            dao.upsertTrim(com.local.hive.mobile.data.TrackTrim(track.id, trim.startMs, trim.endMs, System.currentTimeMillis()))
+            dao.upsertTrim(com.local.hive.mobile.data.TrackTrim(track.id, trim.startMs, trim.endMs, now, pending = true))
             val from = com.local.hive.mobile.data.SongTrim.display(trim.startMs).ifBlank { "the start" }
             val to = com.local.hive.mobile.data.SongTrim.display(trim.endMs).ifBlank { "the end" }
-            onDone("Plays $from to $to")
+            message = "Plays $from to $to"
         }
+        // Carry the trim to the PC on the next sync (blank clears the PC's tag). PcEdits no-ops when unpaired.
+        val edit = com.local.hive.mobile.data.TagEdit(
+            startTime = com.local.hive.mobile.data.SongTrim.tagValue(trim?.startMs ?: 0L),
+            endTime = com.local.hive.mobile.data.SongTrim.tagValue(trim?.endMs ?: 0L),
+        )
+        app.pcEdits.addTags(mapOf(track.id to edit))
+        app.sync.matchAgainNextSync()
+        if (app.linkStore.pairing != null) viewModelScope.launch { kotlinx.coroutines.delay(3_000); app.sync.syncNow() }
+        onDone(message)
     }
     // ---- compliant, keyless discovery (metadata, covers, lyrics, radio, podcasts) — both editions ----
     // Lives in its own holder [DiscoveryVm] now; MainViewModel delegates so screens keep calling

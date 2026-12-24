@@ -17,6 +17,8 @@ object PcWins {
         "year" -> t.year
         "track" -> t.track.takeIf { it > 0 }?.toString().orEmpty()
         "disk" -> t.disc.takeIf { it > 0 }?.toString().orEmpty()
+        "startTime" -> t.startTime
+        "endTime" -> t.endTime
         else -> null
     }
 
