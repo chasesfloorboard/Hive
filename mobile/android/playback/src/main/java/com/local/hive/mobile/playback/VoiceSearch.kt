@@ -74,12 +74,23 @@ object VoiceSearch {
         if (tracks.isEmpty()) return Outcome.none
         val cands = candidates(tracks)
 
-        // 1. What the assistant already named wins over the raw (often messier) spoken words.
+        // What the assistant named (its own parse of the words) and the raw spoken words are each matched;
+        // the stronger wins, so a bad hint can't bury a good spoken match and vice versa. A tie goes to the
+        // hint (usually the cleaner of the two).
         val hintTokens = VoiceMatch.tokens(hint.artist) + VoiceMatch.tokens(hint.album) + VoiceMatch.tokens(hint.title)
-        if (hintTokens.isNotEmpty()) best(cands, hintTokens, random)?.let { if (it.confidence != Confidence.None) return it }
-        if (hint.genre.isNotBlank()) genreOutcome(cands, VoiceMatch.tokens(hint.genre), random)?.let { return it }
+        val fromHint = when {
+            hintTokens.isNotEmpty() -> best(cands, hintTokens, random) ?: genreOutcome(cands, hintTokens, random)
+            hint.genre.isNotBlank() -> genreOutcome(cands, VoiceMatch.tokens(hint.genre), random)
+            else -> null
+        }
+        val fromWords = spoken(cands, tracks, query, random, favorites)
+        return listOfNotNull(fromHint, fromWords).maxByOrNull { rank(it.confidence) } ?: Outcome.none
+    }
 
-        // 2. Keywords: "play music" shuffles everything; "play my favourites" shuffles the loved songs.
+    private fun rank(c: Confidence) = when (c) { Confidence.Confident -> 2; Confidence.Unsure -> 1; Confidence.None -> 0 }
+
+    /** The outcome for the raw spoken words: keyword shortcuts first ("music", "favourites"), then a fuzzy match. */
+    private fun spoken(cands: Candidates, tracks: List<Track>, query: String, random: Random, favorites: Set<Long>): Outcome {
         val words = clean(query)
         val q = TrackMatcher.normalize(words)
         if (q in SHUFFLE_WORDS) return Outcome(tracks.shuffled(random), "your music", Confidence.Confident)
@@ -87,13 +98,9 @@ object VoiceSearch {
             tracks.filter { it.id in favorites }.takeIf { it.isNotEmpty() }
                 ?.let { return Outcome(it.shuffled(random), "your favourites", Confidence.Confident) }
         }
-
-        // 3. Fuzzy match the spoken words against the library.
         val qTokens = VoiceMatch.tokens(words)
         if (qTokens.isEmpty()) return Outcome.none
-        best(cands, qTokens, random)?.let { return it }
-        genreOutcome(cands, qTokens, random)?.let { return it }
-        return Outcome.none
+        return best(cands, qTokens, random) ?: genreOutcome(cands, qTokens, random) ?: Outcome.none
     }
 
     // ---- candidates and scoring ----

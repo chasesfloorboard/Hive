@@ -145,6 +145,13 @@ class VoiceSearchTest {
         assertEquals(VoiceSearch.Confidence.None, VoiceSearch.pickBest(heard, "play nocturnal koala xylophone").confidence)
     }
 
+    @Test fun aConfidentSpokenMatchBeatsAShakyAssistantHint() {
+        // The assistant's hint only half-matches (a near miss), but the spoken words clearly name an album.
+        // The stronger of the two wins, so the shaky hint doesn't bury the good spoken match.
+        val got = VoiceSearch.pick(heard, "death grips government plates", VoiceSearch.Hint(artist = "Elliot Zylophone"))
+        assertEquals(listOf("Angel", "Big House"), got.map { it.title })
+    }
+
     @Test fun aMisheardArtistStillResolvesToTheirSongs() {
         // "Elliot Smith" (misheard) with no album named → shuffle the artist's songs.
         val got = VoiceSearch.pick(heard, "play elliot smith")
