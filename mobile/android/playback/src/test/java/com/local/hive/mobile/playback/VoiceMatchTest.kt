@@ -43,6 +43,13 @@ class VoiceMatchTest {
         assertEquals(0.0, VoiceMatch.score(emptyList(), album), 0.0)
     }
 
+    @Test fun anExactTokenOutranksAFuzzyPrefixCollision() {
+        // "war" said → the album literally named "War" beats one merely containing "Warning".
+        val exact = VoiceMatch.score(listOf("war"), listOf("u2", "war"))
+        val fuzzy = VoiceMatch.score(listOf("war"), listOf("greenday", "warning"))
+        assertTrue("exact ($exact) should beat fuzzy ($fuzzy)", exact > fuzzy)
+    }
+
     @Test fun coverageIsTheShareOfSpokenTokensMatched() {
         assertEquals(1.0, VoiceMatch.coverage(listOf("either", "or"), listOf("either", "or", "elliott")), 0.0)
         assertEquals(0.5, VoiceMatch.coverage(listOf("either", "zebra"), listOf("either", "or")), 0.0)

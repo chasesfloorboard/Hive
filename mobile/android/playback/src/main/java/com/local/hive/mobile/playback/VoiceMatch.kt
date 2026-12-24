@@ -55,14 +55,22 @@ object VoiceMatch {
     }
 
     /** Whether two tokens are the same word allowing for a mishearing (equal, a prefix, or a near miss). */
-    fun tokenMatch(a: String, b: String): Boolean {
-        if (a == b) return true
+    fun tokenMatch(a: String, b: String): Boolean = tokenSimilarity(a, b) > 0.0
+
+    /**
+     * How alike two tokens are: 1.0 identical, a little less for a prefix or an edit away, 0.0 when they are
+     * different words. Graded so an exact hit outranks a fuzzy one — the album literally named "War" should
+     * beat one merely containing "Warning" when the user says "war".
+     */
+    fun tokenSimilarity(a: String, b: String): Double {
+        if (a == b) return 1.0
         val max = maxOf(a.length, b.length)
         val min = minOf(a.length, b.length)
-        if (max < 4) return a == b // short words must be exact (don't fuse "or"/"of", "go"/"to")
-        if (min >= 3 && (a.startsWith(b) || b.startsWith(a))) return true
+        if (max < 4) return 0.0 // short words must be exact (don't fuse "or"/"of", "go"/"to")
+        if (min >= 3 && (a.startsWith(b) || b.startsWith(a))) return 0.9
         val cap = if (max >= 8) 2 else 1
-        return editDistance(a, b, cap) <= cap
+        val d = editDistance(a, b, cap)
+        return if (d <= cap) 0.9 - 0.1 * d else 0.0
     }
 
     /**
@@ -73,11 +81,10 @@ object VoiceMatch {
      */
     fun score(query: List<String>, entity: List<String>): Double {
         if (query.isEmpty() || entity.isEmpty()) return 0.0
-        val matchedQuery = query.count { q -> entity.any { tokenMatch(q, it) } }
-        if (matchedQuery == 0) return 0.0
-        val matchedEntity = entity.count { e -> query.any { tokenMatch(it, e) } }
-        val said = matchedQuery.toDouble() / query.size
-        val named = matchedEntity.toDouble() / entity.size
+        // Each spoken token earns its best similarity to any entity token (exact worth more than fuzzy).
+        val said = query.sumOf { q -> entity.maxOf { tokenSimilarity(q, it) } } / query.size
+        if (said == 0.0) return 0.0
+        val named = entity.sumOf { e -> query.maxOf { tokenSimilarity(it, e) } } / entity.size
         return said + 0.3 * named
     }
 
