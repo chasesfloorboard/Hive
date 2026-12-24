@@ -152,6 +152,24 @@ class VoiceSearchTest {
         assertEquals(listOf("Angel", "Big House"), got.map { it.title })
     }
 
+    @Test fun anAlbumlessSongPlaysAloneNotTheWholeCatchAllBucket() {
+        // MediaStore files album-less songs under one shared albumId; a matched one must NOT drag the other
+        // unrelated album-less songs along as "the rest of its album".
+        val loose = listOf(
+            t("Loose One", "Rando A", "", 0, albumId = 0),
+            t("Loose Two", "Rando B", "", 0, albumId = 0),
+        )
+        val got = VoiceSearch.pick(lib + loose, "play loose one")
+        assertEquals(listOf("Loose One"), got.map { it.title })
+    }
+
+    @Test fun aOneWordSubstitutionIsOfferedNotPlayedBlindly() {
+        // "wars" is one substitution from "ward" (not a dropped letter) — a near miss, so it's offered as a
+        // "did you mean?", not silently played as confident.
+        val names = lib + listOf(t("Only Track", "Ward", "Ward", 1))
+        assertEquals(VoiceSearch.Confidence.Unsure, VoiceSearch.pickBest(names, "play wars").confidence)
+    }
+
     @Test fun aMisheardArtistStillResolvesToTheirSongs() {
         // "Elliot Smith" (misheard) with no album named → shuffle the artist's songs.
         val got = VoiceSearch.pick(heard, "play elliot smith")

@@ -434,7 +434,7 @@ const val EXTRA_PREVIEW = "hive.preview"
 const val EXTRA_FROM_SEARCH = "hive.fromSearch"
 
 /** The same item, flagged as the head of a search-started queue (existing request metadata kept). */
-private fun MediaItem.markedFromSearch(): MediaItem {
+internal fun MediaItem.markedFromSearch(): MediaItem {
     val extras = (requestMetadata.extras?.let { android.os.Bundle(it) } ?: android.os.Bundle()).apply { putBoolean(EXTRA_FROM_SEARCH, true) }
     return buildUpon().setRequestMetadata(requestMetadata.buildUpon().setExtras(extras).build()).build()
 }

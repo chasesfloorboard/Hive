@@ -116,14 +116,19 @@ object VoiceSearch {
     private class SongEntity(val tokens: List<String>, val label: String, val track: Track, val album: List<Track>)
 
     private fun candidates(tracks: List<Track>): Candidates {
-        val byAlbum = tracks.groupBy { it.albumId }
-        val albums = byAlbum.values.map { ts ->
-            val f = ts.first()
-            Entity(VoiceMatch.tokens(f.displayAlbumArtist) + VoiceMatch.tokens(f.album), label(f.album, f.displayAlbumArtist), ts.inAlbumOrder())
-        }
+        // Sort each album ONCE here (reused for the one song that wins), never once per track.
+        val ordered = tracks.groupBy { it.albumId }.mapValues { it.value.inAlbumOrder() }
+        // A blank album name is MediaStore's catch-all bucket: many unrelated album-less songs share one
+        // albumId (that's why a track can carry its own art — see Track.songArtUri). So it is never an album,
+        // and an album-less song's "album" is just itself — not the whole bucket of strangers.
+        val albums = ordered.values.filter { it.first().album.isNotBlank() }
+            .map { ts -> val f = ts.first(); Entity(VoiceMatch.tokens(f.displayAlbumArtist) + VoiceMatch.tokens(f.album), label(f.album, f.displayAlbumArtist), ts) }
         val artists = tracks.groupBy { it.displayAlbumArtist }.filterKeys { it.isNotBlank() && it != "<unknown>" }
             .map { (artist, ts) -> Entity(VoiceMatch.tokens(artist), artist, ts) }
-        val songs = tracks.map { t -> SongEntity(VoiceMatch.tokens(t.displayAlbumArtist) + VoiceMatch.tokens(t.title), label(t.title, t.displayAlbumArtist), t, byAlbum[t.albumId].orEmpty().inAlbumOrder()) }
+        val songs = tracks.map { t ->
+            val album = if (t.album.isBlank()) listOf(t) else ordered[t.albumId].orEmpty()
+            SongEntity(VoiceMatch.tokens(t.displayAlbumArtist) + VoiceMatch.tokens(t.title), label(t.title, t.displayAlbumArtist), t, album)
+        }
         val genres = tracks.filter { it.genre.isNotBlank() }.groupBy { it.genre }
             .map { (g, ts) -> Entity(VoiceMatch.tokens(g), g, ts) }
         return Candidates(artists, albums, songs, genres)
@@ -143,23 +148,25 @@ object VoiceSearch {
         var bestScore = 0.0
         artist?.let { if (it.second > bestScore) { bestScore = it.second; bestEntity = it.first; bestKind = 1 } }
         album?.let { if (it.second > bestScore) { bestScore = it.second; bestEntity = it.first; bestKind = 2 } }
-        val confidentCore = bestEntity?.let { VoiceMatch.coverage(q, it.tokens) >= 0.8 && bestScore >= 1.0 } == true
+        val confidentCore = bestEntity?.let { VoiceMatch.strongCoverage(q, it.tokens) >= 0.8 && bestScore >= 1.0 } == true
         if (!confidentCore) {
             val song = c.songs.bestBy { VoiceMatch.score(q, it.tokens) }
             song?.let { if (it.second > bestScore) { bestScore = it.second; bestSong = it.first; bestEntity = null; bestKind = 3 } }
         }
         if (bestKind == 0) return null
-        val cov: Double
         val tracks: List<Track>
         val what: String
+        val tokens: List<String>
         when (bestKind) {
-            1 -> { val e = bestEntity!!; cov = VoiceMatch.coverage(q, e.tokens); tracks = e.tracks.shuffled(random); what = e.label }
-            2 -> { val e = bestEntity!!; cov = VoiceMatch.coverage(q, e.tokens); tracks = e.tracks; what = e.label }
-            else -> { val s = bestSong!!; cov = VoiceMatch.coverage(q, s.tokens); tracks = listOf(s.track) + s.album.filter { it.id != s.track.id }; what = s.label }
+            1 -> { val e = bestEntity!!; tracks = e.tracks.shuffled(random); what = e.label; tokens = e.tokens }
+            2 -> { val e = bestEntity!!; tracks = e.tracks; what = e.label; tokens = e.tokens }
+            else -> { val s = bestSong!!; tracks = listOf(s.track) + s.album.filter { it.id != s.track.id }; what = s.label; tokens = s.tokens }
         }
+        // Confident needs nearly every spoken word heard CLEARLY (strong), not just loosely matched; a near
+        // miss is Unsure so the caller offers it as "did you mean …?" instead of playing it silently.
         val confidence = when {
-            cov >= 0.8 && bestScore >= 1.0 -> Confidence.Confident
-            cov >= 0.5 -> Confidence.Unsure
+            VoiceMatch.strongCoverage(q, tokens) >= 0.8 && bestScore >= 1.0 -> Confidence.Confident
+            VoiceMatch.coverage(q, tokens) >= 0.5 -> Confidence.Unsure
             else -> return null
         }
         return Outcome(tracks, what, confidence)

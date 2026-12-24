@@ -119,12 +119,14 @@ class LibraryBrowser(private val context: Context, private val dao: LibraryDao, 
                 ?: extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST)?.takeIf { it.isNotBlank() }
                 ?: extras?.getString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM)?.takeIf { it.isNotBlank() }
             if (isVoice || reqMeta?.searchQuery != null) {
+                // Mark the head of the queue as search-started so a single result (above all a streamed one)
+                // keeps going as a radio instead of dead-ending after one song (see QueueRefill).
                 val results = voice(query.orEmpty(), extras)
                 if (results.isNotEmpty()) {
-                    return results.map { it.toMediaItem() } to 0
+                    return fromSearch(results.map { it.toMediaItem() }) to 0
                 }
                 // Not on the phone: stream it from YouTube Music (Hive always streams audio from YouTube).
-                streamFallback(query.orEmpty(), extras)?.let { return listOf(it) to 0 }
+                streamFallback(query.orEmpty(), extras)?.let { return fromSearch(listOf(it)) to 0 }
             }
         }
         if (items.size == 1 && '|' in items[0].mediaId) {
@@ -170,6 +172,10 @@ class LibraryBrowser(private val context: Context, private val dao: LibraryDao, 
         if (!youTubeMusic.enabled.value) return null
         return VoiceSearch.streamFallback(query, hintFrom(extras))?.let { ytmItem(it) }
     }
+
+    /** Flags the head of a voice/search queue so [QueueRefill] keeps it growing (radio continuation). */
+    private fun fromSearch(items: List<MediaItem>): List<MediaItem> =
+        if (items.isEmpty()) items else listOf(items[0].markedFromSearch()) + items.drop(1)
 
     private fun ytmItem(song: WantedSong): MediaItem = MediaItem.Builder()
         .setMediaId(song.key)

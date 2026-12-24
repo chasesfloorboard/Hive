@@ -928,6 +928,9 @@ class PlaybackService : MediaLibraryService() {
                 return if (mediaItems.all { it.localConfiguration != null }) com.google.common.util.concurrent.Futures.immediateFuture(MediaItemsWithStartPosition(mediaItems, safeStart, startPositionMs))
                 else future {
                     val (queue, start) = this@PlaybackService.libraryBrowser.resolve(mediaItems)
+                    // Nothing matched and nothing to stream: fail the future so media3 leaves the current
+                    // queue playing, instead of replacing it with an empty list (which would stop the music).
+                    if (queue.isEmpty()) { newQueue = false; throw UnsupportedOperationException("Nothing to play for this request") }
                     MediaItemsWithStartPosition(queue, if (mediaItems.size == 1) start else startIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0)), startPositionMs)
                 }
             }

@@ -88,9 +88,20 @@ object VoiceMatch {
         return said + 0.3 * named
     }
 
-    /** The share of spoken tokens a candidate matched — the "did we hear the whole request" signal. */
+    /** The share of spoken tokens a candidate matched at all — the "did we hear the whole request" signal. */
     fun coverage(query: List<String>, entity: List<String>): Double {
         if (query.isEmpty() || entity.isEmpty()) return 0.0
         return query.count { q -> entity.any { tokenMatch(q, it) } }.toDouble() / query.size
+    }
+
+    /**
+     * The share of spoken tokens matched STRONGLY — an exact word or a prefix, similarity ≥ 0.9. Used to gate
+     * a confident ("just play it") match: a request is only confident when nearly every word was heard
+     * clearly, so a single word that is merely one substitution away ("wars" → "ward") stays a near miss and
+     * gets the "did you mean …?" treatment instead of silently playing the wrong thing.
+     */
+    fun strongCoverage(query: List<String>, entity: List<String>): Double {
+        if (query.isEmpty() || entity.isEmpty()) return 0.0
+        return query.count { q -> entity.any { tokenSimilarity(q, it) >= 0.9 } }.toDouble() / query.size
     }
 }
