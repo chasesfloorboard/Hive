@@ -101,12 +101,18 @@ class MainActivity : ComponentActivity() {
             .orEmpty()
         app.scope.launch {
             val browser = com.local.hive.mobile.playback.LibraryBrowser(app, app.database.dao(), app.youTubeMusic)
-            val tracks = browser.voice(query, intent.extras)
-            // Not on the phone: stream it from YouTube Music (Hive always streams audio from YouTube).
-            val streamed = if (tracks.isEmpty()) browser.streamFallback(query, intent.extras) else null
+            val outcome = browser.voiceBest(query, intent.extras)
+            // Not recognised on the phone: stream it from YouTube Music (Hive always streams audio from YouTube).
+            val streamed = if (outcome.confidence == com.local.hive.mobile.playback.VoiceSearch.Confidence.None) browser.streamFallback(query, intent.extras) else null
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 when {
-                    tracks.isNotEmpty() -> app.player.play(tracks)
+                    outcome.confidence != com.local.hive.mobile.playback.VoiceSearch.Confidence.None -> {
+                        app.player.play(outcome.tracks)
+                        // A near miss: play the closest match but name it, so a mishearing is obvious and correctable.
+                        if (outcome.confidence == com.local.hive.mobile.playback.VoiceSearch.Confidence.Unsure && outcome.what.isNotBlank()) {
+                            android.widget.Toast.makeText(app, "Playing “${outcome.what}” — say it again if that's not what you meant", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                     streamed != null -> app.player.playMedia(listOf(streamed))
                     else -> {
                         val cleanQuery = com.local.hive.mobile.playback.VoiceSearch.clean(query).ifBlank { query }

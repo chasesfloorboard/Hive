@@ -145,9 +145,12 @@ class LibraryBrowser(private val context: Context, private val dao: LibraryDao, 
     }
 
     /** What to play for a spoken request (see [VoiceSearch]); [extras] may name the artist, album, song or genre. */
-    suspend fun voice(query: String, extras: Bundle?): List<Track> {
+    suspend fun voice(query: String, extras: Bundle?): List<Track> = voiceBest(query, extras).tracks
+
+    /** The full outcome of a spoken request, with the [VoiceSearch.Confidence] a foreground caller can act on. */
+    suspend fun voiceBest(query: String, extras: Bundle?): VoiceSearch.Outcome {
         val loved = runCatching { dao.loveStates().first().filter { it.loved }.mapTo(HashSet()) { it.trackId } }.getOrDefault(emptySet())
-        return VoiceSearch.pick(tracks = dao.allTracks(), query = query, hint = hintFrom(extras), favorites = loved)
+        return VoiceSearch.pickBest(tracks = dao.allTracks(), query = query, hint = hintFrom(extras), favorites = loved)
     }
 
     /** What the assistant said the spoken words name, from the intent's extras. */

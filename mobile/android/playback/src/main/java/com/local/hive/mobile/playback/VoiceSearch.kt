@@ -6,15 +6,30 @@ import com.local.hive.mobile.data.WantedSong
 import kotlin.random.Random
 
 /**
- * "Hey Google, play …" for Hive: what to play for a spoken request, from the
- * phone's library. The assistant hands over the words, and sometimes what they
- * name (an artist, an album, a song). An artist or genre plays shuffled, an
- * album in order, a song followed by the rest of its album. Nothing found is
- * an empty list, so the assistant says so.
+ * "Hey Google, play …" for Hive: what to play for a spoken request, from the phone's library. The assistant
+ * hands over the words (often misheard) and sometimes what they name (an artist, an album, a song). Matching
+ * is fuzzy (see [VoiceMatch]) so a dropped letter or a near-homophone still finds the right thing: an artist
+ * or genre plays shuffled, an album in order, a song followed by the rest of its album.
+ *
+ * [pickBest] carries a [Confidence] so the caller can do the Spotify-ish thing: play a confident local match,
+ * fall back to streaming (or the closest local guess) when nothing local fits, and — when it's a near miss —
+ * offer the closest guess as "did you mean …?" rather than silently playing the wrong thing. [pick] keeps the
+ * old shape (the matched tracks, or empty) for callers that just want something to play.
  */
 object VoiceSearch {
     /** What the assistant says the words name, when it knows. */
     data class Hint(val artist: String = "", val album: String = "", val title: String = "", val genre: String = "")
+
+    enum class Confidence { Confident, Unsure, None }
+
+    /**
+     * The outcome of a spoken request. [tracks] is what to play ([what] names it, e.g. "Either/Or by Elliott
+     * Smith"); empty with [Confidence.None] when nothing in the library fits. [Confidence.Unsure] is a near
+     * miss — a plausible match the caller may play, or offer as "did you mean …?".
+     */
+    data class Outcome(val tracks: List<Track>, val what: String, val confidence: Confidence) {
+        companion object { val none = Outcome(emptyList(), "", Confidence.None) }
+    }
 
     private val PREFIX = Regex(
         """^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:i\s+(?:want|would like|'d like|id like)\s+to\s+)?(?:play|listen to|put on|shuffle|start|hear)\s+(?:(?:some|any)\s+)?(?:music\s+by\s+|songs\s+by\s+|tracks\s+by\s+|the\s+album\s+|the\s+song\s+)?""",
@@ -27,6 +42,9 @@ object VoiceSearch {
     private val LEADING_SOME = Regex("""^(?:some|any)\s+""", RegexOption.IGNORE_CASE)
     private val bySplit = Regex("""\s+by\s+""", RegexOption.IGNORE_CASE)
 
+    private val SHUFFLE_WORDS = setOf("music", "somemusic", "mymusic", "hive", "songs", "anything", "allmusic", "something", "")
+    private val FAVORITE_WORDS = setOf("favorites", "favourites", "myfavorites", "myfavourites", "likedsongs", "mylikedsongs", "lovedsongs", "mylovedsongs")
+
     /** Strips conversational prefixes ("play", "can you play some") and car/driving suffixes ("while I'm driving"). */
     fun clean(query: String): String {
         var w = query.trim()
@@ -36,80 +54,133 @@ object VoiceSearch {
         return w
     }
 
+    /** The matched tracks (confident or a near miss), or empty when nothing in the library fits. */
     fun pick(
         tracks: List<Track>,
         query: String,
         hint: Hint = Hint(),
         random: Random = Random.Default,
         favorites: Set<Long> = emptySet(),
-    ): List<Track> {
-        if (tracks.isEmpty()) return emptyList()
-        val n = TrackMatcher::normalize
-        fun artistIs(t: Track, a: String) = TrackMatcher.artistParts(t.displayAlbumArtist).contains(a) || TrackMatcher.artistParts(t.artist).contains(a)
-        fun byArtist(a: String) = tracks.filter { artistIs(it, a) }
-        fun byAlbum(a: String, artist: String = "") = tracks.filter { n(it.album) == a && (artist.isEmpty() || artistIs(it, artist)) }.inAlbumOrder()
-        fun byGenre(g: String) = tracks.filter { n(it.genre) == g }
-        fun withAlbum(songs: List<Track>): List<Track> {
-            val first = songs.first()
-            return listOf(first) + tracks.filter { it.albumId == first.albumId && it.id != first.id }.inAlbumOrder()
-        }
+    ): List<Track> = pickBest(tracks, query, hint, random, favorites).tracks
 
-        // What the assistant already named.
-        val (ha, hal, ht, hg) = listOf(hint.artist, hint.album, hint.title, hint.genre).map(n)
-        if (ht.isNotEmpty()) tracks.filter { n(it.title) == ht && (ha.isEmpty() || artistIs(it, ha)) }.takeIf { it.isNotEmpty() }?.let { return withAlbum(it) }
-        if (hal.isNotEmpty()) (byAlbum(hal, ha).ifEmpty { byAlbum(hal) }).takeIf { it.isNotEmpty() }?.let { return it }
-        if (ha.isNotEmpty()) byArtist(ha).takeIf { it.isNotEmpty() }?.let { return it.shuffled(random) }
-        if (hg.isNotEmpty()) byGenre(hg).takeIf { it.isNotEmpty() }?.let { return it.shuffled(random) }
+    /** The full outcome, with a [Confidence] the caller can act on (play / stream / ask). */
+    fun pickBest(
+        tracks: List<Track>,
+        query: String,
+        hint: Hint = Hint(),
+        random: Random = Random.Default,
+        favorites: Set<Long> = emptySet(),
+    ): Outcome {
+        if (tracks.isEmpty()) return Outcome.none
+        val cands = candidates(tracks)
 
-        // The words alone: "play music" shuffles everything.
+        // 1. What the assistant already named wins over the raw (often messier) spoken words.
+        val hintTokens = VoiceMatch.tokens(hint.artist) + VoiceMatch.tokens(hint.album) + VoiceMatch.tokens(hint.title)
+        if (hintTokens.isNotEmpty()) best(cands, hintTokens, random)?.let { if (it.confidence != Confidence.None) return it }
+        if (hint.genre.isNotBlank()) genreOutcome(cands, VoiceMatch.tokens(hint.genre), random)?.let { return it }
+
+        // 2. Keywords: "play music" shuffles everything; "play my favourites" shuffles the loved songs.
         val words = clean(query)
-        val q = n(words)
-        if (q.isEmpty() || q in setOf("music", "somemusic", "mymusic", "hive", "songs", "anything", "allmusic", "something")) return tracks.shuffled(random)
-        if (favorites.isNotEmpty() && q in setOf("favorites", "myfavorites", "likedsongs", "mylikedsongs", "lovedsongs", "mylovedsongs")) {
-            tracks.filter { it.id in favorites }.takeIf { it.isNotEmpty() }?.let { return it.shuffled(random) }
+        val q = TrackMatcher.normalize(words)
+        if (q in SHUFFLE_WORDS) return Outcome(tracks.shuffled(random), "your music", Confidence.Confident)
+        if (favorites.isNotEmpty() && q in FAVORITE_WORDS) {
+            tracks.filter { it.id in favorites }.takeIf { it.isNotEmpty() }
+                ?.let { return Outcome(it.shuffled(random), "your favourites", Confidence.Confident) }
         }
-        // "<song> by <artist>" / "<album> by <artist>".
-        bySplit.split(words, 2).takeIf { it.size == 2 }?.let { (what, who) ->
-            val w = n(what); val a = n(who)
-            tracks.filter { n(it.title) == w && artistIs(it, a) }.takeIf { it.isNotEmpty() }?.let { return withAlbum(it) }
-            byAlbum(w, a).takeIf { it.isNotEmpty() }?.let { return it }
-            // The artist misheard ("Fontaine DC"): the song or album name alone, when only one artist has it.
-            tracks.filter { n(it.title) == w }.takeIf { songs -> songs.isNotEmpty() && songs.distinctBy { n(it.displayAlbumArtist) }.size == 1 }?.let { return withAlbum(it) }
-            byAlbum(w).takeIf { album -> album.isNotEmpty() && album.distinctBy { it.albumId }.size == 1 }?.let { return it }
+
+        // 3. Fuzzy match the spoken words against the library.
+        val qTokens = VoiceMatch.tokens(words)
+        if (qTokens.isEmpty()) return Outcome.none
+        best(cands, qTokens, random)?.let { return it }
+        genreOutcome(cands, qTokens, random)?.let { return it }
+        return Outcome.none
+    }
+
+    // ---- candidates and scoring ----
+
+    private class Candidates(
+        val artists: List<Entity>,
+        val albums: List<Entity>,
+        val songs: List<SongEntity>,
+        val genres: List<Entity>,
+    )
+
+    private class Entity(val tokens: List<String>, val label: String, val tracks: List<Track>)
+    private class SongEntity(val tokens: List<String>, val label: String, val track: Track, val album: List<Track>)
+
+    private fun candidates(tracks: List<Track>): Candidates {
+        val byAlbum = tracks.groupBy { it.albumId }
+        val albums = byAlbum.values.map { ts ->
+            val f = ts.first()
+            Entity(VoiceMatch.tokens(f.displayAlbumArtist) + VoiceMatch.tokens(f.album), label(f.album, f.displayAlbumArtist), ts.inAlbumOrder())
         }
-        // If the user explicitly asked for "the album ...", check albums before artists.
-        val explicitlyAlbum = Regex("""\b(?:the\s+album|album)\b""", RegexOption.IGNORE_CASE).containsMatchIn(query)
-        if (explicitlyAlbum) {
-            byAlbum(q).takeIf { it.isNotEmpty() }?.let { return it }
+        val artists = tracks.groupBy { it.displayAlbumArtist }.filterKeys { it.isNotBlank() && it != "<unknown>" }
+            .map { (artist, ts) -> Entity(VoiceMatch.tokens(artist), artist, ts) }
+        val songs = tracks.map { t -> SongEntity(VoiceMatch.tokens(t.displayAlbumArtist) + VoiceMatch.tokens(t.title), label(t.title, t.displayAlbumArtist), t, byAlbum[t.albumId].orEmpty().inAlbumOrder()) }
+        val genres = tracks.filter { it.genre.isNotBlank() }.groupBy { it.genre }
+            .map { (g, ts) -> Entity(VoiceMatch.tokens(g), g, ts) }
+        return Candidates(artists, albums, songs, genres)
+    }
+
+    private fun label(name: String, artist: String) =
+        listOf(name, artist).filter { it.isNotBlank() }.joinToString(" by ")
+
+    /** The best artist/album/song for the query tokens, or null when nothing lines up at all. */
+    private fun best(c: Candidates, q: List<String>, random: Random): Outcome? {
+        // Artists and albums are few — score them first; songs (many) only if nothing confident turned up.
+        val artist = c.artists.bestBy { VoiceMatch.score(q, it.tokens) }
+        val album = c.albums.bestBy { VoiceMatch.score(q, it.tokens) }
+        var bestKind = 0 // 1 artist, 2 album, 3 song
+        var bestEntity: Entity? = null
+        var bestSong: SongEntity? = null
+        var bestScore = 0.0
+        artist?.let { if (it.second > bestScore) { bestScore = it.second; bestEntity = it.first; bestKind = 1 } }
+        album?.let { if (it.second > bestScore) { bestScore = it.second; bestEntity = it.first; bestKind = 2 } }
+        val confidentCore = bestEntity?.let { VoiceMatch.coverage(q, it.tokens) >= 0.8 && bestScore >= 1.0 } == true
+        if (!confidentCore) {
+            val song = c.songs.bestBy { VoiceMatch.score(q, it.tokens) }
+            song?.let { if (it.second > bestScore) { bestScore = it.second; bestSong = it.first; bestEntity = null; bestKind = 3 } }
         }
-        // Exact names first, then names that contain the words.
-        byArtist(q).takeIf { it.isNotEmpty() }?.let { return it.shuffled(random) }
-        byAlbum(q).takeIf { it.isNotEmpty() }?.let { return it }
-        // "<artist> <album>" or "<album> <artist>" without "by" (e.g. "play Outkast Stankonia", "play Sade Love Deluxe").
-        tracks.groupBy { it.albumId }.values.firstOrNull { albumTracks ->
-            val first = albumTracks.first()
-            val a = n(first.displayAlbumArtist)
-            val al = n(first.album)
-            (a.isNotEmpty() && al.isNotEmpty()) && (a + al == q || al + a == q)
-        }?.let { return it.inAlbumOrder() }
-        tracks.filter { n(it.title) == q }.takeIf { it.isNotEmpty() }?.let { return withAlbum(it) }
-        byGenre(q).takeIf { it.isNotEmpty() }?.let { return it.shuffled(random) }
-        tracks.filter { t -> TrackMatcher.artistParts(t.displayAlbumArtist).any { q in it } }.takeIf { it.isNotEmpty() }?.let { return it.shuffled(random) }
-        tracks.filter { q in n(it.album) }.takeIf { it.isNotEmpty() }?.let { found -> return found.groupBy { it.albumId }.values.first().inAlbumOrder() }
-        tracks.filter { q in n(it.title) }.takeIf { it.isNotEmpty() }?.let { return withAlbum(it) }
-        return emptyList()
+        if (bestKind == 0) return null
+        val cov: Double
+        val tracks: List<Track>
+        val what: String
+        when (bestKind) {
+            1 -> { val e = bestEntity!!; cov = VoiceMatch.coverage(q, e.tokens); tracks = e.tracks.shuffled(random); what = e.label }
+            2 -> { val e = bestEntity!!; cov = VoiceMatch.coverage(q, e.tokens); tracks = e.tracks; what = e.label }
+            else -> { val s = bestSong!!; cov = VoiceMatch.coverage(q, s.tokens); tracks = listOf(s.track) + s.album.filter { it.id != s.track.id }; what = s.label }
+        }
+        val confidence = when {
+            cov >= 0.8 && bestScore >= 1.0 -> Confidence.Confident
+            cov >= 0.5 -> Confidence.Unsure
+            else -> return null
+        }
+        return Outcome(tracks, what, confidence)
+    }
+
+    private fun genreOutcome(c: Candidates, q: List<String>, random: Random): Outcome? {
+        val g = c.genres.maxOfWithOrNull(compareBy { it.second }) { it to VoiceMatch.coverage(q, it.tokens) } ?: return null
+        if (g.second < 0.8) return null
+        return Outcome(g.first.tracks.shuffled(random), g.first.label, Confidence.Confident)
+    }
+
+    private inline fun <T> List<T>.bestBy(score: (T) -> Double): Pair<T, Double>? {
+        if (isEmpty()) return null
+        var bestItem = this[0]
+        var bestScore = score(this[0])
+        for (i in 1 until size) {
+            val s = score(this[i])
+            if (s > bestScore) { bestScore = s; bestItem = this[i] }
+        }
+        return bestItem to bestScore
     }
 
     private fun List<Track>.inAlbumOrder() = sortedWith(compareBy({ it.discNumber }, { it.trackNumber }, { it.title.lowercase() }))
 
     /**
-     * A spoken request the phone's library didn't have: the song to stream from YouTube Music
-     * instead (Hive always streams audio from YouTube), or null when the words name nothing specific
-     * to stream. [query] is the spoken words; [hint] is what the assistant said they name.
-     *
-     * The title/artist come from the assistant's hints when it gave them, else from "<song> by
-     * <artist>", else the whole cleaned phrase as the title. YouTube Music matches the song as it
-     * plays; a single song that then plays grows its own Auto DJ queue, so this is enough to start.
+     * A spoken request the phone's library didn't have: the song to stream from YouTube Music instead (Hive
+     * always streams audio from YouTube), or null when the words name nothing specific to stream. [query] is
+     * the spoken words; [hint] is what the assistant said they name.
      */
     fun streamFallback(query: String, hint: Hint = Hint()): WantedSong? {
         val n = TrackMatcher::normalize

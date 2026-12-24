@@ -113,6 +113,45 @@ class VoiceSearchTest {
         assertNull(VoiceSearch.streamFallback("   "))
     }
 
+    // A library the assistant will mishear: a dropped/added letter, a slash heard as a space.
+    private val heard = lib + listOf(
+        t("Say Yes", "Elliott Smith", "Either/Or", 9, "Indie"),
+        t("Between the Bars", "Elliott Smith", "Either/Or", 5, "Indie"),
+        t("Angel", "Death Grips", "Government Plates", 3, "Experimental", albumId = 501),
+        t("Big House", "Death Grips", "Government Plates", 7, "Experimental", albumId = 501),
+    )
+
+    @Test fun aMishearingStillFindsTheAlbum() {
+        // "Elliott" heard as "Elliot" (a dropped t); "Either/Or" heard as two words.
+        val got = VoiceSearch.pick(heard, "play Elliot Smith Either Or")
+        assertEquals(listOf("Between the Bars", "Say Yes"), got.map { it.title }) // album, in track order
+        // The exact acceptance case: "Death Grips Government Plates" plays Government Plates.
+        assertEquals(listOf("Angel", "Big House"), VoiceSearch.pick(heard, "play death grips government plates").map { it.title })
+    }
+
+    @Test fun aConfidentMatchIsPlayedAUnsureOneIsOffered() {
+        // Whole request accounted for → Confident (just play it).
+        val sure = VoiceSearch.pickBest(heard, "play either or by elliott smith")
+        assertEquals(VoiceSearch.Confidence.Confident, sure.confidence)
+        assertEquals("Either/Or by Elliott Smith", sure.what)
+
+        // A word misheard badly enough that not all of it lines up → a near miss, named for a "did you mean?".
+        val unsure = VoiceSearch.pickBest(heard, "play governor plates by death grips")
+        assertEquals(VoiceSearch.Confidence.Unsure, unsure.confidence)
+        assertEquals("Government Plates by Death Grips", unsure.what)
+        assertEquals(listOf("Angel", "Big House"), unsure.tracks.map { it.title })
+
+        // Nothing in the library is close → None, so the caller streams it instead.
+        assertEquals(VoiceSearch.Confidence.None, VoiceSearch.pickBest(heard, "play nocturnal koala xylophone").confidence)
+    }
+
+    @Test fun aMisheardArtistStillResolvesToTheirSongs() {
+        // "Elliot Smith" (misheard) with no album named → shuffle the artist's songs.
+        val got = VoiceSearch.pick(heard, "play elliot smith")
+        assertEquals(2, got.size)
+        assertTrue(got.all { it.artist == "Elliott Smith" })
+    }
+
     @Test fun anAlbumByAnArtistWithDotsPlaysHoweverItIsSpelled() {
         val fontaines = listOf(
             t("Six Shot Morning", "Fontaines D.C.", "Dopamine Chamber", 1, albumId = 77),
