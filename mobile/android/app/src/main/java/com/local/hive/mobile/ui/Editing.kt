@@ -647,14 +647,15 @@ fun AutoTagSheet(vm: MainViewModel, tracks: List<Track>, onDismiss: () -> Unit, 
                     scope.launch {
                         val cover = if (withCover && r.coverUrl.isNotBlank()) vm.download(r.coverUrl)?.let { coverJpeg(it) } else null
                         val year = r.year.take(4).ifBlank { null }
-                        // MusicBrainz's basic release lookup carries no genre, so genre is left as it is.
+                        // Apple's catalogue gives the album's genre; keep each song's own when it has none.
+                        val genre = r.genre.ifBlank { null }
                         val multiDisc = r.tracks.any { it.discNumber > 1 }
                         val edits = matches.associate { (t, i) ->
                             val s = r.tracks[i]
                             val (track, disc) = autoTagNumbering(s.trackNumber, s.discNumber, i, multiDisc)
                             t to TagEdit(
                                 title = s.title, artist = s.artist.ifBlank { r.artist }, album = r.title,
-                                albumArtist = r.artist, year = year, genre = null, track = track, disc = disc,
+                                albumArtist = r.artist, year = year, genre = genre, track = track, disc = disc,
                             )
                         }
                         write(edits.keys.toList()) { allowed -> vm.saveEdits(edits.filterKeys { it in allowed }, cover?.let { com.local.hive.mobile.data.CoverEdit(front = it) }) { onToast(it); onDismiss() } }

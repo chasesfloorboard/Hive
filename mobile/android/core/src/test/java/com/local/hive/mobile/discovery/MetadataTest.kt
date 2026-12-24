@@ -174,4 +174,59 @@ class MetadataTest {
         assertTrue(fielded, fielded.contains("""artist:"Don Toliver""""))
         assertTrue(freeText, freeText.contains("Don Toliver OCTANE") && !freeText.contains("artist:"))
     }
+
+    // ---- iTunes album metadata (Auto-tag's Apple-matching source) ----
+
+    @Test fun itunes_search_parses_apple_albums_upscales_art_filters_junk_and_dedupes() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """{"results":[
+                 {"wrapperType":"collection","collectionId":111,"collectionName":"OCTANE","artistName":"Don Toliver",
+                  "releaseDate":"2026-05-01T07:00:00Z","trackCount":18,
+                  "artworkUrl100":"https://is1.mzstatic.com/image/x/100x100bb.jpg","primaryGenreName":"Hip-Hop/Rap"},
+                 {"collectionId":222,"collectionName":"Octane (Karaoke Version)","artistName":"Ameritz Karaoke",
+                  "artworkUrl100":"https://k/100x100bb.jpg"},
+                 {"collectionId":111,"collectionName":"OCTANE (Deluxe)","artistName":"Don Toliver",
+                  "artworkUrl100":"https://y/100x100bb.jpg"}
+               ]}"""))
+        val hits = ItunesMetadata(server.url("/").toString().trimEnd('/')).searchAlbums("Don Toliver OCTANE")
+        // Karaoke dropped; the second id-111 row is a duplicate collectionId and deduped.
+        assertEquals(1, hits.size)
+        assertEquals("111", hits[0].id)
+        assertEquals("OCTANE", hits[0].title)
+        assertEquals("Don Toliver", hits[0].artist)
+        assertEquals("2026", hits[0].year)
+        assertEquals(18, hits[0].trackCount)
+        assertEquals("https://is1.mzstatic.com/image/x/600x600bb.jpg", hits[0].coverUrl)
+    }
+
+    @Test fun itunes_album_parses_collection_tracklist_genre_and_sorts_by_disc_then_track() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """{"results":[
+                 {"wrapperType":"collection","collectionId":111,"collectionName":"OCTANE","artistName":"Don Toliver",
+                  "releaseDate":"2026-05-01T07:00:00Z","primaryGenreName":"Hip-Hop/Rap",
+                  "artworkUrl100":"https://is1.mzstatic.com/image/x/100x100bb.jpg"},
+                 {"wrapperType":"track","trackName":"Track B","artistName":"Don Toliver","trackNumber":2,"discNumber":1,"trackTimeMillis":200000},
+                 {"wrapperType":"track","trackName":"Disc Two One","artistName":"Don Toliver feat. X","trackNumber":1,"discNumber":2,"trackTimeMillis":150000},
+                 {"wrapperType":"track","trackName":"Track A","trackNumber":1,"discNumber":1,"trackTimeMillis":180000}
+               ]}"""))
+        val a = ItunesMetadata(server.url("/").toString().trimEnd('/')).album("111")!!
+        assertEquals("OCTANE", a.title)
+        assertEquals("Don Toliver", a.artist)
+        assertEquals("2026", a.year)
+        assertEquals("Hip-Hop/Rap", a.genre)
+        assertEquals("https://is1.mzstatic.com/image/x/1200x1200bb.jpg", a.coverUrl)
+        assertEquals(3, a.tracks.size)
+        // Sorted disc then track: (1,1) (1,2) (2,1).
+        assertEquals("Track A", a.tracks[0].title); assertEquals(1, a.tracks[0].discNumber); assertEquals(1, a.tracks[0].trackNumber)
+        assertEquals("Track B", a.tracks[1].title); assertEquals(200000L, a.tracks[1].durationMs)
+        assertEquals("Disc Two One", a.tracks[2].title); assertEquals(2, a.tracks[2].discNumber)
+        assertEquals("Don Toliver feat. X", a.tracks[2].artist)
+    }
+
+    @Test fun itunes_blank_query_and_id_make_no_request() = runTest {
+        val m = ItunesMetadata(server.url("/").toString().trimEnd('/'))
+        assertTrue(m.searchAlbums("   ").isEmpty())
+        assertNull(m.album(""))
+        assertEquals(0, server.requestCount)
+    }
 }

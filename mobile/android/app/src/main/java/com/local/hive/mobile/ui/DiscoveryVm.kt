@@ -10,8 +10,10 @@ import com.local.hive.mobile.HiveApp
  * thin delegates) so existing screens keep calling `vm.searchAlbums`, `vm.radio`, `vm.podcasts`, … unchanged.
  */
 class DiscoveryVm(private val app: HiveApp) {
-    // ---- album metadata (MusicBrainz) + cover search (iTunes) — keyless, for the tag editor ----
-    private val metadata: com.local.hive.mobile.discovery.MetadataProvider = com.local.hive.mobile.discovery.MusicBrainzMetadata()
+    // ---- album metadata (iTunes) + cover search (iTunes) — keyless, for the tag editor ----
+    // Auto-tag uses Apple's catalogue so its picks, artwork and tracklist match what the user sees on Apple
+    // Music. MusicBrainzMetadata remains available as the open-database alternative.
+    private val metadata: com.local.hive.mobile.discovery.MetadataProvider = com.local.hive.mobile.discovery.ItunesMetadata()
     // These do network I/O (MusicBrainz / iTunes), which routinely fails on a phone (offline, timeout). Catch
     // at this seam — discovery owns the providers — so a failure degrades to the empty "nothing found" state
     // the tag/cover/auto-tag screens already render, instead of throwing out of their LaunchedEffect and

@@ -39,7 +39,7 @@ data class TrackMeta(
     val durationMs: Long,
 )
 
-/** An album's full details, for writing tags across its songs. */
+/** An album's full details, for writing tags across its songs. [genre] is "" when the provider has none. */
 data class AlbumMeta(
     val id: String,
     val title: String,
@@ -47,6 +47,7 @@ data class AlbumMeta(
     val year: String,
     val coverUrl: String,
     val tracks: List<TrackMeta>,
+    val genre: String = "",
 )
 
 /** The metadata operations the tag editor needs, named in :core types so both editions can use them. */
