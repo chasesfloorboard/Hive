@@ -42,12 +42,40 @@ object VoiceSearch {
     private val LEADING_SOME = Regex("""^(?:some|any)\s+""", RegexOption.IGNORE_CASE)
     private val bySplit = Regex("""\s+by\s+""", RegexOption.IGNORE_CASE)
 
+    // A voice assistant (Gemini especially) sometimes glues its own spoken reply onto the end of the query:
+    // the real request "Christmas Wrapping" arrives as "Christmas Wrapping.Sure, I can help with that" (seen
+    // in the wild). Left in, the filler words ("sure i can help …") drag the match onto whatever track shares
+    // them and bury the real request. These cut a trailing acknowledgement so only the request is matched/
+    // streamed. Two signatures, both deliberately conservative so real titles survive:
+    //  - ACK_TAIL: an acknowledgement opener (Sure/Okay/Alright…) that follows sentence punctuation — the
+    //    run-on Gemini emits. Requiring the punctuation keeps "Sure Shot"/"OK Computer"/"Alright" (no leading
+    //    punctuation) intact, since the opener there isn't preceded by . ! ? or a comma.
+    //  - PHRASE_TAIL: an assistant-only phrase ("I can help …", "is there anything else …") that no music
+    //    request contains, stripped with or without punctuation.
+    private val ACK_TAIL = Regex(
+        """[.!?,]+\s*(?:sure|okay|ok|alright|all\s*right|absolutely|certainly|of\s+course|no\s+problem|sure\s+thing|you\s+got\s+it|got\s+it|here\s+you\s+go|happy\s+to\s+help|glad\s+to\s+help|i\s+can\s+help|i(?:'|’)?ll\b|now\s+playing|playing\b)\b.*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val PHRASE_TAIL = Regex(
+        """[\s.!?,]+(?:i\s+can\s+help(?:\s+with\s+(?:that|this|it))?|is\s+there\s+anything\s+else|anything\s+else\s+i\s+can|let\s+me\s+(?:play|do|know)|i(?:'|’)?ll\s+(?:play|get|do)\s+(?:that|it))\b.*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Removes a voice assistant's own reply when it is appended to the request; keeps the request untouched. */
+    private fun stripAssistantReply(words: String): String {
+        var w = words
+        ACK_TAIL.replace(w, "").trim().takeIf { it.isNotBlank() }?.let { w = it }
+        PHRASE_TAIL.replace(w, "").trim().takeIf { it.isNotBlank() }?.let { w = it }
+        return w
+    }
+
     private val SHUFFLE_WORDS = setOf("music", "somemusic", "mymusic", "hive", "songs", "anything", "allmusic", "something", "")
     private val FAVORITE_WORDS = setOf("favorites", "favourites", "myfavorites", "myfavourites", "likedsongs", "mylikedsongs", "lovedsongs", "mylovedsongs")
 
     /** Strips conversational prefixes ("play", "can you play some") and car/driving suffixes ("while I'm driving"). */
     fun clean(query: String): String {
         var w = query.trim()
+        w = stripAssistantReply(w)
         w = PREFIX.replace(w, "").trim()
         w = SUFFIX.replace(w, "").trim()
         w = LEADING_SOME.replace(w, "").trim()

@@ -177,6 +177,39 @@ class VoiceSearchTest {
         assertTrue(got.all { it.artist == "Elliott Smith" })
     }
 
+    @Test fun geminiGluesItsReplyOntoTheQueryAndWeStripIt() {
+        // Real failure (2026-12-24 car-log): the request "Christmas Wrapping" arrived as
+        // "Christmas Wrapping.Sure, I can help with that" — Gemini's spoken reply run onto the title with no
+        // space. The filler used to drag the match onto a random track that shared words like "i"/"want".
+        val garbage = "Christmas Wrapping.Sure, I can help with that"
+        assertEquals("Christmas Wrapping", VoiceSearch.clean(garbage))
+
+        // With the song present, the real request plays — not a random song dragged in by the filler.
+        val withSong = lib + t("Christmas Wrapping", "The Waitresses", "I Could Rule the World if I Could Only Get the Parts", 1, "New Wave", albumId = 909)
+        assertEquals(listOf("Christmas Wrapping"), VoiceSearch.pick(withSong, garbage).map { it.title })
+
+        // Not in the library → the stream fallback searches the real request, not the filler.
+        assertNull(VoiceSearch.pickBest(lib, garbage).tracks.firstOrNull())
+        assertEquals(VoiceSearch.Confidence.None, VoiceSearch.pickBest(lib, garbage).confidence)
+        assertEquals("Christmas Wrapping", VoiceSearch.streamFallback(garbage)!!.title)
+
+        // Other shapes of the same glitch.
+        assertEquals("Hey Ya", VoiceSearch.clean("Hey Ya. Sure thing, playing that now"))
+        assertEquals("Stankonia", VoiceSearch.clean("play Stankonia, okay I'll play that"))
+        assertEquals("Stankonia", VoiceSearch.clean("Stankonia I can help with that"))
+    }
+
+    @Test fun titlesThatLookLikeAcknowledgementsAreNotStripped() {
+        // No sentence punctuation before the word, so these are the request itself, not an appended reply.
+        assertEquals("sure shot", VoiceSearch.clean("play sure shot"))
+        assertEquals("ok computer", VoiceSearch.clean("ok computer"))
+        assertEquals("alright", VoiceSearch.clean("play alright"))
+        assertEquals("here comes the sun", VoiceSearch.clean("play here comes the sun"))
+        // Acronym/abbreviation dots are left alone (the request is all that's there; tokenization folds them).
+        assertEquals("ms. jackson by outkast", VoiceSearch.clean("ms. jackson by outkast"))
+        assertEquals("dopamine chamber by fontaines d.c.", VoiceSearch.clean("play dopamine chamber by fontaines d.c. on hive"))
+    }
+
     @Test fun anAlbumByAnArtistWithDotsPlaysHoweverItIsSpelled() {
         val fontaines = listOf(
             t("Six Shot Morning", "Fontaines D.C.", "Dopamine Chamber", 1, albumId = 77),
