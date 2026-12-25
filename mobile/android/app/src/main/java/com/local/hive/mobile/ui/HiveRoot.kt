@@ -405,7 +405,8 @@ private fun HiveContent(vm: MainViewModel, openPlayerInitially: Boolean) {
                                     if (kind == AutoPlaylist.Favorites) com.local.hive.mobile.data.PlaylistImages.FAVORITES else "auto:${kind.name}")
                             }, imageKey = if (kind == AutoPlaylist.Favorites) com.local.hive.mobile.data.PlaylistImages.FAVORITES else "auto:${kind.name}",
                                 ownOrder = when (kind) { AutoPlaylist.Favorites -> "Date favorited"; AutoPlaylist.RecentlyAdded -> "Date added"; AutoPlaylist.MostPlayed -> "Most played"; AutoPlaylist.TopRated -> "Top rated"; else -> "Default order" },
-                                belowHero = if (kind == AutoPlaylist.MostPlayed) ({ MostPlayedTiles(mpArtist, mpAlbum, homeNav.openArtist, homeNav.openAlbum) }) else null) { nav.popBackStack() }
+                                belowHero = if (kind == AutoPlaylist.MostPlayed) ({ MostPlayedTiles(mpArtist, mpAlbum, homeNav.openArtist, homeNav.openAlbum) }) else null,
+                                hideHero = kind == AutoPlaylist.MostPlayed) { nav.popBackStack() }
                         }
                     }
                     }

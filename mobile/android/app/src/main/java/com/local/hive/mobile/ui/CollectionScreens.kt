@@ -526,6 +526,9 @@ fun SongsScreen(
     pictures: List<Any>? = null,
     /** Extra content shown under the hero, above the track list (Most Played: its artist and album tiles). */
     belowHero: (@Composable () -> Unit)? = null,
+    /** Drops the big header (cover, title, track count, Shuffle/Play) so [belowHero] and the list lead the
+     *  page. Most Played uses this: its most-played artist and album tiles are the top of the screen. */
+    hideHero: Boolean = false,
     onBack: () -> Unit,
 ) {
     val all by tracksFlow.collectAsStateWithLifecycle(emptyList())
@@ -585,7 +588,10 @@ fun SongsScreen(
     // "Download streamed songs" fetches ONLY this collection's streamed songs (Favorites passes them in).
     val downloadStreamed = rememberStreamDownloader(vm)
     val hero: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // Most Played hides the big header entirely (its artist/album tiles lead instead); a small top inset
+        // keeps what follows clear of the page bar's back/heart/menu row.
+        if (hideHero) Spacer(Modifier.statusBarsPadding().height(56.dp))
+        else Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp, bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (chosen == null && covers.size >= 4) Box(Modifier.size(200.dp).softShadow(30.dp, HiveShape.art, colors?.primary ?: Color.Black).clip(HiveShape.art)) { CoverMosaic(covers) }
             else Artwork(chosen ?: covers.firstOrNull(), Modifier.size(200.dp), HiveShape.art, Icons.AutoMirrored.Rounded.QueueMusic, glow = colors?.primary, elevation = 30.dp)
             Text(title, style = HiveText.heroTitle, color = c.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 22.dp))
