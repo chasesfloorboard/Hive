@@ -60,6 +60,11 @@ class AlacMediaDecoder(
     override fun createUnexpectedDecodeException(error: Throwable): AlacDecoderException =
         AlacDecoderException("Unexpected ALAC decode error", error)
 
+    /** Test hook: runs one decode synchronously (the protected [decode] is otherwise unreachable off-thread). */
+    @androidx.annotation.VisibleForTesting
+    internal fun decodeForTest(input: DecoderInputBuffer, output: SimpleDecoderOutputBuffer): AlacDecoderException? =
+        decode(input, output, false)
+
     override fun decode(
         inputBuffer: DecoderInputBuffer,
         outputBuffer: SimpleDecoderOutputBuffer,
