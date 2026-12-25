@@ -82,6 +82,7 @@ class PlaybackService : MediaLibraryService() {
     private var screenOff: android.content.BroadcastReceiver? = null
     private var displayListener: android.hardware.display.DisplayManager.DisplayListener? = null
     private var alarmPlaybackCallback: android.media.AudioManager.AudioPlaybackCallback? = null
+    private var callThrough: CallThroughController? = null
     private var keyguardLockedListener: Any? = null
     private var lastKeyguardLocked: Boolean = false
     private var lastDefaultDisplayState: Int = android.view.Display.STATE_UNKNOWN
@@ -219,6 +220,19 @@ class PlaybackService : MediaLibraryService() {
                 else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) driveStartedAt = 0L
             }
         })
+        // A call must not stop the music: while one is on, Hive holds the music through it (full volume,
+        // on whatever output is active) instead of letting the call's focus grab pause it. Outside a call
+        // this leaves ExoPlayer's own focus handling untouched. See CallThroughController.
+        (getSystemService(AUDIO_SERVICE) as? android.media.AudioManager)?.let { am ->
+            callThrough = CallThroughController(
+                audioManager = am,
+                player = player,
+                handler = mainHandler,
+                musicAttributes = musicAttributes,
+                callOn = { onACall() },
+                log = { msg -> CarLog.note(this, "call-through", msg) },
+            ).also { it.start() }
+        }
         // The songs the player has open (this one, and the ones either side a skip or crossfade opens):
         // their files aren't rewritten to keep Love in them until they're closed (see LoveFiles).
         player.addListener(object : Player.Listener {
@@ -1162,6 +1176,8 @@ class PlaybackService : MediaLibraryService() {
             runCatching { (getSystemService(AUDIO_SERVICE) as? android.media.AudioManager)?.unregisterAudioPlaybackCallback(cb) }
         }
         alarmPlaybackCallback = null
+        callThrough?.stop()
+        callThrough = null
         LockPlayerPolicy.isDreaming = false
         LockPlayerPolicy.alarmAudioActive = false
         runCatching { bridge.holdLockPlayerLaunchOverlay(false) } // never leak the SAW overlay when the service dies
