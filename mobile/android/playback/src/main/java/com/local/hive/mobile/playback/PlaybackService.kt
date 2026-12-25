@@ -229,6 +229,12 @@ class PlaybackService : MediaLibraryService() {
                 player = player,
                 handler = mainHandler,
                 musicAttributes = musicAttributes,
+                // While a call is on, the music rides the call's own voice stream — the platform mutes
+                // USAGE_MEDIA during a call, so staying on media would go silent even with focus released.
+                callAttributes = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
                 callOn = { onACall() },
                 log = { msg -> CarLog.note(this, "call-through", msg) },
             ).also { it.start() }

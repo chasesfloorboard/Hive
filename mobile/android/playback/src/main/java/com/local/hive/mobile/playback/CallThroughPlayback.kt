@@ -4,6 +4,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 
@@ -17,6 +18,17 @@ import androidx.media3.common.util.UnstableApi
  * audio-focus handling can only ever answer a call's focus grab by pausing (or, at best, deep-ducking
  * on a channel a headset can't surface mid-call — the mistake that regressed this twice before). So
  * while a call is on, Hive simply stops letting a focus loss touch the music.
+ *
+ * Releasing focus is necessary but NOT sufficient, and that's the trap this had fallen into. The
+ * platform audio policy mutes *media* while a call is up — `PlaybackActivityMonitor.mutePlayersForCall`
+ * silences every player tagged [C.USAGE_MEDIA] (and Pixel's "AudioHardening" does the same), regardless
+ * of focus. Confirmed live on the real phone in a car: ExoPlayer was `state=PLAYING`, its track
+ * `state:started`, yet `dumpsys audio` listed it under "muted player piids due to call/ring". Focus was
+ * already released; the mute sat on top of it. So while a call is on, Hive also RE-TAGS the music off
+ * the media usage and onto the call's own voice usage ([C.USAGE_VOICE_COMMUNICATION]) — the one stream
+ * the call-mute can't touch (muting it would mute the call) and the one that routes to exactly wherever
+ * the call is audible (earpiece, speaker, car, Bluetooth HFP). Playback is downlink-only, so the other
+ * party never hears it. Bluetooth quality drops to the call channel; the user has accepted that.
  *
  * Everything OUTSIDE a call is left exactly as ExoPlayer handles it: another app taking the sound
  * pauses Hive, a nav prompt ducks it, headphones coming out pause it, and focus returning resumes it.
@@ -46,9 +58,11 @@ object CallThroughPolicy {
 /**
  * Keeps the music playing through a call. Outside a call it does nothing but watch; it never touches
  * the player on the no-call path. On the way into a call it flips the main player off ExoPlayer's own
- * audio-focus handling (so the call's focus grab no longer pauses it) and, if the user had the music
- * playing, re-asserts play so a focus-loss pause that raced the call in is undone. On the way out it
- * hands focus handling back to ExoPlayer, exactly as before the call.
+ * audio-focus handling (so the call's focus grab no longer pauses it), re-tags the audio onto the
+ * call's voice usage (so the platform's media-mute-during-call can't silence it), and, if the user
+ * had the music playing, re-asserts play so a focus-loss pause that raced the call in is undone. On
+ * the way out it restores the ordinary media attributes and hands focus handling back to ExoPlayer,
+ * exactly as before the call.
  *
  * "A call" is the AudioManager mode (ringing / in-call / in-communication), the same signal the rest
  * of Hive already uses for calls ([LockPlayerPolicy.isRealCallAudioMode] via [callOn]). On API 31+ it
@@ -66,6 +80,15 @@ class CallThroughController(
     private val musicAttributes: AudioAttributes,
     private val callOn: () -> Boolean,
     private val log: (String) -> Unit = {},
+    /**
+     * The attributes the music plays under WHILE a call is on: the call's own voice usage, so the
+     * platform's media-mute-during-call leaves it alone and it routes to wherever the call is audible.
+     * Defaults from [musicAttributes]'s flags so only the usage/content changes.
+     */
+    private val callAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_VOICE_COMMUNICATION)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build(),
 ) {
     private companion object {
         /** How often the mode is polled as a backstop (and the only signal below API 31). */
@@ -133,11 +156,13 @@ class CallThroughController(
         when (CallThroughPolicy.transition(callOn(), holdingThroughCall)) {
             CallThroughPolicy.Transition.Enter -> {
                 holdingThroughCall = true
-                player.setAudioAttributes(musicAttributes, /* handleAudioFocus = */ false)
+                // Release focus AND move off the media usage onto the call's voice usage — releasing
+                // focus alone isn't enough, the platform mutes USAGE_MEDIA outright during a call.
+                player.setAudioAttributes(callAttributes, /* handleAudioFocus = */ false)
                 // A call that arrived while playing may have already focus-paused the player; undo it,
                 // but only if the user actually wanted it playing. A paused-by-the-user player stays paused.
                 if (userWantsPlay && !player.playWhenReady) player.play()
-                log("call on: holding the music through the call (focus released), wantsPlay=$userWantsPlay")
+                log("call on: holding the music through the call (voice usage, focus released), wantsPlay=$userWantsPlay")
             }
             CallThroughPolicy.Transition.Exit -> {
                 holdingThroughCall = false
