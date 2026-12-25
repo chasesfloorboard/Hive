@@ -22,6 +22,8 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.common)
+    // Software ALAC renderer (DecoderAudioRenderer/SimpleDecoder base classes).
+    implementation(libs.media3.decoder)
     implementation(libs.coil.core)
     implementation(libs.coil.network)
     implementation(libs.androidx.core.ktx)

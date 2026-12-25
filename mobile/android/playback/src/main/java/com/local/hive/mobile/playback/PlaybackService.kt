@@ -173,6 +173,18 @@ class PlaybackService : MediaLibraryService() {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 // BalanceProcessor sits last so the cover-swipe stereo pan doesn't skew the visualiser's reading.
                 DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor(), BalanceProcessor())).build()
+
+            // Apple Lossless: most Android devices (the Pixel line included) have no audio/alac
+            // MediaCodec, so platform decoding silently fails. Hive's own software ALAC renderer goes
+            // first and claims only audio/alac; every other format falls through to MediaCodec after it.
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: ArrayList<androidx.media3.exoplayer.Renderer>,
+            ) {
+                super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+                out.add(0, com.local.hive.mobile.playback.alac.AlacRenderer(eventHandler, eventListener, audioSink))
+            }
         }
         val musicAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         // Plays once a second is buffered (not ExoPlayer's 2.5): streamed songs start sooner, files are instant anyway.
