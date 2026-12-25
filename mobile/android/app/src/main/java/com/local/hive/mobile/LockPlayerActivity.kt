@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import com.local.hive.mobile.playback.CarLog
 import com.local.hive.mobile.playback.LockPlayerPolicy
+import com.local.hive.mobile.playback.WakeLoopGuard
 import com.local.hive.mobile.ui.HiveThemed
 import com.local.hive.mobile.ui.LockPlayer
 import com.local.hive.mobile.ui.MainViewModel
@@ -39,6 +40,7 @@ class LockPlayerActivity : ComponentActivity() {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var unlockReShowRunnable: Runnable? = null
     private var reassertRunnable: Runnable? = null
+    private var healthyRunnable: Runnable? = null
     private var openedAt = 0L
     // Keep the player up across a face/fingerprint unlock. The keyguard dismiss reveals home and backgrounds
     // this activity, so note the unlock and re-foreground it once the dismiss settles (a re-launch mid-dismiss
@@ -215,6 +217,16 @@ class LockPlayerActivity : ComponentActivity() {
         reassertRunnable = null
         mainHandler.removeCallbacks(idleWatch)
         mainHandler.postDelayed(idleWatch, 1_000)
+        // The card is up: if it STAYS up (still resumed well past the re-assert window), this was a real
+        // show the user is looking at, not a loop cover -- clear the wake-loop guard's strikes. A loop
+        // cover flips `resumed` false within ~40 ms, so it never reaches here.
+        healthyRunnable?.let { mainHandler.removeCallbacks(it) }
+        val healthy = Runnable {
+            healthyRunnable = null
+            if (resumed && !leaving && !sentAway && !isFinishing) wakeLoopGuard.recordHealthyShow(System.currentTimeMillis())
+        }
+        healthyRunnable = healthy
+        mainHandler.postDelayed(healthy, HEALTHY_RESUMED_MS)
         // Never over a ringing call or an active/firing alarm: those screens come first.
         if (incomingCallRinging(this)) { steppedAside = true; moveTaskToBack(true); return }
         if (LockPlayerPolicy.isAlarmActive(this)) { stepAsideForAlarm(); return }
@@ -223,6 +235,8 @@ class LockPlayerActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        healthyRunnable?.let { mainHandler.removeCallbacks(it) }
+        healthyRunnable = null
     }
 
     /** Immediately step aside and finish so a ringing alarm is guaranteed to stay in front. */
@@ -322,6 +336,10 @@ class LockPlayerActivity : ComponentActivity() {
             )
         ) {
             reassertAttempts++
+            // The card opened then was covered almost immediately while locked: the wake-loop signature.
+            // A normal wake does this once and then the card stays (cleared by the healthy-show check in
+            // onResume); a loop does it over and over, which trips the guard above.
+            wakeLoopGuard.recordImmediateCover(System.currentTimeMillis())
             CarLog.lockPlayer(this, "covered ${elapsed}ms after open while locked; scheduling 1 re-assert")
             val r = Runnable {
                 reassertRunnable = null
@@ -406,6 +424,15 @@ class LockPlayerActivity : ComponentActivity() {
         @Volatile private var lastFsiFireAt = 0L
         /** A re-fire within this window of the last is a duplicate of the same wake; the reassert loop (~2s) is longer. */
         private const val FSI_REFIRE_DEBOUNCE_MS = 1_000L
+        /**
+         * Breaks the AOD/doze wake loop: when the card keeps opening and being covered again without ever
+         * staying up (docked/charging with music playing), stop auto-launching for a cooldown so playback
+         * and the dozing screen are left alone. Kept in the companion so it spans activity instances (each
+         * loop cycle is a new instance). See [WakeLoopGuard].
+         */
+        private val wakeLoopGuard = WakeLoopGuard()
+        /** The card must stay resumed this long to count as a real show (a loop cover is gone within ~40 ms). */
+        private const val HEALTHY_RESUMED_MS = 3_000L
         /**
          * The user brought another app to the front over the lock player (the camera via double-press
          * power, a tapped notification, any launched app): the player yielded to it just like Back/Home
@@ -546,6 +573,7 @@ class LockPlayerActivity : ComponentActivity() {
                 yieldedToForegroundApp -> "yielded to a foreground app (until the screen truly sleeps)"
                 sentAway -> "the user sent it away"
                 !isLocked -> "phone is unlocked"
+                wakeLoopGuard.suppressed(System.currentTimeMillis()) -> "wake-loop guard: AOD/doze launch storm — leaving playback and the screen alone"
                 minGap > 0L && System.currentTimeMillis() - lastShowAttemptAt < minGap -> "shown a moment ago"
                 else -> null
             }

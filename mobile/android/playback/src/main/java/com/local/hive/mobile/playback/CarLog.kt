@@ -71,8 +71,15 @@ object CarLog {
     private val KEEP = Regex("GH\\.|CAR\\.|gearhead|HiveCar|com\\.local\\.hive|MediaBrowser|MediaSession|AndroidRuntime")
 
     /** Android Auto is connected to Hive's session: the phone is in the car. */
-    @Volatile var carConnected = false
-    @Volatile private var carControllers = 0
+    @Volatile var carConnected = false; private set
+
+    /** Whether Android Auto is among the given connected-controller package names. */
+    fun anyAndroidAuto(connectedPackages: Collection<String>): Boolean = connectedPackages.any { it == ANDROID_AUTO }
+
+    /** The new car state and whether this is the moment the last Android Auto controller left. */
+    data class CarTransition(val connected: Boolean, val becameDisconnected: Boolean)
+    fun carTransition(wasConnected: Boolean, androidAutoNow: Boolean): CarTransition =
+        CarTransition(androidAutoNow, wasConnected && !androidAutoNow)
 
     /** The phone is in the car: Android Auto connected to Hive, car mode, or car audio. */
     fun inCar(context: Context): Boolean {
@@ -106,13 +113,17 @@ object CarLog {
         return battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0
     }
 
-    /** Android Auto came or went (its controller connected to or left Hive's session). */
-    fun car(context: Context, caller: String, connected: Boolean) {
-        if (caller != ANDROID_AUTO) return
-        // Android Auto connects several controllers; the car is gone when the last of them is.
-        carControllers = (carControllers + if (connected) 1 else -1).coerceAtLeast(0)
-        carConnected = carControllers > 0
-        if (!connected) { disconnectedAt = System.currentTimeMillis(); note(context, caller, "disconnect") }
+    /**
+     * Set from the session's LIVE controller list (self-healing), not a running +1/-1 tally. Android Auto
+     * opens several controllers and reconnects them without always delivering a clean onDisconnected, so a
+     * counter drifts upward and latches "in the car" on forever (seen in a real car-log: 20 connects, 2
+     * disconnects, stuck connected for ~20 h). Reading the current controllers each time cannot drift.
+     * Logs a disconnect only at the moment the last Android Auto controller actually leaves.
+     */
+    fun car(context: Context, androidAutoConnected: Boolean) {
+        val t = carTransition(carConnected, androidAutoConnected)
+        carConnected = t.connected
+        if (t.becameDisconnected) { disconnectedAt = System.currentTimeMillis(); note(context, ANDROID_AUTO, "disconnect") }
     }
 
     /** What Hive's lock-screen player did, and the phone's lock state then, for when it doesn't stay up. */

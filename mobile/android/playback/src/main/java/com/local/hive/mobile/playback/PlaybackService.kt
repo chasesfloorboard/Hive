@@ -767,7 +767,11 @@ class PlaybackService : MediaLibraryService() {
                     .also {
                         CarLog.note(this@PlaybackService, controller.packageName, "connect (controller version ${controller.controllerVersion}, trusted ${controller.isTrusted})")
                         val wasInCar = CarLog.carConnected
-                        CarLog.car(this@PlaybackService, controller.packageName, connected = true)
+                        // Derive car state from the live controller set plus this just-accepted controller
+                        // (it is not yet in connectedControllers), so a missed disconnect can never latch it.
+                        val aaNow = controller.packageName == CarLog.ANDROID_AUTO ||
+                            CarLog.anyAndroidAuto(session.connectedControllers.map { it.packageName })
+                        CarLog.car(this@PlaybackService, aaNow)
                         scope.launch {
                             ensureRestored(player)
                             player.currentMediaItem?.let { item ->
@@ -801,7 +805,11 @@ class PlaybackService : MediaLibraryService() {
                     .build()
 
             override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) =
-                CarLog.car(this@PlaybackService, controller.packageName, connected = false)
+                // Recompute from the controllers that remain, excluding the one leaving: self-heals even if
+                // an earlier Android Auto disconnect was never delivered.
+                CarLog.car(this@PlaybackService, CarLog.anyAndroidAuto(
+                    session.connectedControllers.filter { it !== controller }.map { it.packageName },
+                ))
 
             override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle): ListenableFuture<androidx.media3.session.SessionResult> {
                 // Defence in depth: re-check caller policy on dispatch so untrusted apps cannot invoke mutating commands.
