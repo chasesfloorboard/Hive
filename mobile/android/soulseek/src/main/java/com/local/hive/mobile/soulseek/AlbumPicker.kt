@@ -103,16 +103,23 @@ object AlbumPicker {
     }
 
     private fun formatOf(f: SharedFile): String = when (f.extension) {
-        "flac", "alac", "wav", "aiff", "aif" -> if (f.bitDepth > 16) "lossless-hi" else "lossless"
+        "flac", "wav", "aiff", "aif" -> if (f.bitDepth > 16) "lossless-hi" else "lossless"
+        // ALAC is lossless like FLAC but needs a decoder many Android devices don't ship (a Pixel has none),
+        // so it is kept as a genuine last resort — never chosen over a playable FLAC/MP3/AAC, only when a
+        // track is shared in no other format. FLAC is the equivalent lossless that plays everywhere.
+        "alac" -> "lossless-alac"
         "mp3" -> when { f.bitrate >= 315 && !f.vbr -> "mp3-320"; f.bitrate >= 220 -> "mp3-v0"; f.bitrate >= 190 -> "mp3-256"; f.bitrate == 0 -> "mp3"; else -> "mp3-low" }
         "m4a", "aac" -> if (f.bitrate in 1..200) "aac-low" else "aac"
         else -> "other"
     }
 
     private fun formatScore(format: String, quality: Quality) = when (quality) {
-        Quality.Lossless -> when (format) { "lossless" -> 30; "lossless-hi" -> 27; "mp3-320" -> 22; "mp3-v0" -> 20; "aac" -> 16; "mp3-256" -> 15; "mp3" -> 10; else -> 0 }
+        // "lossless-alac" sits far below every playable format (−40) so a fast, free ALAC folder still loses
+        // to a slow, queued FLAC/MP3 — the ~47-point availability swing (free slot + speed − queue) can't lift
+        // it past one. Coverage (×100) still keeps a sole-ALAC folder a valid pick when nothing else is shared.
+        Quality.Lossless -> when (format) { "lossless" -> 30; "lossless-hi" -> 27; "mp3-320" -> 22; "mp3-v0" -> 20; "aac" -> 16; "mp3-256" -> 15; "mp3" -> 10; "lossless-alac" -> -40; else -> 0 }
         // MP3 chosen: a good MP3 always beats FLAC, however fast its sharer; FLAC only when nobody has the MP3.
-        Quality.Mp3 -> when (format) { "mp3-320" -> 30; "mp3-v0" -> 28; "mp3-256" -> 22; "mp3" -> 12; "aac" -> 8; "lossless" -> -60; "lossless-hi" -> -65; else -> -70 }
+        Quality.Mp3 -> when (format) { "mp3-320" -> 30; "mp3-v0" -> 28; "mp3-256" -> 22; "mp3" -> 12; "aac" -> 8; "lossless" -> -60; "lossless-hi" -> -65; "lossless-alac" -> -68; else -> -70 }
     }
 
     /** Which file is which wanted track: by title (and length when both are known), else, for a folder of exactly the album, in order by length. */

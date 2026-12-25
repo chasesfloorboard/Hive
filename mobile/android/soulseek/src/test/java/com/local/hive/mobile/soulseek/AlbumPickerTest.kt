@@ -28,6 +28,18 @@ class AlbumPickerTest {
         assertEquals("mp3", AlbumPicker.candidates("clipping.", clppng, results, Quality.Mp3).first().user)
     }
 
+    @Test fun alacLosesToEveryPlayableFormatAndIsOnlyAlastResort() {
+        // ALAC is lossless but many Android devices (a Pixel included) have no decoder for it. A fast,
+        // free ALAC folder must still lose to a slow, queued FLAC or MP3 — whatever actually plays wins.
+        val fastAlac = SearchResult("alac", 1, folder("share\\clipping. - CLPPNG [ALAC]", "alac", 900, 16), freeSlot = true, speed = 9_000_000, queue = 0)
+        val slowFlac = SearchResult("flac", 1, folder("music\\clipping. - CLPPNG", "flac", 900, 16), freeSlot = false, speed = 20_000, queue = 50)
+        val slowMp3 = SearchResult("mp3", 1, folder("mp3\\clipping. - CLPPNG", "mp3", 320), freeSlot = false, speed = 20_000, queue = 50)
+        assertEquals("flac", AlbumPicker.candidates("clipping.", clppng, listOf(fastAlac, slowFlac)).first().user)
+        assertEquals("mp3", AlbumPicker.candidates("clipping.", clppng, listOf(fastAlac, slowMp3)).first().user)
+        // But when ALAC is the only copy shared, it is still downloadable rather than nothing.
+        assertEquals("alac", AlbumPicker.candidates("clipping.", clppng, listOf(fastAlac)).first().user)
+    }
+
     @Test fun withMp3ChosenAnMp3WinsOverAFasterFlacAndFlacIsOnlyALastResort() {
         val fastFlac = SearchResult("fastflac", 1, folder("share\\clipping. - CLPPNG (2014)", "flac", 900, 16), freeSlot = true, speed = 9_000_000, queue = 0)
         val slowMp3 = SearchResult("slowmp3", 1, folder("mp3\\clipping. - CLPPNG", "mp3", 320), freeSlot = false, speed = 20_000, queue = 50)
