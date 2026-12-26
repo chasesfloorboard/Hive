@@ -7,10 +7,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaConstants
 import com.local.hive.mobile.data.LibraryDao
 import com.local.hive.mobile.data.Track
+import com.local.hive.mobile.data.TrackMatcher
 import com.local.hive.mobile.data.WantedSong
 import com.local.hive.mobile.data.YouTubeMusicPort
 import com.local.hive.mobile.data.ytmUriFor
+import com.local.hive.mobile.discovery.CatalogIdentify
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 /**
@@ -22,7 +25,12 @@ import kotlin.random.Random
  * added and Auto DJ mixes grown from the most-played artists. A song is
  * listed as "<list>|<track id>" so choosing it plays the whole list from there.
  */
-class LibraryBrowser(private val context: Context, private val dao: LibraryDao, private val youTubeMusic: YouTubeMusicPort) {
+class LibraryBrowser(
+    private val context: Context,
+    private val dao: LibraryDao,
+    private val youTubeMusic: YouTubeMusicPort,
+    private val catalog: CatalogIdentify = CatalogIdentify(),
+) {
     fun root(): MediaItem = folder(ROOT, "Hive")
 
     /** The root's defaults: folders as grids of covers, songs as lists. */
@@ -168,9 +176,22 @@ class LibraryBrowser(private val context: Context, private val dao: LibraryDao, 
      * (YouTube Music off, or the words name nothing specific). Used by both voice entry points — the
      * media session ("Hey Google, play …" / Android Auto) and the app launched by a search intent.
      */
-    fun streamFallback(query: String, extras: Bundle?): MediaItem? {
+    suspend fun streamFallback(query: String, extras: Bundle?): MediaItem? {
         if (!youTubeMusic.enabled.value) return null
-        return VoiceSearch.streamFallback(query, hintFrom(extras))?.let { ytmItem(it) }
+        val raw = VoiceSearch.streamFallback(query, hintFrom(extras)) ?: return null
+        return ytmItem(canonicalise(raw))
+    }
+
+    /**
+     * Identify the spoken request against Apple's catalogue first (see [CatalogIdentify]), so the RIGHT
+     * recording streams on its real album — not a live take, cover, lyric video or sped-up edit that a loose
+     * YouTube Music search on the raw words might return. Offline, no confident match, or too slow → the raw
+     * spoken words are kept unchanged, so a request that used to resolve never stops resolving.
+     */
+    private suspend fun canonicalise(raw: WantedSong): WantedSong {
+        val hit = withTimeoutOrNull(2500) { runCatching { catalog.identify(raw.title, raw.artist) }.getOrNull() } ?: return raw
+        val key = "ytmq:" + TrackMatcher.normalize(listOf(hit.artist, hit.title).filter { it.isNotBlank() }.joinToString(" "))
+        return raw.copy(key = key, title = hit.title, artist = hit.artist, album = hit.album.ifBlank { raw.album })
     }
 
     /** Flags the head of a voice/search queue so [QueueRefill] keeps it growing (radio continuation). */
