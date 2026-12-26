@@ -8,34 +8,110 @@ class CallThroughPolicyTest {
         assertEquals(true, CallThroughPolicy.handleAudioFocus(callOn = false))
     }
 
-    @Test fun hiveHoldsTheMusicThroughACall() {
-        // During a call Hive must stop ceding to focus, so ExoPlayer's own handling is turned off.
+    @Test fun hiveTakesOverPlaybackThroughACall() {
+        // During a call Hive controls play/pause itself, so ExoPlayer's own focus handling is turned off.
         assertEquals(false, CallThroughPolicy.handleAudioFocus(callOn = true))
     }
 
     @Test fun entersOnTheWayIntoACall() {
         assertEquals(
             CallThroughPolicy.Transition.Enter,
-            CallThroughPolicy.transition(callOn = true, holdingThroughCall = false),
+            CallThroughPolicy.transition(callOn = true, managingThroughCall = false),
         )
     }
 
     @Test fun exitsOnTheWayOutOfACall() {
         assertEquals(
             CallThroughPolicy.Transition.Exit,
-            CallThroughPolicy.transition(callOn = false, holdingThroughCall = true),
+            CallThroughPolicy.transition(callOn = false, managingThroughCall = true),
         )
     }
 
     @Test fun noEdgeWhenAlreadyInTheRightState() {
-        // Already holding through a still-ongoing call, and the plain no-call resting state.
+        // Already managing a still-ongoing call, and the plain no-call resting state.
         assertEquals(
             CallThroughPolicy.Transition.None,
-            CallThroughPolicy.transition(callOn = true, holdingThroughCall = true),
+            CallThroughPolicy.transition(callOn = true, managingThroughCall = true),
         )
         assertEquals(
             CallThroughPolicy.Transition.None,
-            CallThroughPolicy.transition(callOn = false, holdingThroughCall = false),
+            CallThroughPolicy.transition(callOn = false, managingThroughCall = false),
         )
+    }
+
+    // --- resume-after-the-call ---
+
+    @Test fun resumesAfterACallOnlyWhenWantedAndPaused() {
+        assertEquals(true, CallThroughPolicy.shouldResumeOnExit(userWantsPlay = true, currentlyPlaying = false))
+    }
+
+    @Test fun doesNotResumeIfTheUserDidNotWantPlay() {
+        assertEquals(false, CallThroughPolicy.shouldResumeOnExit(userWantsPlay = false, currentlyPlaying = false))
+    }
+
+    @Test fun doesNotReAssertPlayIfAlreadyPlayingThroughTheCall() {
+        assertEquals(false, CallThroughPolicy.shouldResumeOnExit(userWantsPlay = true, currentlyPlaying = true))
+    }
+
+    // --- intent tracking: Hive's own pause/resume must not read as the user's choice ---
+
+    @Test fun hivesOwnCallPauseDoesNotClearTheUsersPlayIntent() {
+        // User was playing; Hive pauses for the call (pendingSelf = false). That change comes back as a
+        // USER_REQUEST, but it's consumed and the standing intent stays "play", so the music resumes later.
+        val update = CallThroughPolicy.applyPlayWhenReadyChange(
+            userWantsPlay = true,
+            pendingSelf = false,
+            isUserOrRemote = true,
+            playWhenReady = false,
+        )
+        assertEquals(true, update.userWantsPlay)
+        assertEquals(true, update.consumedPendingSelf)
+    }
+
+    @Test fun aGenuineUserPauseDuringACallClearsThePlayIntent() {
+        // No self-change pending: the user really did pause, so don't resume after the call.
+        val update = CallThroughPolicy.applyPlayWhenReadyChange(
+            userWantsPlay = true,
+            pendingSelf = null,
+            isUserOrRemote = true,
+            playWhenReady = false,
+        )
+        assertEquals(false, update.userWantsPlay)
+        assertEquals(false, update.consumedPendingSelf)
+    }
+
+    @Test fun aGenuineUserPlayDuringACallSetsThePlayIntent() {
+        val update = CallThroughPolicy.applyPlayWhenReadyChange(
+            userWantsPlay = false,
+            pendingSelf = null,
+            isUserOrRemote = true,
+            playWhenReady = true,
+        )
+        assertEquals(true, update.userWantsPlay)
+        assertEquals(false, update.consumedPendingSelf)
+    }
+
+    @Test fun aFocusLossPauseLeavesThePlayIntentAlone() {
+        // Not a user/remote change (e.g. AUDIO_FOCUS_LOSS): intent is preserved so a later resume is honest.
+        val update = CallThroughPolicy.applyPlayWhenReadyChange(
+            userWantsPlay = true,
+            pendingSelf = null,
+            isUserOrRemote = false,
+            playWhenReady = false,
+        )
+        assertEquals(true, update.userWantsPlay)
+        assertEquals(false, update.consumedPendingSelf)
+    }
+
+    @Test fun aChangeThatDoesNotMatchThePendingSelfValueIsTreatedNormally() {
+        // Hive is waiting to see a pause (pendingSelf = false) but a play arrives: that's the user, take it.
+        val update = CallThroughPolicy.applyPlayWhenReadyChange(
+            userWantsPlay = false,
+            pendingSelf = false,
+            isUserOrRemote = true,
+            playWhenReady = true,
+        )
+        assertEquals(true, update.userWantsPlay)
+        assertEquals(false, update.consumedPendingSelf)
     }
 }
