@@ -214,14 +214,20 @@ class WearPublisher(context: Context) {
         /** How many upcoming songs to send — enough for a glance on the wrist, not the whole queue. */
         private const val UP_NEXT_MAX = 15
 
-        /** Cover art is scaled to this many px on its long edge before going over the Data Layer. The watch
-         *  panel is 480 px, but a 480 px cover (up to ~88 KB) took a second or more over Bluetooth; 360 px at
-         *  ~32 KB arrives about three times sooner and still looks sharp under the watch's fisheye. */
-        private const val ART_MAX = 360
+        /** Cover art is scaled to this many px on its long edge before going over the Data Layer. This is the
+         *  cover the watch actually shows (the fast push message AND the STATE_PATH DataItem carry it); the
+         *  prefetch-ahead [FULL_MAX] covers only swap in when they happen to arrive and match, so THIS size is
+         *  the one that has to look right. The panel is 480 px and its fisheye magnifies the centre ~1.33x
+         *  ([CoverBulge.SWELL]), so the centre needs ~640 px of source to stay crisp — a 360 px cover is
+         *  upscaled ~1.8x there and reads as a blur. 640 px matches the warp's need (and the source art, which
+         *  tops out around there); the trade is a cover that takes about a second longer over Bluetooth, which
+         *  is well worth a cover that's actually sharp. */
+        private const val ART_MAX = 640
 
-        /** Byte ceiling for one encoded cover: small enough to cross Bluetooth quickly (each cover now goes in
-         *  its own message, see [publishFrom]), well under the ~95 KB message limit. */
-        private const val ART_BYTE_BUDGET = 32_000
+        /** Byte ceiling for one encoded cover: as large as still crosses Bluetooth in about a second and stays
+         *  under the ~95 KB per-message limit (each cover goes in its own message alongside the small state,
+         *  see [publishFrom]), with headroom for the state. At 640 px the quality ladder lands well inside this. */
+        private const val ART_BYTE_BUDGET = 78_000
 
         /** JPEG qualities tried, best first, when fitting a cover into [ART_BYTE_BUDGET]. */
         private val ART_QUALITY_LADDER = intArrayOf(92, 85, 78, 70, 62, 55)
