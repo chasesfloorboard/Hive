@@ -685,7 +685,10 @@ fun AutoTagSheet(vm: MainViewModel, tracks: List<Track>, onDismiss: () -> Unit, 
                 HiveButton(if (busy) "Saving…" else "Apply", primary = true, enabled = matches.isNotEmpty() && !busy) {
                     busy = true
                     scope.launch {
-                        val cover = if (withCover && r.coverUrl.isNotBlank()) vm.download(r.coverUrl)?.let { coverJpeg(it) } else null
+                        // Embed the cover at the resolution the editor keeps (not the smaller row-thumbnail
+                        // size the look-up returns), so an auto-tagged song carries a crisp cover.
+                        val coverUrl = com.local.hive.mobile.discovery.appleArtworkUrl(r.coverUrl, com.local.hive.mobile.discovery.AUTO_TAG_COVER_PX)
+                        val cover = if (withCover && r.coverUrl.isNotBlank()) vm.download(coverUrl)?.let { coverJpeg(it) } else null
                         val year = r.year.take(4).ifBlank { null }
                         // Apple's catalogue gives the album's genre; keep each song's own when it has none.
                         val genre = r.genre.ifBlank { null }
