@@ -19,9 +19,11 @@ object NowArtworkResolver {
         trackAlbum: String?,
         trackAlbumId: Long?,
         hiddenAlbumCovers: Set<Long> = emptySet(),
+        trackFolder: String? = null,
+        trackAlbumArtist: String? = null,
     ): String? {
         if (trackId != null && trackAlbumId != null) {
-            if (AlbumArtFetcher.isLooseCollection(trackAlbum)) {
+            if (LooseAlbum.isLoose(trackAlbum, trackFolder, trackAlbumArtist)) {
                 return "content://media/external/audio/media/$trackId/albumart"
             }
             if (trackAlbumId in hiddenAlbumCovers) return null
@@ -40,5 +42,7 @@ object NowArtworkResolver {
         trackAlbum = track?.album,
         trackAlbumId = track?.albumId,
         hiddenAlbumCovers = hiddenAlbumCovers,
+        trackFolder = track?.folder,
+        trackAlbumArtist = track?.albumArtist,
     )
 }

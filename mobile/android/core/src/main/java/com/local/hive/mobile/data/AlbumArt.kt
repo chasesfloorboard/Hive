@@ -43,7 +43,7 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
         if (albumId in hidden) throw IllegalStateException("Album cover $albumId is cleared")
         val songs = albumSongs(context, albumId)
         val song = songs.firstOrNull()
-        if (isLooseCollection(song?.album)) {
+        if (LooseAlbum.isUnlabeled(song?.album)) {
             throw IllegalStateException("Songs in loose collections have no album cover")
         }
         val kept = File(File(context.cacheDir, "embedded-art-v2").apply { mkdirs() }, "$albumId.img")
@@ -114,7 +114,7 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
         return maxOf(px(options.size.width), px(options.size.height)) <= THUMBNAIL_PX
     }
 
-    internal data class Song(val uri: android.net.Uri, val album: String, val artist: String, val modifiedMs: Long = 0L)
+    internal data class Song(val uri: android.net.Uri, val album: String, val artist: String, val albumArtist: String = "", val folder: String = "", val modifiedMs: Long = 0L)
 
     /** The album's cover from Apple Music, kept on the phone; a miss is remembered for a week. */
     private suspend fun upgraded(song: Song): ByteArray? {
@@ -204,9 +204,6 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
             }
         }
 
-        internal fun isLooseCollection(album: String?): Boolean =
-            album.equals("beautiful sounds pc", ignoreCase = true) || album.isNullOrBlank() || album.equals("<unknown>", ignoreCase = true)
-
         /**
          * Picks the album-wide cover from a list of track covers: when tracks share a majority cover
          * (e.g. a Bandcamp album where 6 of 9 songs share the album art and 3 carry track-specific
@@ -233,7 +230,7 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
             val out = mutableListOf<Song>()
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ARTIST, "album_artist", MediaStore.Audio.Media.DATE_MODIFIED),
+                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ARTIST, "album_artist", MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.RELATIVE_PATH),
                 android.os.Bundle().apply {
                     putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Audio.Media.ALBUM_ID} = ?")
                     putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(albumId.toString()))
@@ -247,6 +244,8 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
                         ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, c.getLong(0)),
                         c.getString(1).orEmpty(),
                         c.getString(3)?.ifBlank { null } ?: c.getString(2).orEmpty(),
+                        albumArtist = c.getString(3).orEmpty(),
+                        folder = c.getString(5).orEmpty(),
                         modifiedMs = c.getLong(4) * 1000L,
                     )
                 }
@@ -295,7 +294,7 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
             if (smallKept.length() > 0) return smallKept
             val songs = albumSongs(context, albumId)
             val first = songs.firstOrNull() ?: return null
-            if (isLooseCollection(first.album)) return null
+            if (LooseAlbum.isUnlabeled(first.album)) return null
             val embedded = extractAlbumCover(context, songs) ?: return null
             val side = longestSide(embedded)
             if (side <= 0) return null

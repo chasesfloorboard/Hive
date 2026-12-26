@@ -461,7 +461,7 @@ fun StreamTrack.toMediaItem(uri: String): MediaItem = MediaItem.Builder()
 /** A library song as a player item. Its cover is always its own local album art (never a service cover),
  *  so an owned song shows one consistent picture on the player, the bar, and after a restart. */
 fun Track.toMediaItem(trim: SongTrim.Trim? = TrimRegistry.trimFor(id)): MediaItem {
-    val isLoose = album.isBlank() || album.equals("beautiful sounds pc", ignoreCase = true) || album.equals("<unknown>", ignoreCase = true)
+    val isLoose = com.local.hive.mobile.data.LooseAlbum.isLoose(album, folder, albumArtist)
     return MediaItem.Builder()
         .setMediaId(id.toString())
         .setUri(uri)
@@ -483,8 +483,9 @@ fun Track.toMediaItem(trim: SongTrim.Trim? = TrimRegistry.trimFor(id)): MediaIte
                 .setAlbumArtist(albumArtist.ifBlank { null })
                 .setTrackNumber(trackNumber.takeIf { it > 0 })
                 .setGenre(genre.ifBlank { null })
-                // Album-less songs (untagged YouTube rips, "<unknown>", or loose collections like "beautiful sounds pc")
-                // must NOT use the shared album-art URI: MediaStore groups them into one folder-"album", so that path
+                // Album-less songs (untagged YouTube rips, "<unknown>", or a folder of loose songs whose "album"
+                // is just the folder name) must NOT use the shared album-art URI: MediaStore groups them into one
+                // folder-"album", so that path
                 // shows one neighbour's cover on every one of them. Use the per-song URI (its OWN embedded picture
                 // only, or none) — the same cover the song rows already show. Real albums keep the album cover.
                 .setArtworkUri(if (isLoose) songArtUri else artworkUri)
