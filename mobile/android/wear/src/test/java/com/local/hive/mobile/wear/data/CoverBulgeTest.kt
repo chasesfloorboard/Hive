@@ -45,6 +45,20 @@ class CoverBulgeTest {
         assertEquals(128, (mid shr 16) and 0xFF)
     }
 
+    @Test
+    fun theCircleRimFadesSmoothlyAcrossItsEdgeInsteadOfStepping() {
+        val n = 480
+        // Well inside the disc: fully covered; well outside: nothing (black).
+        assertEquals(1f, CoverBulge.rimCoverage(0.5f, n), 0f)
+        assertEquals(0f, CoverBulge.rimCoverage(1.1f, n), 0f)
+        // Right on the rim (r = 1): about half covered — the smooth midpoint, not a hard 0 or 1.
+        assertEquals(0.5f, CoverBulge.rimCoverage(1.0f, n), 0.01f)
+        // Half a pixel inside vs outside differ smoothly and monotonically (a sub-pixel fade, not a step).
+        val justIn = CoverBulge.rimCoverage(1f - 1f / n, n)
+        val justOut = CoverBulge.rimCoverage(1f + 1f / n, n)
+        assertTrue(justIn in 0.5f..1f && justOut in 0f..0.5f && justIn > justOut)
+    }
+
     private fun squareCheck(u: Double, v: Double, x: Double, y: Double) {
         val (sx, sy) = CoverBulge.squareFromDisc(u, v)
         near(sx, x); near(sy, y)
