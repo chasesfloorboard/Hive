@@ -57,14 +57,19 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
             hq.delete()
             File(File(context.cacheDir, "hq-art"), "$albumId.differs").delete()
         }
-        // Hive's own extracted copy of the album's embedded cover, kept once per album.
-        if (kept.length() > 0) return@withContext result(kept.readBytes())
+        // Hive's own extracted copy of the album's embedded cover, kept once per album. A copy kept under
+        // an older, lower threshold can now be below SMALL — drop it and re-evaluate so it, too, upgrades.
+        if (kept.length() > 0) {
+            val keptBytes = kept.readBytes()
+            if (coverIsSharpEnough(longestSide(keptBytes))) return@withContext result(keptBytes)
+            kept.delete()
+        }
         // The cover is read from the album's own embedded pictures — never a stray image sitting in
         // the song's folder. On Bandcamp-style albums where some tracks have individual single art,
         // pick the majority album-wide cover so every song wears the album cover.
         val embedded = extractAlbumCover(context, songs)
         val side = embedded?.let { longestSide(it) } ?: 0
-        if (embedded != null && side >= SMALL) {
+        if (embedded != null && coverIsSharpEnough(side)) {
             runCatching { writeAtomically(kept, embedded); smallKept.delete() }
         } else if (embedded != null && side > 0) {
             runCatching { writeAtomically(smallKept, embedded) }
@@ -76,7 +81,7 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
             hq.length() > 0 -> result(hq.readBytes())
             else -> throw IllegalStateException("No thumbnail for album $albumId")
         }
-        if (side >= SMALL) return@withContext result(embedded!!)
+        if (coverIsSharpEnough(side)) return@withContext result(embedded!!)
         // Coverless or low-res: the cover is looked up on Apple Music (same album, same artist) and kept.
         // This is the only non-embedded source, and it's matched to the record, not to the folder.
         if (song != null) upgraded(song)?.let { online ->
@@ -159,8 +164,18 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
     }
 
     companion object {
-        /** Pictures smaller than this (longest side) are looked up in better quality. */
-        private const val SMALL = 600
+        /**
+         * A cover shorter than this on its longest side is looked up online in better quality. Raised from
+         * 600 to 1000: the 600–999 px covers that fill most ripped/downloaded libraries are soft on a
+         * full-screen now-playing or the watch's magnified cover, yet sat just above the old bar and were
+         * never upgraded. The lookup swaps in a crisp SAME-release cover (a different edition is rejected by
+         * [EmbeddedPictures.looksAlike], so a song keeps its own release's art); offline or no-match keeps
+         * the embedded cover unchanged.
+         */
+        private const val SMALL = 1000
+
+        /** Whether an embedded cover of [longestSide] px is sharp enough to keep as-is (at/above [SMALL]). */
+        internal fun coverIsSharpEnough(longestSide: Int): Boolean = longestSide >= SMALL
         /** Requests up to this size (a 44 dp row is ~130 px) take the thumbnail path. */
         private const val THUMBNAIL_PX = 256
         private val http by lazy { com.local.hive.mobile.data.defaultHttp() }
