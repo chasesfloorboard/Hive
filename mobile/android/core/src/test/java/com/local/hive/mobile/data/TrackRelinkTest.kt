@@ -54,4 +54,23 @@ class TrackRelinkTest {
         val back = TrackRelink.find(listOf(lost.asTrack()), listOf(d(t(6, "Away"), 96_000)))
         assertEquals(5_000L, TrackRelink.keepAdded(emptyMap(), mapOf(5L to lost), back, listOf(d(t(6, "Away"), 96_000))).single().dateAdded)
     }
+
+    @Test fun playingBeforeTheAddDatePullsItBack() {
+        fun d(x: Track, at: Long) = x.copy(dateAdded = at)
+        val scanned = listOf(
+            d(t(1, "Restamped"), 100_000), // dated today, but we played it long ago
+            d(t(2, "Genuine"), 100_000),   // dated today, played after -> stays
+            d(t(3, "Unplayed"), 100_000),  // no play history -> untouched
+        )
+        val earliestPlay = mapOf(1L to 40_000L, 2L to 120_000L)
+        val out = TrackRelink.clampToEarliestPlay(scanned, earliestPlay).associate { it.id to it.dateAdded }
+        assertEquals(mapOf(1L to 40_000L, 2L to 100_000L, 3L to 100_000L), out)
+    }
+
+    @Test fun clampIgnoresMissingOrZeroPlays() {
+        fun d(x: Track, at: Long) = x.copy(dateAdded = at)
+        val scanned = listOf(d(t(1, "A"), 50_000))
+        assertEquals(50_000L, TrackRelink.clampToEarliestPlay(scanned, emptyMap()).single().dateAdded)
+        assertEquals(50_000L, TrackRelink.clampToEarliestPlay(scanned, mapOf(1L to 0L)).single().dateAdded)
+    }
 }

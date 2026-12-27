@@ -320,6 +320,7 @@ data class GenreAlbum(val genre: String, val albumId: Long, val plays: Int, val 
 data class PlayStats(val plays: Int, val lastPlayed: Long?)
 
 data class TrackPlays(val trackId: Long, val plays: Int)
+data class TrackFirstPlay(val trackId: Long, val firstPlayed: Long)
 
 /** A play with the song it was, for Yearly Wrap. */
 data class PlayRow(val trackId: Long, val playedAt: Long, val listenedMs: Long, val title: String, val artist: String, val album: String, val albumArtist: String, val albumId: Long, val genre: String)
@@ -423,7 +424,8 @@ interface LibraryDao {
         upsertLostTracks(existing.values.filter { it.id !in scanned && it.id !in r.moved && it.id !in r.aside }.map { LostTrack.of(it) })
         forgetLostWithoutThings()
         if (tracks.isEmpty()) { deleteAllTracks(); return existing.size }
-        val tracks = TrackRelink.keepAdded(existing, lostById, r, tracks)
+        val earliestPlay = earliestPlays().associate { it.trackId to it.firstPlayed }
+        val tracks = TrackRelink.clampToEarliestPlay(TrackRelink.keepAdded(existing, lostById, r, tracks), earliestPlay)
         // SQLite caps bound parameters, so writes and deletes go in chunks.
         val changed = tracks.filter { existing[it.id] != it }
         changed.chunked(500).forEach { upsertTracks(it) }
@@ -831,6 +833,10 @@ interface LibraryDao {
 
     @Query("SELECT MIN(playedAt) FROM plays")
     suspend fun firstPlay(): Long?
+
+    /** Each song's first recorded play, a hard upper bound on when it was added. */
+    @Query("SELECT trackId, MIN(playedAt) AS firstPlayed FROM plays WHERE playedAt > 0 GROUP BY trackId")
+    suspend fun earliestPlays(): List<TrackFirstPlay>
 
     /** Every song's play count, for Auto DJ. */
     @Query("SELECT t.id AS trackId, " + PLAYS_OF_T + " AS plays FROM tracks t WHERE t.id IN (SELECT trackId FROM plays UNION SELECT trackId FROM pc_match WHERE pcPlays > 0)")

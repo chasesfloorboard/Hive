@@ -60,4 +60,18 @@ object TrackRelink {
             if (was != null && was > 0 && was < t.dateAdded) t.copy(dateAdded = was) else t
         }
     }
+
+    /**
+     * A song can't be played before it was added, so the earliest play we have
+     * recorded is a hard upper bound on its add date. This pulls back a date a
+     * rewrite already pushed forward even when [keepAdded] had no earlier record
+     * to fall back on (the stored date was itself already wrong, or the song was
+     * just found under a new number) -- and, running every scan, it repairs the
+     * library in place. [earliestPlay] maps a song's number to its first play.
+     */
+    fun clampToEarliestPlay(scanned: List<Track>, earliestPlay: Map<Long, Long>): List<Track> =
+        scanned.map { t ->
+            val first = earliestPlay[t.id] ?: 0L
+            if (first in 1 until t.dateAdded) t.copy(dateAdded = first) else t
+        }
 }
