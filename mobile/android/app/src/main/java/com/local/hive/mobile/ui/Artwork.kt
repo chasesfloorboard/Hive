@@ -88,7 +88,9 @@ fun Artwork(
                 if (retry > 0) memoryCacheKeyExtra("retry", retry.toString())
             }
             // Only a cover that wasn't standing in fades up; a carousel frame fades over the last one.
-            .crossfade(when { own != null -> 0; standIn != null -> 600; else -> 0 }).build()
+            // Kept short (one 120 ms frame-ish fade) so art settles at once instead of drifting in — a
+            // warmed cover is a memory hit and skips the fade entirely (see onSuccess).
+            .crossfade(when { own != null -> 0; standIn != null -> 160; else -> 120 }).build()
     }
     // AsyncImage, not SubcomposeAsyncImage: a subcomposition per row made every
     // list row costly to compose while scrolling.
@@ -96,7 +98,7 @@ fun Artwork(
     // The panel goes once the picture has faded up over it: left under a cover, it showed as a dark
     // rim around the cover's rounded corners, where both are only partly drawn.
     var covered by remember(model, generation, retry) { mutableStateOf(false) }
-    if (shown) androidx.compose.runtime.LaunchedEffect(model, retry) { kotlinx.coroutines.delay(700); covered = true }
+    if (shown) androidx.compose.runtime.LaunchedEffect(model, retry) { kotlinx.coroutines.delay(220); covered = true }
     Box(shadowed.clip(shape), contentAlignment = Alignment.Center) {
         // Kept a pixel inside the cover's edge, so its rim never shows at the rounded corners.
         if (!covered) Box(Modifier.fillMaxSize().padding(1.dp).clip(shape).background(mix(c.panelStrong.copy(alpha = 1f), c.bg, 0.6f)))

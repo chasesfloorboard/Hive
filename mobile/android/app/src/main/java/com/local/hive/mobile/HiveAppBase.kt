@@ -109,7 +109,8 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
             add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { com.local.hive.mobile.data.defaultHttp() }))
         }
         // Room for many full-size covers, so ones already seen come back sharp instead of reloading.
-        .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.35).build() }
+        // Generous, so a fast scroll back up stays an instant in-memory hit rather than a re-decode.
+        .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.45).build() }
         .build()
 
     /** Hive's background work. An error in one task is written to the crash log; Hive carries on. */

@@ -350,6 +350,22 @@ private fun AlbumsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
     val order = remember(sections) { sections.flatMap { (_, l) -> l.map { it.albumId } } }
     PickableList(albums = order)
     RestoreScroll(list, "albums", albums.size)
+    // Warm each row's covers just before it scrolls into view, so they are ready instead of popping in.
+    // The list below adds items in this exact order (header, then per section an optional year heading and
+    // the album rows), so these indices line up with the grid's own item indices.
+    val coverModels = remember(sections) {
+        buildList<List<Any>> {
+            add(emptyList())
+            sections.forEach { (heading, l) ->
+                if (heading.isNotBlank()) add(emptyList())
+                l.chunked(2).forEach { row -> add(row.map { Uri.parse("content://media/external/audio/albumart/${it.albumId}") as Any }) }
+            }
+        }
+    }
+    val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 46.dp) / 2).toPx()
+    }.toInt()
+    PrefetchCovers(list, cellPx) { i -> coverModels.getOrElse(i) { emptyList() } }
     LazyColumn(Modifier.fillMaxSize().albumDragSelect(list, rows, order).hiveScrollbar(list), state = list, contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
         item { ListHeader(AlbumSort.entries, sort, { it.label }, { sort = it }, countOf(albums.size, "album")) }
         if (albums.isEmpty()) item {
