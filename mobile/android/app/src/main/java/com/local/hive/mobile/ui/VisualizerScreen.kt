@@ -1,8 +1,10 @@
 package com.local.hive.mobile.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -235,6 +237,9 @@ fun VisualizerTab(
 @Composable
 fun VisualizerScreen(vm: MainViewModel, onBack: () -> Unit) {
     AllowLandscape(true)
+    // Truly full-screen: the status and nav bars hide (swipe from the edge to bring them back) for as
+    // long as the Visualizer is open, and return the moment it closes.
+    ImmersiveSystemBars(true)
     val installed by vm.plugins.installed.collectAsStateWithLifecycle()
     val plugin = installed.firstOrNull { it.plugin.id == PluginGallery.MONSTERCAT_ID }
     var editingSettings by remember { mutableStateOf(false) }
@@ -332,30 +337,42 @@ private fun VisualizerStage(
     }
 
     val barColor = if (useAccent) c.accent else c.text
+    // In full screen, a tap on the stage toggles Hive's own chrome (back + settings). The system bars
+    // are separate (swipe from the edge; see ImmersiveSystemBars). The tab-embedded Visualizer keeps its
+    // header always shown.
+    var chromeVisible by remember { mutableStateOf(true) }
 
     BoxWithConstraints(modifier) {
         val stageMaxH = maxHeight
         val landscape = maxWidth > stageMaxH
-        Column(Modifier.fillMaxSize()) {
-            // Compact action header
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (landscape) 2.dp else 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onBack != null) {
-                    BarIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
-                    Text("Visualizer", style = HiveText.rowStrong, color = c.text, modifier = Modifier.weight(1f).padding(start = 6.dp))
-                } else {
-                    Text(
-                        "Monstercat Visualizer",
-                        style = HiveText.small,
-                        color = c.textDim,
-                        modifier = Modifier.weight(1f).padding(start = 10.dp),
-                    )
-                }
-                BarIcon(Icons.Rounded.Tune, "Visualizer settings", onOpenSettings, tint = c.textDim)
-                if (onToggleFullscreen != null) {
-                    BarIcon(Icons.Rounded.Fullscreen, "Full screen", onToggleFullscreen, tint = c.textDim)
+        val stageModifier = if (fullscreen) {
+            Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { chromeVisible = !chromeVisible }
+        } else Modifier.fillMaxSize()
+        Column(stageModifier) {
+            // Compact action header — hidden on a tap in full screen, always shown when embedded in a tab.
+            AnimatedVisibility(visible = !fullscreen || chromeVisible) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (landscape) 2.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onBack != null) {
+                        BarIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+                        Text("Visualizer", style = HiveText.rowStrong, color = c.text, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                    } else {
+                        Text(
+                            "Monstercat Visualizer",
+                            style = HiveText.small,
+                            color = c.textDim,
+                            modifier = Modifier.weight(1f).padding(start = 10.dp),
+                        )
+                    }
+                    BarIcon(Icons.Rounded.Tune, "Visualizer settings", onOpenSettings, tint = c.textDim)
+                    if (onToggleFullscreen != null) {
+                        BarIcon(Icons.Rounded.Fullscreen, "Full screen", onToggleFullscreen, tint = c.textDim)
+                    }
                 }
             }
 
