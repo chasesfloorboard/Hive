@@ -131,10 +131,21 @@ class CallThroughController(
         .setUsage(C.USAGE_VOICE_COMMUNICATION)
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build(),
+    /**
+     * Sets the final music gain in [0, 1]. While a call has the music on the voice stream, Hive drives
+     * this from the system Media slider so the music keeps its own level (the Media slider is the Hive
+     * volume); off the call it is handed back to 1 (pass-through) so the media stream scales the music
+     * as usual. Default no-op so the no-call path and tests are unaffected.
+     */
+    private val musicGain: (Float) -> Unit = {},
+    /** The current system Media-stream level as a [0, 1] gain, mirrored into [musicGain] during a call. */
+    private val streamMusicLevel: () -> Float = { 1f },
 ) {
     private companion object {
         /** How often the mode is polled as a backstop (and the only signal below API 31). */
         const val POLL_MS = 1000L
+        /** How often the Media-slider level is sampled while a call is on, so a drag tracks promptly. */
+        const val VOLUME_POLL_MS = 150L
     }
 
     /** The user's own standing intent to play, tracked apart from focus/noisy/call pauses. */
@@ -168,6 +179,15 @@ class CallThroughController(
         }
     }
 
+    /** While a call has the music on the voice stream, keep the music gain tracking the Media slider. */
+    private val volumePoll = object : Runnable {
+        override fun run() {
+            if (!managingThroughCall) return
+            musicGain(streamMusicLevel())
+            handler.postDelayed(this, VOLUME_POLL_MS)
+        }
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -187,11 +207,13 @@ class CallThroughController(
         player.removeListener(playerListener)
         modeListener?.let { runCatching { audioManager.removeOnModeChangedListener(it) } }
         handler.removeCallbacks(poll)
+        handler.removeCallbacks(volumePoll)
         // Leave focus handling as ExoPlayer's own, so a restart is in the ordinary state. Don't resume
         // here — the service is going away.
         if (managingThroughCall) {
             managingThroughCall = false
             runCatching { player.setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true) }
+            musicGain(1f)
         }
     }
 
@@ -212,11 +234,19 @@ class CallThroughController(
                 // a call). A manual play now plays the music over the call.
                 selfSetPlayWhenReady(false)
                 player.setAudioAttributes(callAttributes, /* handleAudioFocus = */ false)
+                // Bind the Media slider to the music now it's on the voice stream, and keep tracking it.
+                musicGain(streamMusicLevel())
+                handler.removeCallbacks(volumePoll)
+                handler.postDelayed(volumePoll, VOLUME_POLL_MS)
                 log("call started: paused for the caller; press play to bring the music over the call (wantsPlay=$userWantsPlay)")
             }
             CallThroughPolicy.Transition.Exit -> {
                 managingThroughCall = false
                 player.setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true)
+                // Call over: stop tracking the Media slider and hand the gain back to full, so the music
+                // is back on the media stream, controlled by the Media slider as normal.
+                handler.removeCallbacks(volumePoll)
+                musicGain(1f)
                 val resume = CallThroughPolicy.shouldResumeOnExit(userWantsPlay, player.playWhenReady)
                 if (resume) selfSetPlayWhenReady(true)
                 log("call ended: ordinary playback restored (resumed=$resume)")

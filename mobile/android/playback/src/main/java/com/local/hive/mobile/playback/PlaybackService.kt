@@ -172,8 +172,10 @@ class PlaybackService : MediaLibraryService() {
         // sink gets its own cap instance; the equaliser then configures at the capped rate.
         fun renderers(processor: EqualiserProcessor) = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                // BalanceProcessor sits last so the cover-swipe stereo pan doesn't skew the visualiser's reading.
-                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor(), BalanceProcessor())).build()
+                // SpectrumProcessor reads before BalanceProcessor and MusicGainProcessor so neither the
+                // cover-swipe pan nor the call-time music gain skews the visualiser. MusicGainProcessor is
+                // last: the final output level, scaled to the Media slider only while a call is on.
+                DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf<AudioProcessor>(DeviceRateCap(), processor, SpectrumProcessor(), BalanceProcessor(), MusicGainProcessor())).build()
 
             // Apple Lossless: most Android devices (the Pixel line included) have no audio/alac
             // MediaCodec, so platform decoding silently fails. Hive's own software ALAC renderer goes
@@ -236,6 +238,16 @@ class PlaybackService : MediaLibraryService() {
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
                 callOn = { onACall() },
+                // While a call has the music on the voice stream, bind the system Media slider to it:
+                // mirror the media stream's level into the final music gain, and hand it straight back to
+                // full (the no-call default, media-stream-controlled) the moment the call ends.
+                musicGain = { g -> MusicGainProcessor.gain = g },
+                streamMusicLevel = {
+                    MusicGainProcessor.levelFrom(
+                        am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC),
+                        am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC),
+                    )
+                },
                 log = { msg -> CarLog.note(this, "call-through", msg) },
             ).also { it.start() }
         }
