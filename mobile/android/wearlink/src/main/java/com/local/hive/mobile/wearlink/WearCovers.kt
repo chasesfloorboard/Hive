@@ -11,8 +11,6 @@ import java.security.MessageDigest
 object WearCovers {
     const val PATH_PREFIX = "/hive/cover/"
     const val ART_KEY = "art"
-    /** How many songs ahead the phone keeps covers on the watch for (besides the current one). */
-    const val AHEAD = 5
 
     fun key(title: String, artist: String): String {
         val text = title.trim().lowercase() + "\u0000" + artist.trim().lowercase()

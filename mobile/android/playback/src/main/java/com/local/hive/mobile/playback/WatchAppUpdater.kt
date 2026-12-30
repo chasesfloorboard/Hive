@@ -3,6 +3,7 @@ package com.local.hive.mobile.playback
 import android.content.Context
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
+import com.local.hive.mobile.wearlink.WearSyncPolicy
 import com.local.hive.mobile.wearlink.WearUpdateLink
 import org.json.JSONObject
 import java.io.File
@@ -23,6 +24,10 @@ class WatchAppUpdater(private val context: Context) {
     fun onWatchVersion(nodeId: String, watchCode: Long) {
         if (context.packageName != MOBILE_PACKAGE) return
         log("watch has build $watchCode")
+        // Gentle watch sync: don't stream the whole watch APK over the link automatically — a multi-MB
+        // transfer over a fragile Bluetooth link can take the connection down (see WearSyncPolicy). Skip
+        // before even reaching the network, so a flapping watch never triggers a big transfer.
+        if (!WearSyncPolicy.AUTO_PUSH_WATCH_APK) { log("watch-app auto-update is paused (gentle watch sync)"); return }
         val latest = runCatching { JSONObject(fetchText("$ONLINE/HiveWear.json")) }.onFailure { log("couldn't read GitHub's watch build: ${it.message}") }.getOrNull() ?: return
         val apk = WearUpdateLink.Apk(latest.optLong("versionCode"), latest.optLong("size"), latest.optString("sha256").lowercase())
         if (apk.code <= 0 || apk.size <= 0 || apk.sha256.length != 64) return

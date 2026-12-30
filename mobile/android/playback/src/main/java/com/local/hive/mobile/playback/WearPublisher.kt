@@ -10,8 +10,10 @@ import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Asset
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.PutDataRequest
 import com.local.hive.mobile.wearlink.WearCovers
 import com.local.hive.mobile.wearlink.WearLink
+import com.local.hive.mobile.wearlink.WearSyncPolicy
 import com.local.hive.mobile.wearlink.WearSong
 import com.local.hive.mobile.wearlink.WearState
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +72,7 @@ class WearPublisher(context: Context) {
         // The current song and the next few: their full-quality covers go to the watch's storage ahead of time.
         val window = buildList {
             if (state.hasSong) add(Triple(WearCovers.key(state.title, state.artist), artData, artUri))
-            for (song in state.upNext.take(WearCovers.AHEAD)) {
+            for (song in state.upNext.take(WearSyncPolicy.COVERS_AHEAD)) {
                 val m = song.index.takeIf { it in 0 until player.mediaItemCount }?.let { player.getMediaItemAt(it).mediaMetadata } ?: continue
                 add(Triple(WearCovers.key(song.title, song.artist), m.artworkData, m.artworkUri))
             }
@@ -104,7 +106,7 @@ class WearPublisher(context: Context) {
             val full = decodeArt(data, uri, FULL_MAX, FULL_BUDGET) ?: continue
             val request = PutDataMapRequest.create(WearCovers.path(key))
             request.dataMap.putAsset(WearCovers.ART_KEY, Asset.createFromBytes(full))
-            if (runCatching { Tasks.await(dataClient.putDataItem(request.asPutDataRequest().setUrgent())) }.isSuccess) onWatch += key
+            if (runCatching { Tasks.await(dataClient.putDataItem(request.asPutDataRequest().urgentIf(WearSyncPolicy.URGENT_ASSETS))) }.isSuccess) onWatch += key
         }
         // Those played or skipped past stay a little (Previous), then go.
         val keep = window.mapTo(HashSet()) { it.first }
@@ -133,8 +135,12 @@ class WearPublisher(context: Context) {
         // The next song's cover too: the watch keeps it ready (fisheye done) while this song plays, open or not.
         if (nextArt != null) request.dataMap.putAsset(WearLink.NEXT_ART_KEY, Asset.createFromBytes(nextArt))
         // Never let a Data Layer hiccup touch playback.
-        runCatching { dataClient.putDataItem(request.asPutDataRequest().setUrgent()) }
+        runCatching { dataClient.putDataItem(request.asPutDataRequest().urgentIf(WearSyncPolicy.URGENT_ASSETS)) }
     }
+
+    /** Mark a put urgent only when [WearSyncPolicy] allows it; otherwise let it sync in the background so a
+     *  large or back-to-back transfer never jumps the queue and competes with the Bluetooth connection. */
+    private fun PutDataRequest.urgentIf(urgent: Boolean): PutDataRequest = if (urgent) setUrgent() else this
 
     /** Cover art for the current song as a small JPEG, cached by media id; null if the song has none. */
     private suspend fun artFor(key: String?, artData: ByteArray?, artUri: Uri?): ByteArray? {
