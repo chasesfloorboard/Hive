@@ -39,6 +39,22 @@ class CallThroughPolicyTest {
         )
     }
 
+    // --- which stream the music rides during a call ---
+
+    @Test fun aCellularCallForcesTheMusicOntoTheVoiceStream() {
+        // Telephony force-mutes media and the headset/car drops A2DP, so the voice stream is the only path.
+        assertEquals(true, CallThroughPolicy.useVoiceStream(LockPlayerPolicy.AUDIO_MODE_IN_CALL))
+    }
+
+    @Test fun aRingingPhoneUsesTheVoiceStream() {
+        assertEquals(true, CallThroughPolicy.useVoiceStream(LockPlayerPolicy.AUDIO_MODE_RINGTONE))
+    }
+
+    @Test fun aVoipCallKeepsTheMusicOnTheMediaStreamAtFullQuality() {
+        // A VoIP call doesn't mute media and leaves A2DP up — no reason to degrade the music.
+        assertEquals(false, CallThroughPolicy.useVoiceStream(LockPlayerPolicy.AUDIO_MODE_IN_COMMUNICATION))
+    }
+
     // --- resume-after-the-call ---
 
     @Test fun resumesAfterACallOnlyWhenWantedAndPaused() {

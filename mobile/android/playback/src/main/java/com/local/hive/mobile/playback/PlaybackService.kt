@@ -231,13 +231,16 @@ class PlaybackService : MediaLibraryService() {
                 player = player,
                 handler = mainHandler,
                 musicAttributes = musicAttributes,
-                // While a call is on, the music rides the call's own voice stream — the platform mutes
-                // USAGE_MEDIA during a call, so staying on media would go silent even with focus released.
+                // On a TELEPHONY call the platform force-mutes USAGE_MEDIA (so staying on media would go
+                // silent even with focus released) and the car/headset drops its hi-fi profile, so the
+                // music rides the call's own voice stream. On a VoIP call neither happens, so the music
+                // stays on USAGE_MEDIA at full quality — the mode decides, see CallThroughPolicy.useVoiceStream.
                 callAttributes = AudioAttributes.Builder()
                     .setUsage(C.USAGE_VOICE_COMMUNICATION)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
                 callOn = { onACall() },
+                callAudioMode = { am.mode },
                 // While a call has the music on the voice stream, bind the system Media slider to it:
                 // mirror the media stream's level into the final music gain, and hand it straight back to
                 // full (the no-call default, media-stream-controlled) the moment the call ends.

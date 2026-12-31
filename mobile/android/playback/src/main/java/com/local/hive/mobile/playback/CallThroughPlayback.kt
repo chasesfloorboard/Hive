@@ -45,6 +45,27 @@ object CallThroughPolicy {
      */
     fun handleAudioFocus(callOn: Boolean): Boolean = !callOn
 
+    /**
+     * While a call is on, whether Hive MUST move the music onto the call's voice stream
+     * ([C.USAGE_VOICE_COMMUNICATION]) to stay audible, or can leave it on the ordinary media stream
+     * ([C.USAGE_MEDIA]) at full quality.
+     *
+     * Only a TELEPHONY call — a cellular call ([LockPlayerPolicy.AUDIO_MODE_IN_CALL]) or a ringing phone
+     * ([LockPlayerPolicy.AUDIO_MODE_RINGTONE]) — force-mutes media (`PlaybackActivityMonitor
+     * .mutePlayersForCall` + Pixel AudioHardening) and makes the Bluetooth headset/car drop the hi-fi
+     * music profile (A2DP) for its hands-free voice profile. There the voice stream is the only audible
+     * path, at the cost of the call's mono/narrow-band voice codec.
+     *
+     * A VoIP call ([LockPlayerPolicy.AUDIO_MODE_IN_COMMUNICATION], the mode a VoIP app sets) is owned by
+     * the app, NOT telephony: it does not force-mute media and leaves A2DP up, so the music can stay on
+     * the media stream in full stereo and mix alongside the call's voice on the voice stream. Forcing it
+     * onto the voice stream there crushes quality for nothing — confirmed on-device, where during such a
+     * call the call-mute list was empty and A2DP was not suspended, yet a stereo 44.1 kHz music track was
+     * needlessly tagged onto the mono hands-free (SCO) voice device.
+     */
+    fun useVoiceStream(audioMode: Int): Boolean =
+        audioMode == LockPlayerPolicy.AUDIO_MODE_IN_CALL || audioMode == LockPlayerPolicy.AUDIO_MODE_RINGTONE
+
     enum class Transition { Enter, Exit, None }
 
     /**
@@ -122,6 +143,13 @@ class CallThroughController(
     private val handler: Handler,
     private val musicAttributes: AudioAttributes,
     private val callOn: () -> Boolean,
+    /**
+     * The phone's current AudioManager mode, used to tell a telephony call (music must ride the voice
+     * stream to be heard) from a VoIP call (music can stay on the media stream at full quality). See
+     * [CallThroughPolicy.useVoiceStream]. Defaults to a telephony mode so any caller or test that doesn't
+     * supply it keeps the original always-voice-stream behaviour.
+     */
+    private val callAudioMode: () -> Int = { LockPlayerPolicy.AUDIO_MODE_IN_CALL },
     private val log: (String) -> Unit = {},
     /**
      * The attributes the music plays under WHILE a call is on: the call's own voice usage, so the
@@ -152,6 +180,8 @@ class CallThroughController(
     private var userWantsPlay = player.playWhenReady
     /** True while Hive is managing the music through a call (player off ExoPlayer's focus handling). */
     private var managingThroughCall = false
+    /** True while the music is currently re-tagged onto the call's voice stream (telephony call only). */
+    private var onVoiceStream = false
     /** The `playWhenReady` value of a change Hive made itself and is still waiting to see come back. */
     private var pendingSelf: Boolean? = null
     private var started = false
@@ -182,7 +212,7 @@ class CallThroughController(
     /** While a call has the music on the voice stream, keep the music gain tracking the Media slider. */
     private val volumePoll = object : Runnable {
         override fun run() {
-            if (!managingThroughCall) return
+            if (!managingThroughCall || !onVoiceStream) return
             musicGain(streamMusicLevel())
             handler.postDelayed(this, VOLUME_POLL_MS)
         }
@@ -212,6 +242,7 @@ class CallThroughController(
         // here — the service is going away.
         if (managingThroughCall) {
             managingThroughCall = false
+            onVoiceStream = false
             runCatching { player.setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true) }
             musicGain(1f)
         }
@@ -230,18 +261,15 @@ class CallThroughController(
                 managingThroughCall = true
                 // Pause so the caller is audible (tracked as Hive's own, not the user giving up on the
                 // music), then arm the call route: off ExoPlayer's focus handling (the call's focus grab
-                // would otherwise refuse a resume) and onto the voice usage (USAGE_MEDIA is muted during
-                // a call). A manual play now plays the music over the call.
+                // would otherwise refuse a resume). A manual play then plays the music over the call, on
+                // whichever stream this call type requires (see applyStream / CallThroughPolicy).
                 selfSetPlayWhenReady(false)
-                player.setAudioAttributes(callAttributes, /* handleAudioFocus = */ false)
-                // Bind the Media slider to the music now it's on the voice stream, and keep tracking it.
-                musicGain(streamMusicLevel())
-                handler.removeCallbacks(volumePoll)
-                handler.postDelayed(volumePoll, VOLUME_POLL_MS)
-                log("call started: paused for the caller; press play to bring the music over the call (wantsPlay=$userWantsPlay)")
+                applyStream(CallThroughPolicy.useVoiceStream(callAudioMode()))
+                log("call started on ${streamName(onVoiceStream)}: paused for the caller; press play to bring the music over the call (wantsPlay=$userWantsPlay)")
             }
             CallThroughPolicy.Transition.Exit -> {
                 managingThroughCall = false
+                onVoiceStream = false
                 player.setAudioAttributes(musicAttributes, /* handleAudioFocus = */ true)
                 // Call over: stop tracking the Media slider and hand the gain back to full, so the music
                 // is back on the media stream, controlled by the Media slider as normal.
@@ -251,7 +279,45 @@ class CallThroughController(
                 if (resume) selfSetPlayWhenReady(true)
                 log("call ended: ordinary playback restored (resumed=$resume)")
             }
-            CallThroughPolicy.Transition.None -> {}
+            CallThroughPolicy.Transition.None -> {
+                // A call can change mode while it's up — a phone ring (voice) answered into a VoIP app,
+                // or call-waiting flipping a VoIP call to telephony. Re-pick the stream so the music is
+                // never left needlessly crushed onto the voice codec, nor silently muted on the media one.
+                if (managingThroughCall) {
+                    val wantVoice = CallThroughPolicy.useVoiceStream(callAudioMode())
+                    if (wantVoice != onVoiceStream) {
+                        applyStream(wantVoice)
+                        log("call stream switched to ${streamName(onVoiceStream)}")
+                    }
+                }
+            }
         }
     }
+
+    /**
+     * Route the music for the current call. [voice] = ride the call's voice usage (telephony call: the
+     * only audible path, lower quality). Otherwise keep the ordinary media usage at full quality (VoIP
+     * call: media isn't muted and the hi-fi Bluetooth profile stays up). Either way ExoPlayer's own focus
+     * handling stays OFF so the call app's focus grab can't pause the music Hive is holding through the call.
+     */
+    private fun applyStream(voice: Boolean) {
+        onVoiceStream = voice
+        if (voice) {
+            player.setAudioAttributes(callAttributes, /* handleAudioFocus = */ false)
+            // On the voice stream the Media slider doesn't scale the music, so Hive mirrors it into the
+            // final gain itself and keeps tracking it.
+            musicGain(streamMusicLevel())
+            handler.removeCallbacks(volumePoll)
+            handler.postDelayed(volumePoll, VOLUME_POLL_MS)
+        } else {
+            // Media stream: the system Media volume scales the music natively, so stop mirroring and hand
+            // the gain back to pass-through.
+            handler.removeCallbacks(volumePoll)
+            player.setAudioAttributes(musicAttributes, /* handleAudioFocus = */ false)
+            musicGain(1f)
+        }
+    }
+
+    private fun streamName(voice: Boolean): String =
+        if (voice) "voice stream (telephony call)" else "media stream (full quality)"
 }
