@@ -683,8 +683,10 @@ class PlaybackService : MediaLibraryService() {
                         CoverProvider.grantToWear(this@PlaybackService, listOf(granted))
                     }
                     // Warm the cover-bytes cache so the watch's media card has art ready for this song
-                    // and the next one (embedded as artworkData in getMediaMetadata).
-                    ArtworkDataCache.preload(this@PlaybackService, scope, mediaItem.mediaMetadata.artworkUri)
+                    // and the next one (embedded as artworkData in getMediaMetadata). When the current
+                    // song's bytes land, re-publish so the Wear media card gets the cover even though it
+                    // loaded after the song started (the one-shot legacy metadata wouldn't otherwise update).
+                    ArtworkDataCache.preload(this@PlaybackService, scope, mediaItem.mediaMetadata.artworkUri) { embedArtBytesIfCurrent(it) }
                     player.nextMediaItemIndex.takeIf { it != androidx.media3.common.C.INDEX_UNSET }?.let {
                         ArtworkDataCache.preload(this@PlaybackService, scope, player.getMediaItemAt(it).mediaMetadata.artworkUri)
                     }
@@ -792,7 +794,7 @@ class PlaybackService : MediaLibraryService() {
                 // ALBUM_ART bitmap the watch actually receives. Bytes come from a warm cache (loads happen
                 // off this thread on song change); if not ready yet, start a load for the next read.
                 val artBytes = ArtworkDataCache.bytesFor(rawArt)
-                if (artBytes == null) ArtworkDataCache.preload(this@PlaybackService, scope, rawArt)
+                if (artBytes == null) ArtworkDataCache.preload(this@PlaybackService, scope, rawArt) { embedArtBytesIfCurrent(it) }
 
                 return meta.buildUpon()
                     .setTitle(title)
@@ -1110,6 +1112,37 @@ class PlaybackService : MediaLibraryService() {
     private fun onACall() = LockPlayerPolicy.isRealCallAudioMode(
         getSystemService(android.media.AudioManager::class.java)?.mode ?: 0, // 0 == MODE_NORMAL (no call)
     )
+
+    /**
+     * Once a cover's JPEG bytes are cached, embed them in the current item's metadata so the platform
+     * session metadata re-publishes with the `ALBUM_ART` bitmap the Wear media card reads.
+     *
+     * The phone notification shows the cover because media3 loads the artwork URI into a bitmap
+     * asynchronously and updates the notification when it arrives. The legacy session metadata the watch's
+     * media card mirrors is built ONCE, when the metadata changes — so a cover that finishes loading after
+     * the song started never reaches the watch. Embedding the bytes is a real metadata change, so it fires
+     * `onMediaMetadataChanged` and the session re-publishes with the bitmap attached.
+     *
+     * Runs on the main (player) thread. A no-op unless [artUri] is still the current song's art and no
+     * bytes are embedded yet. `replaceMediaItem` with the same URI is seamless — metadata is not part of a
+     * MediaItem's LocalConfiguration, so playback is not interrupted.
+     */
+    private fun embedArtBytesIfCurrent(artUri: android.net.Uri) {
+        val p = session?.player ?: return
+        val idx = p.currentMediaItemIndex
+        if (idx == androidx.media3.common.C.INDEX_UNSET) return
+        val item = p.currentMediaItem ?: return
+        if (item.mediaMetadata.artworkUri != artUri) return      // already moved on to another song
+        if (item.mediaMetadata.artworkData != null) return       // already embedded — nothing to do
+        val bytes = ArtworkDataCache.bytesFor(artUri) ?: return
+        val updated = item.buildUpon().setMediaMetadata(
+            item.mediaMetadata.buildUpon()
+                .setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build(),
+        ).build()
+        android.util.Log.i("HiveArt", "embedded cover bytes for '${item.mediaMetadata.title}'; re-publishing session metadata for the Wear media card")
+        p.replaceMediaItem(idx, updated)
+    }
 
     private suspend fun ensureRestored(targetPlayer: Player? = session?.player): Boolean {
         val p = targetPlayer ?: return false
