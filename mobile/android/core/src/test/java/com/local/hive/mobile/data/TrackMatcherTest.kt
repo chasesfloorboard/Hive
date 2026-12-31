@@ -145,6 +145,19 @@ class TrackMatcherTest {
         assertTrue(!hasCleanKeywords("Clean Bandit"))
         assertTrue(!hasCleanKeywords("Teenage Dirtbag"))
 
+        // Symbol-masked profanity is a censored (clean) edit, even with no "clean"/"radio" word:
+        // J. Cole's "Rich N****z" (clean) vs the uncensored "Rich Niggaz" (explicit).
+        assertTrue(hasCleanKeywords("Rich N****z"))
+        assertTrue(hasCleanKeywords("F*** tha Police"))
+        assertTrue(hasCleanKeywords("S**t"))
+        // A single stylised symbol is NOT treated as masking, so real artist/track names are left alone
+        // (two-or-more in a row is the censorship signal). This is why "Sh#t" with one '#' wouldn't count.
+        assertTrue(!hasCleanKeywords("Rich Niggaz"))
+        assertTrue(!hasCleanKeywords("P!nk"))
+        assertTrue(!hasCleanKeywords("Ke\$ha"))
+        assertTrue(!hasCleanKeywords("A\$AP Rocky"))
+        assertTrue(!hasCleanKeywords("Sh#t"))
+
         // The explicit cut, so the picker can prefer it. The (Album Version) tag alone is not explicit.
         assertTrue(hasExplicitKeywords("Teenage Dirtbag (Explicit)"))
         assertTrue(hasExplicitKeywords("Teenage Dirtbag (Explicit Album Version)"))
@@ -157,6 +170,9 @@ class TrackMatcherTest {
         // When standard/explicit is wanted, clean candidate is a mismatch
         assertTrue(isCleanMismatch("All Eyes on Me", "All Eyes on Me (Clean)"))
         assertTrue(isCleanMismatch("All Eyes on Me", "All Eyes on Me (Radio Edit)"))
+        // The exact "Rich Niggas" bug: wanting the explicit, a masked candidate is a clean mismatch.
+        assertTrue(isCleanMismatch("Rich Niggas", "Rich N****z"))
+        assertTrue(!isCleanMismatch("Rich Niggas", "Rich Niggaz"))
         // If clean was explicitly wanted, clean candidate is allowed
         assertTrue(!isCleanMismatch("All Eyes on Me (Clean)", "All Eyes on Me (Clean)"))
     }

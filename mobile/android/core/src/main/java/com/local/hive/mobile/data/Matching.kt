@@ -51,7 +51,14 @@ val COMPILATION_REGEX = Regex(
 
 fun hasDerivativeKeywords(text: String): Boolean = DERIVATIVE_REGEX.containsMatchIn(text)
 
-fun hasCleanKeywords(text: String): Boolean = CLEAN_REGEX.containsMatchIn(text)
+/**
+ * Profanity masked with symbols — "N****z", "f***", "sh#t" — is a censored (clean) edit whose title carries
+ * no "clean"/"radio edit" word to catch it. Needs two or more masking symbols in a row next to a letter, so
+ * stylised names with a single symbol ("P!nk", "Ke$ha", "A$AP Rocky", "Wu-Tang") are never mistaken for it.
+ */
+val CENSOR_MASK_REGEX = Regex("[A-Za-z][*#@\$!]{2,}|[*#@\$!]{2,}[A-Za-z]")
+
+fun hasCleanKeywords(text: String): Boolean = CLEAN_REGEX.containsMatchIn(text) || CENSOR_MASK_REGEX.containsMatchIn(text)
 
 /** A greatest-hits / best-of / various-artists / chart compilation (not a proper album release). */
 fun hasCompilationKeywords(text: String): Boolean = COMPILATION_REGEX.containsMatchIn(text)

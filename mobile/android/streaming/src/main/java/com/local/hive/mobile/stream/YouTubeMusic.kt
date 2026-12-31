@@ -48,6 +48,17 @@ class YouTubeMusic(context: Context, private val http: OkHttpClient = com.local.
     /** Songs the phone doesn't have always play in full this way (there's no setting for it). */
     override val enabled: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true)
 
+    init {
+        // A past build could have cached a clean match (e.g. an asterisk-censored "Rich N****z") that the
+        // current explicit-first rules would now reject. Clear every remembered match once so each song
+        // re-resolves and lands on the explicit copy when one exists. Cached audio links expire on their own.
+        if (prefs.getInt("matchRules", 0) < MATCH_RULES) {
+            val edit = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("match:") }.forEach { edit.remove(it) }
+            edit.putInt("matchRules", MATCH_RULES).apply()
+        }
+    }
+
     /** The playable address for [song]; blocking, so call it off the main thread. */
     override fun resolve(song: WantedSong): String = synchronized(locks.getOrPut(song.key) { Any() }) {
         prefs.getString("match:${song.key}", null)?.let { id ->
@@ -99,38 +110,35 @@ class YouTubeMusic(context: Context, private val http: OkHttpClient = com.local.
         val query = "${firstArtist(want.artist)} ${normalise(want.title)}".trim()
         val wantSec = (want.durationMs / 1000).toInt()
         val wantDerivative = hasDerivativeKeywords(want.album) || hasDerivativeKeywords(want.title)
-        val songMatches = search(query, SONGS)
+
+        // pool 0 = "Songs" (cleaner audio, preferred); pool 1 = music videos (a last resort for title/length).
+        val songs = search(query, SONGS)
             .filter { !isDerivativeMismatch(want.title, it.title, wantedAllowed = wantDerivative) }
             .filter { !isCleanMismatch(want.title, it.title) }
             .map { it to score(want.title, want.artist, wantSec, it.title, it.artists, it.durationSec) }
             .filter { acceptable(it.second) }
-            .sortedWith(
-                compareByDescending<Pair<Candidate, Score>> { it.first.isExplicit }
-                    .thenByDescending { it.second.score }
-            )
-
-        for ((candidate, _) in songMatches) {
-            val url = runCatching { audioUrl(candidate.id) }.getOrNull()
-            if (url != null) return candidate.id to url
-        }
+            .map { Triple(it.first, 0, it.second.score) }
 
         // Some songs are only on YouTube as videos ("Artist - Title (Official Video)"): the length must match.
-        val videoMatches = search(query, VIDEOS)
+        val videos = search(query, VIDEOS)
             .filter { !isDerivativeMismatch(want.title, it.title, wantedAllowed = wantDerivative) }
             .filter { !isCleanMismatch(want.title, it.title) }
-            .map {
-                it to score(want.title, want.artist, wantSec, videoTitleWithoutArtist(it.title, want.artist), it.artists + " " + it.title, it.durationSec)
-            }.filter { (_, s) -> s.durationOk && s.titleScore >= 0.6 && s.artistScore >= 0.5 }
-            .sortedWith(
-                compareByDescending<Pair<Candidate, Score>> { it.first.isExplicit }
-                    .thenByDescending { it.second.score }
-            )
+            .map { it to score(want.title, want.artist, wantSec, videoTitleWithoutArtist(it.title, want.artist), it.artists + " " + it.title, it.durationSec) }
+            .filter { (_, s) -> s.durationOk && s.titleScore >= 0.6 && s.artistScore >= 0.5 }
+            .map { Triple(it.first, 1, it.second.score) }
 
-        for ((candidate, _) in videoMatches) {
+        // Never play a clean copy while an explicit one exists ANYWHERE (songs or videos): rank explicit
+        // first, then Songs ahead of videos, then best score. A non-explicit copy is reached only once every
+        // explicit candidate has been tried, so a clean edit plays only when no explicit version was found.
+        val ordered = (songs + videos).sortedWith(
+            compareByDescending<Triple<Candidate, Int, Double>> { it.first.isExplicit }
+                .thenBy { it.second }
+                .thenByDescending { it.third }
+        )
+        for ((candidate, _, _) in ordered) {
             val url = runCatching { audioUrl(candidate.id) }.getOrNull()
             if (url != null) return candidate.id to url
         }
-
         return null
     }
 
@@ -286,6 +294,8 @@ class YouTubeMusic(context: Context, private val http: OkHttpClient = com.local.
     data class Score(val score: Double, val titleScore: Double, val artistScore: Double, val durationOk: Boolean)
 
     companion object {
+        /** Bumped when the match rules change, to clear stale cached matches once (see the init block). */
+        private const val MATCH_RULES = 1
         private const val MUSIC_VERSION = "1.20260707.12.00"
         private const val SONGS = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
         private const val VIDEOS = "EgWKAQIQAWoMEA4QChADEAQQCRAF"
