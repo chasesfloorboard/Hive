@@ -57,7 +57,7 @@ fun browseStreamingTiles(): List<Pair<Triple<String, String, ImageVector>, Strin
 
 /** No Spotify/Apple "Popular playlists" shelf in Clean. */
 @Composable
-fun rememberBrowsePopular(): List<Pair<ServiceCard, String>> = emptyList()
+fun rememberBrowsePopular(): List<Pair<ServiceCard, String>>? = emptyList()
 
 /** No Google-Drive import in Clean (it needs Soulseek). */
 @Composable

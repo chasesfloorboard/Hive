@@ -25,10 +25,12 @@ fun browseStreamingTiles(): List<Pair<Triple<String, String, ImageVector>, Strin
 )
 
 /** Popular Spotify/Apple playlists for the Browse tab. Empty in Hive Clean. */
+// Null while the first fetch is still running (so Browse can hold the shelf's space), then the loaded list
+// (which may be empty if nothing came back).
 @Composable
-fun rememberBrowsePopular(): List<Pair<ServiceCard, String>> {
+fun rememberBrowsePopular(): List<Pair<ServiceCard, String>>? {
     val svm = rememberStreamingVm()
-    val popular by produceState(emptyList<Pair<ServiceCard, String>>()) {
+    val popular by produceState<List<Pair<ServiceCard, String>>?>(null) {
         val sp = runCatching { svm.spotify.picks() }.getOrDefault(emptyList()).map { ServiceCard(it.name, it.subtitle.ifBlank { "Spotify" }, it.artwork, it.url) to "spotify/c?url=${android.net.Uri.encode(it.url)}" }
         // Only playlists with a proper square cover — a wide chart/editorial banner (e.g. "Top Songs of
         // 2026") would be cropped mid-title into a square tile and look broken next to the clean covers.

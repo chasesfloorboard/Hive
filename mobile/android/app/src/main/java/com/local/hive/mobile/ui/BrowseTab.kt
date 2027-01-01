@@ -125,11 +125,15 @@ internal fun BrowseTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
     // Popular Spotify/Apple playlists (Hive Mobile only); empty in Hive Clean.
     val popular = rememberBrowsePopular()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottom + 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (popular.isNotEmpty()) {
+        // While the shelf is still loading (popular == null), keep its place with a skeleton so the Explore
+        // grid below doesn't get shoved down when the playlists arrive a moment later. Once loaded-empty, the
+        // section drops out entirely (Hive Clean never has it).
+        if (popular == null || popular.isNotEmpty()) {
             item { Text("Popular playlists", style = HiveText.year, color = Hive.colors.text, modifier = Modifier.padding(start = 2.dp, top = 4.dp)) }
             item {
                 // The column already insets 16dp, so this shelf pads 0; wide banners page, square tiles scroll.
-                CoverShelf(popular.map { it.first }, cardWidth = 136.dp, edgePadding = 0.dp, minTitleLines = 2) { card ->
+                if (popular == null) PopularShelfSkeleton(cardWidth = 136.dp)
+                else CoverShelf(popular.map { it.first }, cardWidth = 136.dp, edgePadding = 0.dp, minTitleLines = 2) { card ->
                     popular.firstOrNull { it.first.url == card.url }?.let { nav.open(it.second) }
                 }
             }

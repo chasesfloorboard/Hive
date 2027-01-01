@@ -575,6 +575,27 @@ fun CoverShelf(
     }
 }
 
+/**
+ * A placeholder for the Browse "Popular playlists" shelf while it's still loading, the exact size of the real
+ * COVER_TILES row (square cover + two title lines + one subtitle line), so the Explore grid below it doesn't
+ * jump down when the playlists arrive.
+ */
+@Composable
+fun PopularShelfSkeleton(cardWidth: Dp, edgePadding: Dp = 0.dp) {
+    val bar = Hive.colors.panelStrong.copy(alpha = 0.55f)
+    Row(Modifier.fillMaxWidth().padding(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        repeat(3) {
+            Column(Modifier.width(cardWidth)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(HiveShape.art).background(bar))
+                // Reserve the same text height CoverCard uses: 2 title lines + 1 subtitle line (the zero-width
+                // space keeps the subtitle line, which CoverCard only draws for a non-blank subtitle).
+                Text("", style = HiveText.cardTitle, maxLines = 2, minLines = 2, modifier = Modifier.padding(top = 10.dp))
+                Text("\u200B", style = HiveText.cardSub, maxLines = 1)
+            }
+        }
+    }
+}
+
 /** The scrolling tile row shared by [ShelfLayout.WIDE_TILES] and [ShelfLayout.COVER_TILES]. When [squareCrop]
  *  the art is forced to a square (wide chart art centre-cropped); otherwise each cover keeps its own shape. */
 @Composable
