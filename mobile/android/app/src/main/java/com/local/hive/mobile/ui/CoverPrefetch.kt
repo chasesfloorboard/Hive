@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun PrefetchCovers(
     state: LazyListState,
     sizePx: Int,
-    ahead: Int = 8,
+    ahead: Int = 14,
     models: (index: Int) -> List<Any>,
 ) {
     val context = LocalContext.current

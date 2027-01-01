@@ -110,16 +110,18 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
             add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { com.local.hive.mobile.data.defaultHttp() }))
         }
         // Room for many full-size covers, so ones already seen come back sharp instead of reloading.
-        // 0.30 (was 0.45): a two-column Recently Added grid of full-quality covers on a ~256 MB heap was
-        // thrashing the GC and could OOM-kill Hive; a disk cache now backs scroll-back so a memory miss is
-        // a fast on-disk re-read, not a MediaStore re-extract.
-        .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.30).build() }
+        // 0.40: 0.45 once thrashed the GC / OOM-killed Hive on a ~256 MB heap, so it was cut to 0.30; now
+        // that the app runs with android:largeHeap (Coil sizes this off the large memory class), 0.40 keeps
+        // far more covers decoded in RAM — the fastest possible scroll-back — while still leaving headroom.
+        .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.40).build() }
         // Persist decoded covers across memory pressure and restarts, so a long scroll through a big
         // library keeps showing art instead of dropping to placeholders once the memory cache evicts.
+        // 384 MB: a multi-thousand-album library's grid covers all fit, so a memory miss is a fast on-disk
+        // re-read rather than a MediaStore re-extract, even after scrolling the whole library.
         .diskCache {
             coil3.disk.DiskCache.Builder()
                 .directory(java.io.File(cacheDir, "coil-covers").toOkioPath())
-                .maxSizeBytes(256L * 1024 * 1024)
+                .maxSizeBytes(384L * 1024 * 1024)
                 .build()
         }
         .build()
