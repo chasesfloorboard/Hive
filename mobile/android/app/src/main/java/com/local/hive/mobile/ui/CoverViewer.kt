@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -511,20 +512,21 @@ fun CoverViewer(vm: MainViewModel, tracks: List<Track>, fallback: Any?, name: St
                                         }
                                     )
                                 }
-                                .auraGlow(32.dp, HiveShape.art, shadowColor)
+                                // Full-screen: the real album art with its own sharp corners, not Hive's rounded card shape.
+                                .auraGlow(32.dp, RectangleShape, shadowColor)
                         ) {
                             if (bmp != null) {
                                 Image(
                                     bmp,
                                     contentDescription = covers.getOrNull(page)?.caption ?: covers.getOrNull(page)?.title ?: "Cover",
-                                    modifier = Modifier.fillMaxSize().clip(HiveShape.art),
+                                    modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
                                 Artwork(
                                     covers.getOrNull(page)?.bytes ?: fallback,
-                                    Modifier.fillMaxSize().clip(HiveShape.art),
-                                    HiveShape.art,
+                                    Modifier.fillMaxSize(),
+                                    RectangleShape,
                                     Icons.Rounded.LibraryMusic,
                                     glow = shadowColor,
                                     elevation = 0.dp,
@@ -536,49 +538,60 @@ fun CoverViewer(vm: MainViewModel, tracks: List<Track>, fallback: Any?, name: St
                 }
             }
 
-            // Desktop-style side navigation arrows (Chevron left and right)
+            // Desktop-style side navigation arrows (Chevron left and right). Centred on the COVER, not the
+            // screen: the cover sits above the screen's middle because of the bottom controls' inset, so this
+            // overlay takes the cover's own top/bottom padding and CenterStart/End then land on the art.
             if (covers.size > 1) {
-                AnimatedVisibility(
-                    visible = showUi,
-                    enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(200)),
-                    modifier = Modifier.align(Alignment.CenterStart)
-                ) {
-                    Box(Modifier.padding(start = 12.dp)) {
-                        ControlButton(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            "Previous cover",
-                            {
-                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                scope.launch {
-                                    val prev = (pagerState.currentPage - 1 + pageCount) % pageCount
-                                    pagerState.animateScrollToPage(prev)
-                                }
-                            },
-                            size = 44.dp
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (landscape) Modifier.padding(top = if (showUi) 52.dp else 12.dp, bottom = if (showUi) 72.dp else 12.dp)
+                            else Modifier.padding(top = 76.dp, bottom = 140.dp)
                         )
+                ) {
+                    AnimatedVisibility(
+                        visible = showUi,
+                        enter = fadeIn(tween(200)),
+                        exit = fadeOut(tween(200)),
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    ) {
+                        Box(Modifier.padding(start = 12.dp)) {
+                            ControlButton(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                "Previous cover",
+                                {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    scope.launch {
+                                        val prev = (pagerState.currentPage - 1 + pageCount) % pageCount
+                                        pagerState.animateScrollToPage(prev)
+                                    }
+                                },
+                                size = 44.dp
+                            )
+                        }
                     }
-                }
 
-                AnimatedVisibility(
-                    visible = showUi,
-                    enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(200)),
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                ) {
-                    Box(Modifier.padding(end = 12.dp)) {
-                        ControlButton(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            "Next cover",
-                            {
-                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                scope.launch {
-                                    val next = (pagerState.currentPage + 1) % pageCount
-                                    pagerState.animateScrollToPage(next)
-                                }
-                            },
-                            size = 44.dp
-                        )
+                    AnimatedVisibility(
+                        visible = showUi,
+                        enter = fadeIn(tween(200)),
+                        exit = fadeOut(tween(200)),
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Box(Modifier.padding(end = 12.dp)) {
+                            ControlButton(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                "Next cover",
+                                {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    scope.launch {
+                                        val next = (pagerState.currentPage + 1) % pageCount
+                                        pagerState.animateScrollToPage(next)
+                                    }
+                                },
+                                size = 44.dp
+                            )
+                        }
                     }
                 }
             }
