@@ -567,15 +567,17 @@ fun SongsScreen(
     // and the rest is shown below, dimmed. `now.shuffle` keeps the rest shuffled when shuffle is on.
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     val searching = q.isNotEmpty() && view == SongsView.Tracks
-    val rest = remember(all, tracks) { val m = tracks.mapTo(HashSet()) { it.id }; all.filterNot { it.id in m } }
-    val restOrdered = remember(rest, now.shuffle) { if (now.shuffle) rest.shuffled() else rest }
-    val counts = remember(tracks) { songsCounts(tracks) }
+    // Off the main thread: on a big collection (Favorites, Recently added) these are O(n) over the whole
+    // library, and running them in composition hitched the frame when the screen opened.
+    val rest by rememberComputed(emptyList<Track>(), all, tracks) { val m = tracks.mapTo(HashSet()) { it.id }; all.filterNot { it.id in m } }
+    val restOrdered by rememberComputed(emptyList<Track>(), rest, now.shuffle) { if (now.shuffle) rest.shuffled() else rest }
+    val counts by rememberComputed(emptyMap<SongsView, Int>(), tracks) { songsCounts(tracks) }
     // Laid out as a playlist of your own: its picture (or four of its covers), name, length, Shuffle and Play.
     val images by vm.playlistImages.collectAsStateWithLifecycle()
     val chosen = imageKey?.let { images[it] }
     val pickImage = rememberPlaylistImagePicker(vm, imageKey)
     // Favorites (the one collection with liked streamed songs): the newest likes, streamed ones included.
-    val covers = remember(all, pictures, streams, favoritedAt) {
+    val covers by rememberComputed(emptyList<Any>(), all, pictures, streams, favoritedAt) {
         pictures?.takeIf { it.isNotEmpty() }?.let { if (it.size >= 4) it else it.take(1) }
             ?: if (streams.isNotEmpty()) favoritesCovers(all, streams, favoritedAt) else mosaicCovers(all)
     }
