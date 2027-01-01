@@ -16,7 +16,9 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 /** One audio file on the phone, as MediaStore describes it. */
-@Entity(tableName = "tracks", indices = [Index("albumId"), Index("artist")])
+// dateAdded/genre/folder are indexed so Recently added (ORDER BY dateAdded) and the Genres/Folders tabs
+// (GROUP BY / WHERE on those) don't scan the whole table on a big library.
+@Entity(tableName = "tracks", indices = [Index("albumId"), Index("artist"), Index("dateAdded"), Index("genre"), Index("folder")])
 data class Track(
     @PrimaryKey val id: Long,
     val title: String,
@@ -911,9 +913,9 @@ interface LibraryDao {
 
 @Database(
     entities = [Track::class, LoveState::class, PcMatch::class, Play::class, FavoriteAlbum::class, Playlist::class, PlaylistEntry::class, StreamTrack::class, Rating::class, SyncedSong::class, HistoryEntry::class, FavoriteItem::class, LostTrack::class, TrackTrim::class],
-    version = 15,
+    version = 16,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8, spec = LibraryDatabase.SeedHistory::class), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11, spec = LibraryDatabase.SendOwnRatings::class), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14), AutoMigration(from = 14, to = 15, spec = LibraryDatabase.ProtectExistingTrims::class)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8, spec = LibraryDatabase.SeedHistory::class), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11, spec = LibraryDatabase.SendOwnRatings::class), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14), AutoMigration(from = 14, to = 15, spec = LibraryDatabase.ProtectExistingTrims::class), AutoMigration(from = 15, to = 16)],
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
