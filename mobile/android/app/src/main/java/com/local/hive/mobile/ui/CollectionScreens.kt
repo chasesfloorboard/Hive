@@ -486,7 +486,9 @@ private fun MostPlayedTile(
 ) {
     val c = Hive.colors
     Column(
-        modifier.clip(HiveShape.panel).clickable(enabled = enabled, onClick = onClick).padding(bottom = 8.dp),
+        // No clip here: it would cut the artwork's own drop shadow (most visible on the round artist tile,
+        // whose shadow reaches the tile's edge). Artwork clips the image to its shape itself.
+        modifier.clickable(enabled = enabled, onClick = onClick).padding(bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(label, style = HiveText.small, color = c.textDim, modifier = Modifier.padding(vertical = 8.dp))
