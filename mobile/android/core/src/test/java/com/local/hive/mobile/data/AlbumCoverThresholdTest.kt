@@ -26,4 +26,23 @@ class AlbumCoverThresholdTest {
         // 0 px (no embedded cover) must fall to the online lookup, not be mistaken for a kept cover.
         assertFalse(AlbumArtFetcher.coverIsSharpEnough(0))
     }
+
+    /**
+     * Grid and list requests must NOT trigger an online Apple Music lookup: a long scroll through a big
+     * library would otherwise queue hundreds behind the 2/second throttle and covers stop loading. Only a
+     * full-screen / now-playing request (>= [AlbumArtFetcher.ONLINE_LOOKUP_PX], or an unbounded ORIGINAL
+     * size) is worth the network fetch.
+     */
+    @Test fun onlyFullScreenRequestsFetchOnline() {
+        assertFalse(AlbumArtFetcher.wantsOnlineLookup(130))  // a 44 dp list row
+        assertFalse(AlbumArtFetcher.wantsOnlineLookup(256))  // the old thumbnail bar
+        assertFalse(AlbumArtFetcher.wantsOnlineLookup(520))  // a two-column Recently Added grid cell
+        assertFalse(AlbumArtFetcher.wantsOnlineLookup(999))
+    }
+
+    @Test fun nowPlayingSizedRequestsFetchOnline() {
+        assertTrue(AlbumArtFetcher.wantsOnlineLookup(1000))          // at the bar (album-detail header)
+        assertTrue(AlbumArtFetcher.wantsOnlineLookup(1440))          // a full-screen now-playing cover
+        assertTrue(AlbumArtFetcher.wantsOnlineLookup(Int.MAX_VALUE)) // an unbounded ORIGINAL request
+    }
 }

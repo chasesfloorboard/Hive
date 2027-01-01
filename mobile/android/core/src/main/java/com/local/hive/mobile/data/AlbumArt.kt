@@ -74,15 +74,20 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
         } else if (embedded != null && side > 0) {
             runCatching { writeAtomically(smallKept, embedded) }
         }
-        // Thumbnails never fire an online lookup (a grid would start hundreds): they show the embedded
-        // cover, or one already found online for this album, or nothing — never a folder image.
-        if (isThumbnail()) return@withContext when {
+        // Only a large (now-playing / full-screen) request fetches a cover online. Grid and list requests
+        // show the embedded cover (at whatever size), one already found online for this album, or nothing
+        // — they never touch the network, so scrolling a big library can't flood the throttled Apple
+        // lookup queue (the "covers load slower and slower, then stop loading at all" bug). A grid cell is
+        // ~520 px — well above the old 256 px thumbnail bar — so it used to count as a full request and
+        // fire a lookup per album. Once a full-screen view caches an online cover, onlineCoverVersion
+        // makes these smaller views retry and pick it up.
+        if (!wantsOnlineLookup(requestedLongestPx())) return@withContext when {
             side > 0 -> result(embedded!!)
             hq.length() > 0 -> result(hq.readBytes())
-            else -> throw IllegalStateException("No thumbnail for album $albumId")
+            else -> throw IllegalStateException("No cover for album $albumId")
         }
         if (coverIsSharpEnough(side)) return@withContext result(embedded!!)
-        // Coverless or low-res: the cover is looked up on Apple Music (same album, same artist) and kept.
+        // Coverless or low-res on a full-screen view: the cover is looked up on Apple Music (same album, same artist) and kept.
         // This is the only non-embedded source, and it's matched to the record, not to the folder.
         if (song != null) upgraded(song)?.let { online ->
             // A sharper copy of the same cover replaces a small one; a different picture never does.
@@ -109,9 +114,10 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
         return result(picture)
     }
 
-    private fun isThumbnail(): Boolean {
+    /** The longest side this request wants, in px (an unbounded/ORIGINAL size counts as the largest). */
+    private fun requestedLongestPx(): Int {
         fun px(d: coil3.size.Dimension) = (d as? coil3.size.Dimension.Pixels)?.px ?: Int.MAX_VALUE
-        return maxOf(px(options.size.width), px(options.size.height)) <= THUMBNAIL_PX
+        return maxOf(px(options.size.width), px(options.size.height))
     }
 
     internal data class Song(val uri: android.net.Uri, val album: String, val artist: String, val albumArtist: String = "", val folder: String = "", val modifiedMs: Long = 0L)
@@ -176,8 +182,14 @@ class AlbumArtFetcher(private val context: Context, private val albumId: Long, p
 
         /** Whether an embedded cover of [longestSide] px is sharp enough to keep as-is (at/above [SMALL]). */
         internal fun coverIsSharpEnough(longestSide: Int): Boolean = longestSide >= SMALL
-        /** Requests up to this size (a 44 dp row is ~130 px) take the thumbnail path. */
-        private const val THUMBNAIL_PX = 256
+        /**
+         * A request whose longest side is at least this (px) is a full-screen / now-playing view worth an
+         * online cover upgrade. Smaller grid and list requests (a 44 dp row is ~130 px; a two-column grid
+         * cell ~520 px) show the embedded cover at whatever size, or a placeholder, and never touch the
+         * network — so scrolling a large library can't flood the throttled Apple Music lookup queue.
+         */
+        internal const val ONLINE_LOOKUP_PX = 1000
+        internal fun wantsOnlineLookup(longestRequestedPx: Int): Boolean = longestRequestedPx >= ONLINE_LOOKUP_PX
         private val http by lazy { com.local.hive.mobile.data.defaultHttp() }
         private val lookups = Semaphore(2)
         private val albumLocks = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.sync.Mutex>()

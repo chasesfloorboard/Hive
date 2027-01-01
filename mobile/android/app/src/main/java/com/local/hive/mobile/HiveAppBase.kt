@@ -52,6 +52,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+import okio.Path.Companion.toOkioPath
 
 /**
  * The edition-agnostic core of the Hive application: the library database, Hive Link sync, playback, theme,
@@ -109,8 +110,18 @@ abstract class HiveAppBase : Application(), coil3.SingletonImageLoader.Factory, 
             add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { com.local.hive.mobile.data.defaultHttp() }))
         }
         // Room for many full-size covers, so ones already seen come back sharp instead of reloading.
-        // Generous, so a fast scroll back up stays an instant in-memory hit rather than a re-decode.
-        .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.45).build() }
+        // 0.30 (was 0.45): a two-column Recently Added grid of full-quality covers on a ~256 MB heap was
+        // thrashing the GC and could OOM-kill Hive; a disk cache now backs scroll-back so a memory miss is
+        // a fast on-disk re-read, not a MediaStore re-extract.
+        .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.30).build() }
+        // Persist decoded covers across memory pressure and restarts, so a long scroll through a big
+        // library keeps showing art instead of dropping to placeholders once the memory cache evicts.
+        .diskCache {
+            coil3.disk.DiskCache.Builder()
+                .directory(java.io.File(cacheDir, "coil-covers").toOkioPath())
+                .maxSizeBytes(256L * 1024 * 1024)
+                .build()
+        }
         .build()
 
     /** Hive's background work. An error in one task is written to the crash log; Hive carries on. */
