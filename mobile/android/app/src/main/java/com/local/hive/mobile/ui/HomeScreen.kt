@@ -407,10 +407,12 @@ private fun albumSections(albums: List<AlbumSummary>, sort: AlbumSort, perfectId
         AlbumSort.Name -> listOf("" to albums)
         AlbumSort.Artist -> listOf("" to LibrarySort.sorted(albums, compareBy { it.year }) { it.artist })
         AlbumSort.Added -> listOf("" to albums.sortedByDescending { it.added })
-        // Perfect albums (every track loved) grouped at the top, the rest below.
+        // Perfect albums (every track loved) grouped at the top, the rest below. The top group needs no
+        // heading -- the sort is already named "Perfect" in the bar above, so a "Perfect" heading here just
+        // says it twice; only the "Other albums" divider earns its place.
         AlbumSort.Perfect -> albums.partition { it.albumId in perfectIds }.let { (perfect, rest) ->
             listOfNotNull(
-                ("Perfect" to LibrarySort.sorted(perfect) { it.album }).takeIf { perfect.isNotEmpty() },
+                ("" to LibrarySort.sorted(perfect) { it.album }).takeIf { perfect.isNotEmpty() },
                 ("Other albums" to rest).takeIf { rest.isNotEmpty() },
             )
         }
