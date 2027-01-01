@@ -26,6 +26,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.pager.HorizontalPager
@@ -97,8 +98,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -583,7 +588,29 @@ private fun CoverTileRow(
     modifier: Modifier = Modifier,
     onOpen: (ServiceCard) -> Unit,
 ) {
-    LazyRow(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(gap)) {
+    val listState = rememberLazyListState()
+    LazyRow(
+        modifier.fillMaxWidth()
+            // Soft-fade whichever edge still has tiles to scroll to, instead of a hard clip at the screen edge.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val w = size.width.coerceAtLeast(1f)
+                val fade = (24.dp.toPx() / w).coerceIn(0f, 0.2f)
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to (if (listState.canScrollBackward) Color.Transparent else Color.Black),
+                        fade to Color.Black,
+                        1f - fade to Color.Black,
+                        1f to (if (listState.canScrollForward) Color.Transparent else Color.Black),
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+        state = listState,
+        contentPadding = PaddingValues(horizontal = edgePadding),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+    ) {
         items(cards, key = { it.url }) { card ->
             CoverCard(card.artwork.ifBlank { null }, card.name, card.subtitle, Modifier.width(cardWidth), fallback, aspect = if (squareCrop) 1f else card.aspect, minTitleLines = minTitleLines) { onOpen(card) }
         }
