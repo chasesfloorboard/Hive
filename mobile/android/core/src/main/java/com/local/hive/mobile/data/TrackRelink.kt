@@ -62,16 +62,20 @@ object TrackRelink {
     }
 
     /**
-     * A song can't be played before it was added, so the earliest play we have
-     * recorded is a hard upper bound on its add date. This pulls back a date a
-     * rewrite already pushed forward even when [keepAdded] had no earlier record
-     * to fall back on (the stored date was itself already wrong, or the song was
-     * just found under a new number) -- and, running every scan, it repairs the
-     * library in place. [earliestPlay] maps a song's number to its first play.
+     * A song can't have been played OR loved before it was added, so the earliest moment we have any
+     * record of it -- a play, a Love, a Recently-played entry -- is a hard upper bound on its add date.
+     * This pulls back a date a rewrite already pushed forward even when [keepAdded] had no earlier record
+     * to fall back on (the stored date was itself already wrong, or the song was just found under a new
+     * number) -- and, running every scan, it repairs the library in place.
+     *
+     * Using Love as a bound matters on a phone that writes tags into the files (Love, or the PC's copy
+     * coming back through the mirror): that rewrite redates the file today under a new number, so a song
+     * you liked long ago would wrongly top Recently added -- but the Love's own timestamp proves it was
+     * already here, and pulls the date back. [earliestSeen] maps a song's number to that earliest record.
      */
-    fun clampToEarliestPlay(scanned: List<Track>, earliestPlay: Map<Long, Long>): List<Track> =
+    fun clampToEarliestSeen(scanned: List<Track>, earliestSeen: Map<Long, Long>): List<Track> =
         scanned.map { t ->
-            val first = earliestPlay[t.id] ?: 0L
+            val first = earliestSeen[t.id] ?: 0L
             if (first in 1 until t.dateAdded) t.copy(dateAdded = first) else t
         }
 }

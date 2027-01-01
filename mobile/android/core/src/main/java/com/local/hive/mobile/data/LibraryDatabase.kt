@@ -424,8 +424,8 @@ interface LibraryDao {
         upsertLostTracks(existing.values.filter { it.id !in scanned && it.id !in r.moved && it.id !in r.aside }.map { LostTrack.of(it) })
         forgetLostWithoutThings()
         if (tracks.isEmpty()) { deleteAllTracks(); return existing.size }
-        val earliestPlay = earliestPlays().associate { it.trackId to it.firstPlayed }
-        val tracks = TrackRelink.clampToEarliestPlay(TrackRelink.keepAdded(existing, lostById, r, tracks), earliestPlay)
+        val earliestSeen = earliestSeen().associate { it.trackId to it.firstPlayed }
+        val tracks = TrackRelink.clampToEarliestSeen(TrackRelink.keepAdded(existing, lostById, r, tracks), earliestSeen)
         // SQLite caps bound parameters, so writes and deletes go in chunks.
         val changed = tracks.filter { existing[it.id] != it }
         changed.chunked(500).forEach { upsertTracks(it) }
@@ -837,6 +837,22 @@ interface LibraryDao {
     /** Each song's first recorded play, a hard upper bound on when it was added. */
     @Query("SELECT trackId, MIN(playedAt) AS firstPlayed FROM plays WHERE playedAt > 0 GROUP BY trackId")
     suspend fun earliestPlays(): List<TrackFirstPlay>
+
+    /**
+     * The earliest moment we have any record of each song -- first play, when it was Loved, or a
+     * Recently-played entry -- a hard upper bound on its add date (see [TrackRelink.clampToEarliestSeen]).
+     * Love matters most here: liking a song rewrites its file (or the PC's re-tagged copy returns through
+     * the mirror), which redates it today, so the Love timestamp is what keeps an old favourite from
+     * wrongly topping Recently added. History keys are track numbers as text; non-numeric ones are skipped.
+     */
+    @Query(
+        "SELECT id AS trackId, MIN(at) AS firstPlayed FROM (" +
+            "SELECT trackId AS id, playedAt AS at FROM plays WHERE playedAt > 0 " +
+            "UNION ALL SELECT trackId AS id, changedAt AS at FROM love WHERE loved = 1 AND changedAt > 0 " +
+            "UNION ALL SELECT CAST(key AS INTEGER) AS id, playedAt AS at FROM history WHERE key GLOB '[0-9]*' AND playedAt > 0" +
+            ") GROUP BY id"
+    )
+    suspend fun earliestSeen(): List<TrackFirstPlay>
 
     /** Every song's play count, for Auto DJ. */
     @Query("SELECT t.id AS trackId, " + PLAYS_OF_T + " AS plays FROM tracks t WHERE t.id IN (SELECT trackId FROM plays UNION SELECT trackId FROM pc_match WHERE pcPlays > 0)")

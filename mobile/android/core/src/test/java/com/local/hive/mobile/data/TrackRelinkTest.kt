@@ -58,19 +58,28 @@ class TrackRelinkTest {
     @Test fun playingBeforeTheAddDatePullsItBack() {
         fun d(x: Track, at: Long) = x.copy(dateAdded = at)
         val scanned = listOf(
-            d(t(1, "Restamped"), 100_000), // dated today, but we played it long ago
-            d(t(2, "Genuine"), 100_000),   // dated today, played after -> stays
-            d(t(3, "Unplayed"), 100_000),  // no play history -> untouched
+            d(t(1, "Restamped"), 100_000), // dated today, but we saw it long ago
+            d(t(2, "Genuine"), 100_000),   // dated today, first seen after -> stays
+            d(t(3, "Unseen"), 100_000),    // no record at all -> untouched
         )
-        val earliestPlay = mapOf(1L to 40_000L, 2L to 120_000L)
-        val out = TrackRelink.clampToEarliestPlay(scanned, earliestPlay).associate { it.id to it.dateAdded }
+        val earliestSeen = mapOf(1L to 40_000L, 2L to 120_000L)
+        val out = TrackRelink.clampToEarliestSeen(scanned, earliestSeen).associate { it.id to it.dateAdded }
         assertEquals(mapOf(1L to 40_000L, 2L to 100_000L, 3L to 100_000L), out)
     }
 
-    @Test fun clampIgnoresMissingOrZeroPlays() {
+    @Test fun likingAnOldSongDoesntMakeItRecentlyAdded() {
+        // The real bug: a liked song's file is rewritten and redated today under a new number, but the
+        // Love's own timestamp (earliest-seen, no play needed) proves it was already here and pulls it back.
+        fun d(x: Track, at: Long) = x.copy(dateAdded = at)
+        val scanned = listOf(d(t(10868, "Geez louise"), 99_000)) // rewritten, dated "today"
+        val earliestSeen = mapOf(10868L to 12_000L)              // only record is the Love, from long ago
+        assertEquals(12_000L, TrackRelink.clampToEarliestSeen(scanned, earliestSeen).single().dateAdded)
+    }
+
+    @Test fun clampIgnoresMissingOrZeroRecords() {
         fun d(x: Track, at: Long) = x.copy(dateAdded = at)
         val scanned = listOf(d(t(1, "A"), 50_000))
-        assertEquals(50_000L, TrackRelink.clampToEarliestPlay(scanned, emptyMap()).single().dateAdded)
-        assertEquals(50_000L, TrackRelink.clampToEarliestPlay(scanned, mapOf(1L to 0L)).single().dateAdded)
+        assertEquals(50_000L, TrackRelink.clampToEarliestSeen(scanned, emptyMap()).single().dateAdded)
+        assertEquals(50_000L, TrackRelink.clampToEarliestSeen(scanned, mapOf(1L to 0L)).single().dateAdded)
     }
 }
