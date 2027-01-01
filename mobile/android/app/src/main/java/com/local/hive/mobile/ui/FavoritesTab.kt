@@ -124,7 +124,7 @@ private fun FavoriteViewPicker(view: FavoriteView, counts: Map<FavoriteView, Int
     var open by remember { mutableStateOf(false) }
     Box(Modifier.padding(start = 10.dp, top = 6.dp, bottom = 2.dp)) {
         Row(Modifier.height(44.dp).clip(HiveShape.pill).clickable { open = true }.padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(view.label, style = HiveText.rowStrong.copy(fontSize = 19.sp), color = c.text)
+            Text(view.label, style = HiveText.sectionTitle, color = c.text)
             Icon(Icons.Rounded.ArrowDropDown, "Show favorite tracks, albums or artists", tint = c.textDim, modifier = Modifier.size(24.dp))
         }
         HiveMenu(open, { open = false }) {

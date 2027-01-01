@@ -68,6 +68,8 @@ object HiveText {
     val viewTitle = s(24, FontWeight.Bold, -0.01f, 29)
     val heroTitle = s(22, FontWeight.Bold, 0.01f, 27)
     val npTitle = s(22, FontWeight.Bold, 0.01f, 27)
+    // A library tab's top heading (the sort/view dropdown label, "My playlists"): one size across every tab.
+    val sectionTitle = s(19, FontWeight.Medium, 0f, 19)
     val year = s(16, FontWeight.SemiBold, 0.01f)
     val cardTitle = s(14, FontWeight.SemiBold, 0f, 18)
     val cardSub = s(13, FontWeight.Normal, 0f, 16)

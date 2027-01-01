@@ -319,9 +319,9 @@ fun <T> ListHeader(
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (sort != null) Box {
-            Row(Modifier.height(40.dp).clip(HiveShape.pill).clickable { open = true }.padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label(sort), style = HiveText.rowStrong, color = c.text)
-                Icon(Icons.Rounded.ArrowDropDown, "Sort", tint = c.textDim, modifier = Modifier.size(22.dp))
+            Row(Modifier.height(44.dp).clip(HiveShape.pill).clickable { open = true }.padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label(sort), style = HiveText.sectionTitle, color = c.text)
+                Icon(Icons.Rounded.ArrowDropDown, "Sort", tint = c.textDim, modifier = Modifier.size(24.dp))
             }
             HiveMenu(open, { open = false }) {
                 Text("Sort by", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 4.dp))
@@ -720,7 +720,7 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
             // The tab's heading, at the very top like the other tabs' headers, above the auto-playlist cards.
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("My playlists", style = HiveText.year, color = Hive.colors.text, modifier = Modifier.weight(1f))
+                    Text("My playlists", style = HiveText.sectionTitle, color = Hive.colors.text, modifier = Modifier.weight(1f))
                     BarIcon(Icons.Rounded.FileOpen, "Import M3U", { importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*")) })
                 }
             }

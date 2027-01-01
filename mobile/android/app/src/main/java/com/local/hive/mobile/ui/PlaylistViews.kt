@@ -85,9 +85,9 @@ fun SongsHeader(
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            Row(Modifier.height(40.dp).clip(HiveShape.pill).clickable { open = true }.padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(view.label, style = HiveText.rowStrong, color = c.text)
-                Icon(Icons.Rounded.ArrowDropDown, "Show tracks, albums or artists, and their order", tint = c.textDim, modifier = Modifier.size(22.dp))
+            Row(Modifier.height(44.dp).clip(HiveShape.pill).clickable { open = true }.padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(view.label, style = HiveText.sectionTitle, color = c.text)
+                Icon(Icons.Rounded.ArrowDropDown, "Show tracks, albums or artists, and their order", tint = c.textDim, modifier = Modifier.size(24.dp))
             }
             HiveMenu(open, { open = false }) {
                 Text("Show", style = HiveText.small, color = c.textDim, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 4.dp))
