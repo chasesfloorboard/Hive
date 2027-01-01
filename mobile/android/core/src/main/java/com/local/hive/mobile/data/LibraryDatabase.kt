@@ -363,6 +363,15 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks ORDER BY dateAdded DESC LIMIT :limit")
     fun recentlyAdded(limit: Int): Flow<List<Track>>
 
+    /** The whole library, newest first, fetched once -- for the Recently added tile's long-press Auto DJ,
+     *  so the tile itself needn't hold every track just to start a shuffle from it. */
+    @Query("SELECT * FROM tracks ORDER BY dateAdded DESC LIMIT :limit")
+    suspend fun recentlyAddedNow(limit: Int): List<Track>
+
+    /** How many songs are on the phone -- for the Recently added tile's count, without loading them all. */
+    @Query("SELECT COUNT(*) FROM tracks")
+    fun trackCount(): Flow<Int>
+
     @Query(
         "SELECT albumId, album, " +
             "CASE WHEN MAX(albumArtist) != '' THEN MAX(albumArtist) ELSE MAX(artist) END AS artist, " +

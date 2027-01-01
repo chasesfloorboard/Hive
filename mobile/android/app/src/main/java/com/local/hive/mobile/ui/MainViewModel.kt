@@ -140,8 +140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.flowOn(Dispatchers.Default).state(emptyMap())
     val folders: StateFlow<List<NamedCount>> = dao.folders().state(emptyList())
-    // Recently added keeps going: the whole library, newest first (it stopped at 100).
+    // Recently added keeps going: the whole library, newest first (it stopped at 100). Only the Recently
+    // added SCREEN subscribes this (the whole library); the Playlists tile uses the cheap count + preview
+    // below instead of holding every track just to show "N tracks" and four covers.
     val recentlyAdded = dao.recentlyAdded(Int.MAX_VALUE).state(emptyList())
+    val recentCount: StateFlow<Int> = dao.trackCount().state(0)
+    val recentPreview: StateFlow<List<Track>> = dao.recentlyAdded(24).state(emptyList())
+    /** The whole library, newest first, fetched once for the tile's long-press Auto DJ. */
+    suspend fun recentlyAddedNow(): List<Track> = dao.recentlyAddedNow(Int.MAX_VALUE)
     val mostPlayed = dao.mostPlayed(AUTO_PLAYLIST_SIZE).state(emptyList())
     val topMostPlayed = dao.mostPlayed(25).state(emptyList())
     /** The single most-played album and most-played artist, independent of each other, for the Most Played header.

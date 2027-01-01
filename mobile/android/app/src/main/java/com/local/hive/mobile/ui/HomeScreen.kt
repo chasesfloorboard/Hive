@@ -684,7 +684,8 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val likedStreams by vm.streamFavorites.collectAsStateWithLifecycle()
     val favoritedAt by vm.favoritedAt.collectAsStateWithLifecycle()
-    val recent by vm.recentlyAdded.collectAsStateWithLifecycle()
+    val recentCount by vm.recentCount.collectAsStateWithLifecycle()
+    val recentPreview by vm.recentPreview.collectAsStateWithLifecycle()
     val most by vm.mostPlayed.collectAsStateWithLifecycle()
     val played by vm.recentlyPlayed.collectAsStateWithLifecycle()
     val rated by vm.topRated.collectAsStateWithLifecycle()
@@ -711,7 +712,7 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
     LaunchedEffect(note) { if (note != null) { kotlinx.coroutines.delay(4_000); note = null } }
     val smart = listOf(
         Triple(AutoPlaylist.Favorites, favorites, Icons.Rounded.Favorite),
-        Triple(AutoPlaylist.RecentlyAdded, recent, Icons.Rounded.NewReleases),
+        Triple(AutoPlaylist.RecentlyAdded, recentPreview, Icons.Rounded.NewReleases),
         Triple(AutoPlaylist.MostPlayed, most.take(25), Icons.Rounded.TrendingUp),
     )
     Box(Modifier.fillMaxSize()) {
@@ -720,10 +721,14 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Favorites counts the liked streamed songs it lists too.
                     // Holding a card opens the playlist's menu, as holding a playlist does.
-                    items(smart) { (kind, tracks, icon) -> SmartCard(kind.title, countOf(tracks.size + if (kind == AutoPlaylist.Favorites) likedStreams.size else 0, "track"),
+                    items(smart) { (kind, tracks, icon) ->
+                        // Recently added shows the whole-library count and starts Auto DJ from a one-shot fetch,
+                        // so the tile needn't hold every track; its covers come from a small preview list.
+                        val count = if (kind == AutoPlaylist.RecentlyAdded) recentCount else tracks.size + if (kind == AutoPlaylist.Favorites) likedStreams.size else 0
+                        SmartCard(kind.title, countOf(count, "track"),
                         (if (kind == AutoPlaylist.Favorites) images[com.local.hive.mobile.data.PlaylistImages.FAVORITES] else images["auto:${kind.name}"])?.let { listOf<Any>(it) }
                             ?: if (kind == AutoPlaylist.Favorites) favoritesCovers(tracks, likedStreams, favoritedAt) else mosaicCovers(tracks), icon,
-                        onLongClick = { nav.collection(AutoDjRequest(kind.title) { tracks }) }) { nav.openPlaylist(kind) } }
+                        onLongClick = { nav.collection(if (kind == AutoPlaylist.RecentlyAdded) AutoDjRequest(kind.title) { vm.recentlyAddedNow() } else AutoDjRequest(kind.title) { tracks }) }) { nav.openPlaylist(kind) } }
                     // Recently played holds streamed songs too, so it's built from its rows.
                     item { SmartCard(AutoPlaylist.RecentlyPlayed.title, countOf(played.size, "track"), played.mapNotNull { it.art }.distinct().take(4), Icons.Rounded.History,
                         onLongClick = { nav.collection(AutoDjRequest(AutoPlaylist.RecentlyPlayed.title) { played.mapNotNull { it.track } }) }) { nav.openPlaylist(AutoPlaylist.RecentlyPlayed) } }
