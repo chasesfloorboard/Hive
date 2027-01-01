@@ -103,6 +103,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -589,6 +590,10 @@ private fun CoverTileRow(
     onOpen: (ServiceCard) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    // Ease each edge's fade in/out instead of snapping it with the scroll boolean, so it doesn't pop on the
+    // frame the row becomes scrollable or a tile first reaches the edge.
+    val leftFade by animateFloatAsState(if (listState.canScrollBackward) 1f else 0f, tween(220), label = "leftFade")
+    val rightFade by animateFloatAsState(if (listState.canScrollForward) 1f else 0f, tween(220), label = "rightFade")
     LazyRow(
         modifier.fillMaxWidth()
             // Soft-fade whichever edge still has tiles to scroll to, instead of a hard clip at the screen edge.
@@ -597,12 +602,14 @@ private fun CoverTileRow(
                 drawContent()
                 val w = size.width.coerceAtLeast(1f)
                 val fade = (24.dp.toPx() / w).coerceIn(0f, 0.2f)
+                // Color.Black keeps the pixel (DstIn); Transparent erases it. lerp ramps the edge alpha so
+                // the fade grows/shrinks smoothly as leftFade/rightFade animate between 0 and 1.
                 drawRect(
                     Brush.horizontalGradient(
-                        0f to (if (listState.canScrollBackward) Color.Transparent else Color.Black),
+                        0f to lerp(Color.Black, Color.Transparent, leftFade),
                         fade to Color.Black,
                         1f - fade to Color.Black,
-                        1f to (if (listState.canScrollForward) Color.Transparent else Color.Black),
+                        1f to lerp(Color.Black, Color.Transparent, rightFade),
                     ),
                     blendMode = BlendMode.DstIn,
                 )
