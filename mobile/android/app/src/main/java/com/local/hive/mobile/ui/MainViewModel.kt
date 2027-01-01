@@ -66,7 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val tracks = trackRows.map { list -> LibrarySort.sorted(list) { it.title } }.flowOn(Dispatchers.Default).state(emptyList())
     val favorites = dao.lovedTracks().state(emptyList())
     /** When each favorite was favorited, for ordering Favorites with liked streamed songs among them. */
-    val favoritedAt: StateFlow<Map<Long, Long>> = dao.loveStates().map { l -> l.filter { it.loved }.associate { it.trackId to it.changedAt } }.state(emptyMap())
+    val favoritedAt: StateFlow<Map<Long, Long>> = dao.loveStates().map { l -> l.filter { it.loved }.associate { it.trackId to it.changedAt } }.flowOn(Dispatchers.Default).state(emptyMap())
     /**
      * Liked Apple Music and Spotify songs (shared with Hive on the PC) that aren't favorite files on this phone,
      * each with when it was liked: Favorites lists them with the rest, and they stream as any streamed song does.
@@ -91,8 +91,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun streamsNotOnDevice(streams: List<StreamTrack>): List<StreamTrack> =
         streams.distinctBy { it.key }.filter { !it.key.startsWith("pc:") && localMatch(it) == null }
-    val lovedIds: StateFlow<Set<Long>> = dao.loveStates().map { list -> list.filter { it.loved }.mapTo(HashSet()) { it.trackId } }.state(emptySet())
-    val favoriteAlbumKeys: StateFlow<Set<String>> = dao.favoriteAlbums().map { list -> list.mapTo(HashSet()) { it.key } }.state(emptySet())
+    val lovedIds: StateFlow<Set<Long>> = dao.loveStates().map { list -> list.filter { it.loved }.mapTo(HashSet()) { it.trackId } }.flowOn(Dispatchers.Default).state(emptySet())
+    val favoriteAlbumKeys: StateFlow<Set<String>> = dao.favoriteAlbums().map { list -> list.mapTo(HashSet()) { it.key } }.flowOn(Dispatchers.Default).state(emptySet())
     val albums: StateFlow<List<AlbumSummary>> = dao.albums().map { list -> LibrarySort.sorted(list) { it.album } }.flowOn(Dispatchers.Default).state(emptyList())
     /**
      * Real albums (named, 2+ tracks) and their track ids — the costly part of the
@@ -257,7 +257,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun allPlayCounts(): Map<Long, Int> = dao.playCounts().associate { it.trackId to it.plays }
 
     // ---- ratings ----
-    val ratings: StateFlow<Map<Long, Float>> = dao.ratings().map { list -> list.associate { it.trackId to it.stars } }.state(emptyMap())
+    val ratings: StateFlow<Map<Long, Float>> = dao.ratings().map { list -> list.associate { it.trackId to it.stars } }.flowOn(Dispatchers.Default).state(emptyMap())
     val topRated = dao.ratedAtLeast(4f).state(emptyList())
     /** Sets a song's stars; 0 clears it. */
     fun rate(trackId: Long, stars: Float) = viewModelScope.launch {
