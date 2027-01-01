@@ -710,6 +710,30 @@ fun <T> rememberComputed(initial: T, vararg keys: Any?, compute: () -> T): andro
     }
 
 /**
+ * Like [rememberComputed], but seeds the first frame from [cache] (held by the ViewModel, so it
+ * outlives this screen) instead of computing synchronously. Returning to a tab shows the last
+ * result instantly, and the heavy pass still runs on [kotlinx.coroutines.Dispatchers.Default] —
+ * so pre-composing a neighbouring page (beyondViewportPageCount) no longer groups/sorts the whole
+ * library on the main thread mid-swipe, which was stalling the fling. [empty] shows only the very
+ * first time, before anything has been computed and cached.
+ */
+@Composable
+fun <T> rememberCached(
+    cache: MutableMap<String, Any?>,
+    cacheKey: String,
+    empty: T,
+    vararg keys: Any?,
+    compute: () -> T,
+): androidx.compose.runtime.State<T> {
+    @Suppress("UNCHECKED_CAST")
+    val seed = (cache[cacheKey] as? T) ?: empty
+    return androidx.compose.runtime.produceState(seed, cacheKey, *keys) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { compute() }
+            .also { cache[cacheKey] = it }
+    }
+}
+
+/**
  * Hive's mark as the app icon draws it (a hexagon with the H cut from it),
  * in the theme's colours: the hexagon in the accent, the H readable on it.
  */

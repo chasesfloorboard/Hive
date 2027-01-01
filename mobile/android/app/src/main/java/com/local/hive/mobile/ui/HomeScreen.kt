@@ -342,9 +342,10 @@ private fun AlbumsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp) {
     val albums by vm.albums.collectAsStateWithLifecycle()
     val perfectIds by vm.perfectAlbumIds.collectAsStateWithLifecycle()
     var sort by rememberSetting("sort.albums", AlbumSort.Year)
-    // Worked out right away the first time (not empty while a background sort runs), so coming back from an
-    // album finds the rows already there and the list keeps its place instead of jumping to the top.
-    val sections by rememberComputed(remember { albumSections(albums, sort, perfectIds) }, albums, sort, perfectIds) {
+    // Grouped off the main thread, but seeded from the ViewModel's cache so coming back from an album finds the
+    // rows already there (list keeps its place, no empty flash) — without re-sorting the whole library on the
+    // main thread, which stalled the swipe when the pager pre-composed this page mid-fling.
+    val sections by rememberCached(vm.tabCache, "albums:${sort.name}", emptyList(), albums, sort, perfectIds) {
         albumSections(albums, sort, perfectIds)
     }
     val list = rememberLazyListState()

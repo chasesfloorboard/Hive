@@ -42,6 +42,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun <T> Flow<T>.state(initial: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
+    /** Seeds for [rememberCached]: the last result of each heavy tab derivation (album sections, liked
+     *  albums/artists). Held here so it outlives a screen, letting a returning tab paint instantly without
+     *  recomputing on the main thread. Never holds nulls, so [java.util.concurrent.ConcurrentHashMap] is fine. */
+    val tabCache: MutableMap<String, Any?> = java.util.concurrent.ConcurrentHashMap()
+
     /** Whether Hive may read this phone's music. The empty states read it so that, when it's denied, they
      *  offer the permission instead of a misleading "no music here yet". MainActivity keeps it current and
      *  owns the actual OS request (set via [requestAudioPermission]). */

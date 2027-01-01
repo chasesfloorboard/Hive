@@ -151,10 +151,11 @@ internal fun FavoritesTab(vm: MainViewModel, nav: HomeNavigation, actions: Track
     val tracks by rememberComputed(allTracks, allTracks, q) { if (q.isEmpty()) allTracks else allTracks.filter { LibrarySort.matches("${it.title} ${it.artist} ${it.album}", q) } }
     val streams by rememberComputed(allStreams, allStreams, q) { if (q.isEmpty()) allStreams else allStreams.filter { (s, _) -> LibrarySort.matches("${s.title} ${s.artist} ${s.album}", q) } }
     // Every album and artist with a song you've favorited, the most favorited first (newest-liked tie-break).
-    // Worked out synchronously for the first frame (not left empty while the background pass runs), so coming
-    // back from an album finds the rows already there and the list keeps its place instead of jumping to the top.
-    val likedAlbums by rememberComputed(remember { likedAlbumsOf(allTracks, favoritedAt, q) }, allTracks, favoritedAt, q) { likedAlbumsOf(allTracks, favoritedAt, q) }
-    val likedArtists by rememberComputed(remember { likedArtistsOf(allTracks, favoritedAt, q) }, allTracks, favoritedAt, q) { likedArtistsOf(allTracks, favoritedAt, q) }
+    // Worked out off the main thread but seeded from the ViewModel's cache, so coming back from an album finds
+    // the rows already there (keeps its place, no flash) without grouping the whole favourites set on the main
+    // thread — the synchronous version stalled swipes when the pager pre-composed this page.
+    val likedAlbums by rememberCached(vm.tabCache, "fav.albums", emptyList(), allTracks, favoritedAt, q) { likedAlbumsOf(allTracks, favoritedAt, q) }
+    val likedArtists by rememberCached(vm.tabCache, "fav.artists", emptyList(), allTracks, favoritedAt, q) { likedArtistsOf(allTracks, favoritedAt, q) }
     // A new setting name, so everyone starts on the Favorites page itself.
     var view by rememberSetting("view.favorites.v2", FavoriteView.Home)
     val tiles by vm.favoriteTiles.collectAsStateWithLifecycle()
