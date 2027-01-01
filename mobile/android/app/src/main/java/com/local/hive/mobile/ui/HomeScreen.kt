@@ -216,7 +216,10 @@ fun HomeScreen(vm: MainViewModel, nav: HomeNavigation, actions: TrackActions, bo
             }
         }
         Spacer(Modifier.height(4.dp))
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 0, key = { tabs.getOrNull(it)?.name ?: it }) { page ->
+        // Keep the next tab composed before the swipe reaches it, so it's ready instead of building
+        // mid-swipe and "falling behind" (lazy lists inside still only compose their visible rows, and the
+        // Visualizer tab no-ops while it isn't current, so the extra neighbour is cheap).
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { tabs.getOrNull(it)?.name ?: it }) { page ->
             when (tabs.getOrNull(page)) {
                 HomeTab.Favorites -> FavoritesTab(vm, nav, actions, bottomPadding)
                 HomeTab.Playlists -> PlaylistsTab(vm, nav, bottomPadding) { naming = true }

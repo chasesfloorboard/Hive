@@ -13,6 +13,7 @@ import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import com.local.hive.mobile.ui.HiveRoot
 import com.local.hive.mobile.ui.MainViewModel
+import com.local.hive.mobile.ui.requestHighestRefreshRate
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -63,6 +64,9 @@ class MainActivity : ComponentActivity() {
     // Opening Hive looks for an update: from the PC when it's reachable, else GitHub (every 10 minutes at most).
     override fun onResume() {
         super.onResume()
+        // Drive the window at the panel's top refresh rate (e.g. 120 Hz on a Pixel) so tab swipes,
+        // the pager and animations are smooth instead of locked to 60 Hz.
+        requestHighestRefreshRate()
         vm.refreshAudioPermission()   // self-correct the empty state after a trip to system settings
         // Hive Clean (Play Store) never self-updates; only Hive Mobile pulls from the PC/GitHub.
         (application as HiveApp).let { if (it.selfUpdates) it.appUpdater.checkAnywhere() }
