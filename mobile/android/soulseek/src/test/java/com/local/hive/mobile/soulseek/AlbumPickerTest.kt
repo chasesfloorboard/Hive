@@ -178,6 +178,29 @@ class AlbumPickerTest {
         assertTrue(AlbumPicker.candidates("Wheatus", wanted, listOf(cleanAlbumVersion), Quality.Mp3, album = "Wheatus").isEmpty())
     }
 
+    @Test fun aMaskedLibraryTitleStillMatchesAndDownloadsTheExplicitRelease() {
+        // The "Rich N****z" bug: the user's own library entry is the censored Apple title. That masked title
+        // must NOT switch off clean-rejection (wantsCleanEdit), AND it must still match the real uncensored file
+        // on a peer (maskedTitleRegex) so the explicit copy is downloaded from Soulseek instead of falling
+        // through to a clean copy or the YouTube fallback.
+        val wanted = listOf(WantedTrack("Villuminati", 214_000), WantedTrack("Rich N****z", 276_000))
+        val cleanPeer = SearchResult("cleanPeer", 1, listOf(
+            SharedFile("music\\J. Cole\\Born Sinner (Deluxe Version)\\01 J. Cole - Villuminati.m4a", 1, 256, 214),
+            // The exact censored filename Windows rips produce ("*" is an illegal filename char).
+            SharedFile("music\\J. Cole\\Born Sinner (Deluxe Version)\\09 J. Cole - Rich N____z.m4a", 1, 256, 276),
+        ), freeSlot = true, speed = 10_000_000, queue = 0)
+        val explicitPeer = SearchResult("explicitPeer", 1, listOf(
+            SharedFile("share\\J. Cole - Born Sinner (Deluxe)\\01 - Villuminati.flac", 1, 900, 214, bitDepth = 16),
+            SharedFile("share\\J. Cole - Born Sinner (Deluxe)\\09 - Rich Niggaz.flac", 1, 900, 276, bitDepth = 16),
+        ), freeSlot = true, speed = 1_000_000, queue = 0)
+
+        val picks = AlbumPicker.candidates("J. Cole", wanted, listOf(cleanPeer, explicitPeer), album = "Born Sinner (Deluxe Version)")
+        assertEquals("explicitPeer", picks.first().user)
+        assertTrue("track 9 is the uncensored 'Rich Niggaz'", picks.first().files[1]!!.name.contains("Rich Niggaz"))
+        // The censored peer is dropped (its track 9 is rejected, so it no longer covers the album).
+        assertTrue("no censored copy is offered for track 9", picks.none { it.files[1]?.name?.contains("N____z") == true })
+    }
+
     @Test fun aSingleSongComesFromItsOwnAlbumNotACompilation() {
         // The reported bug: downloading a song off its album pulled it from a '90s compilation instead,
         // because a fast free-slot FLAC on the comp outranked the real album. The song keeps its release.

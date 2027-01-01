@@ -6,6 +6,8 @@ import com.local.hive.mobile.data.hasDerivativeKeywords
 import com.local.hive.mobile.data.hasExplicitKeywords
 import com.local.hive.mobile.data.isCleanMismatch
 import com.local.hive.mobile.data.isDerivativeMismatch
+import com.local.hive.mobile.data.maskedTitleRegex
+import com.local.hive.mobile.data.wantsCleanEdit
 import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.ln
@@ -60,7 +62,10 @@ object AlbumPicker {
         if (wanted.isEmpty()) return emptyList()
         val single = wanted.size == 1
         val wantedDerivative = hasDerivativeKeywords(album) || wanted.any { hasDerivativeKeywords(it.title) } || hasDerivativeKeywords(artist)
-        val wantedClean = hasCleanKeywords(album) || wanted.any { hasCleanKeywords(it.title) } || hasCleanKeywords(artist)
+        // Only a deliberate "(Clean)"/"radio edit" in the wanted release turns off clean-rejection — a
+        // symbol-masked title ("Rich N****z") in the user's own library entry must NOT (see [wantsCleanEdit]),
+        // or the whole album silently accepts censored copies.
+        val wantedClean = wantsCleanEdit(album) || wanted.any { wantsCleanEdit(it.title) } || wantsCleanEdit(artist)
         // The song has a proper album of its own (and the user isn't deliberately downloading a compilation):
         // prefer the folder that IS that album, and keep compilations as a last resort — a song keeps its release.
         val albumKnown = album.isNotBlank() && !hasCompilationKeywords(album)
@@ -131,13 +136,17 @@ object AlbumPicker {
         wanted.forEachIndexed { i, w ->
             val t = norm(w.title)
             if (t.isEmpty()) return@forEachIndexed
+            // A masked wanted title ("Rich N****z" -> "richnz") won't substring-match the real uncensored file
+            // ("Rich Niggaz" -> "richniggaz"), so the mask becomes a wildcard ("richn.*z"). The clean copy is
+            // already turned away by the hasCleanKeywords filter below, so this only ever lands on the explicit.
+            val maskRe = maskedTitleRegex(w.title)
             val best = files.indices.filter { j ->
                 !used[j] && lengthOk(w, files[j]) &&
                 !isDerivativeMismatch(w.title, files[j].name, wantedAllowed = wantedDerivative) &&
                 (wantedDerivative || !hasDerivativeKeywords(files[j].folder.substringAfterLast('\\')) || hasDerivativeKeywords(w.title)) &&
                 (wantedClean || !hasCleanKeywords(files[j].name)) &&
                 names[j].isNotEmpty() &&
-                (names[j] == t || names[j].contains(t) || (t.contains(names[j]) && names[j].length >= 4))
+                (names[j] == t || names[j].contains(t) || (t.contains(names[j]) && names[j].length >= 4) || (maskRe != null && maskRe.matches(names[j])))
             }.minByOrNull { j -> (if (names[j] == t) 0 else 1000) + abs(names[j].length - t.length) + (if (w.durationMs > 0 && files[j].lengthSec > 0) abs(w.durationMs / 1000 - files[j].lengthSec).toInt() else 0) - (if (hasExplicitKeywords(files[j].name)) 1 else 0) }
             if (best != null) { used[best] = true; out[i] = files[best] }
         }

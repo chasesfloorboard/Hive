@@ -150,6 +150,12 @@ class TrackMatcherTest {
         assertTrue(hasCleanKeywords("Rich N****z"))
         assertTrue(hasCleanKeywords("F*** tha Police"))
         assertTrue(hasCleanKeywords("S**t"))
+        // The underscore mask Windows rips use ("*" is illegal in a filename): "09 J. Cole - Rich N____z.m4a".
+        assertTrue(hasCleanKeywords("Rich N____z"))
+        assertTrue(hasCleanKeywords("09 J. Cole - Rich N____z"))
+        // A single "_" standing in for a space or an illegal character is NOT masking.
+        assertTrue(!hasCleanKeywords("Where's Jermaine_ (Skit)"))
+        assertTrue(!hasCleanKeywords("Earth_Wind_And_Fire"))
         // A single stylised symbol is NOT treated as masking, so real artist/track names are left alone
         // (two-or-more in a row is the censorship signal). This is why "Sh#t" with one '#' wouldn't count.
         assertTrue(!hasCleanKeywords("Rich Niggaz"))
@@ -175,5 +181,33 @@ class TrackMatcherTest {
         assertTrue(!isCleanMismatch("Rich Niggas", "Rich Niggaz"))
         // If clean was explicitly wanted, clean candidate is allowed
         assertTrue(!isCleanMismatch("All Eyes on Me (Clean)", "All Eyes on Me (Clean)"))
+
+        // wantsCleanEdit: only a deliberate "(Clean)"/"radio edit"/"censored" word means the listener asked
+        // for the clean cut. A symbol-masked title is NOT a request for clean (it's just a censored catalogue's
+        // spelling), nor is a plain or explicit title.
+        assertTrue(wantsCleanEdit("All Eyes on Me (Clean Version)"))
+        assertTrue(wantsCleanEdit("Teenage Dirtbag (Radio Edit)"))
+        assertTrue(wantsCleanEdit("All Eyes on Me [Censored]"))
+        assertTrue(!wantsCleanEdit("Rich N****z"))
+        assertTrue(!wantsCleanEdit("Rich Niggaz"))
+        assertTrue(!wantsCleanEdit("All Eyes on Me"))
+
+        // The download-path "Rich N****z" bug: the user's own library entry is the masked clean title, but that
+        // must NOT excuse a censored candidate — a masked wanted title still rejects a clean copy and holds out
+        // for the explicit one. (Before the wantsCleanEdit split, the mask flipped wantClean on and let clean
+        // through across the whole album.)
+        assertTrue(isCleanMismatch("Rich N****z", "Rich N____z"))
+        assertTrue(isCleanMismatch("Rich N****z", "Rich N****z"))
+        assertTrue(!isCleanMismatch("Rich N****z", "Rich Niggaz"))
+
+        // maskedTitleRegex: a masked wanted title matches its uncensored form (reduced to bare a-z0-9), so the
+        // real explicit release is matchable even when the library entry is censored.
+        val rich = maskedTitleRegex("Rich N****z")
+        assertTrue(rich != null && rich.matches("richniggaz"))
+        assertTrue(maskedTitleRegex("Rich N____z")!!.matches("richniggaz"))
+        // A different word sharing only the prefix/suffix does NOT match (anchored, needs the literal flanks).
+        assertTrue(!maskedTitleRegex("Rich N****z")!!.matches("richmanz"))
+        assertNull(maskedTitleRegex("Rich Niggaz")) // no mask -> null, callers keep exact matching
+        assertNull(maskedTitleRegex("F***")) // too little literal text to match safely
     }
 }
