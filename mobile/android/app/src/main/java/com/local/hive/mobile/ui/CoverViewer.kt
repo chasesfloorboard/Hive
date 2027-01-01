@@ -403,7 +403,10 @@ fun CoverViewer(vm: MainViewModel, tracks: List<Track>, fallback: Any?, name: St
         val s0 = scale
         val s1 = (s0 * zoomChange).coerceIn(1f, 5f)
         val c = Offset(frame.width / 2f, frame.height / 2f)
-        offset = clamp(s1, (centroid - c) - ((centroid - c) - offset) * (s1 / s0) + pan)
+        // The gesture runs inside the scaled layer, so `pan` is reported in the zoomed-in local space
+        // (finger pixels / scale); the offset is applied as a screen-space translation, so scale pan back
+        // up or the picture crawls behind the finger at high zoom.
+        offset = clamp(s1, (centroid - c) - ((centroid - c) - offset) * (s1 / s0) + pan * s0)
         scale = s1
     }
     fun animateTo(targetScale: Float, targetOffset: Offset) {
