@@ -717,6 +717,13 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
     )
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom + 12.dp)) {
+            // The tab's heading, at the very top like the other tabs' headers, above the auto-playlist cards.
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("My playlists", style = HiveText.year, color = Hive.colors.text, modifier = Modifier.weight(1f))
+                    BarIcon(Icons.Rounded.FileOpen, "Import M3U", { importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*")) })
+                }
+            }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Favorites counts the liked streamed songs it lists too.
@@ -737,12 +744,6 @@ private fun PlaylistsTab(vm: MainViewModel, nav: HomeNavigation, bottom: Dp, onC
                     // Appears once you have an album with every track loved.
                     if (perfectTracks.isNotEmpty()) item { SmartCard(AutoPlaylist.Perfect.title, countOf(perfectTracks.size, "track"), mosaicCovers(perfectTracks), Icons.Rounded.AutoAwesome,
                         onLongClick = { nav.collection(AutoDjRequest(AutoPlaylist.Perfect.title) { perfectTracks }) }) { nav.openPlaylist(AutoPlaylist.Perfect) } }
-                }
-            }
-            item {
-                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("My playlists", style = HiveText.year, color = Hive.colors.text, modifier = Modifier.weight(1f))
-                    BarIcon(Icons.Rounded.FileOpen, "Import M3U", { importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*")) })
                 }
             }
             // New playlist, always first: a plain one, or a smart one kept up to date by its rules.
