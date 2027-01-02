@@ -74,6 +74,11 @@ import kotlinx.coroutines.delay
 @Composable
 fun LyricsScreen(vm: MainViewModel, onClose: () -> Unit) {
     val c = Hive.colors
+    // The lyrics page is something to watch, not just tap: hold the screen on
+    // while it's open so it doesn't time out mid-song, and let it sleep again
+    // the moment the reader backs out. Scoped here only — the rest of Hive never
+    // keeps the screen awake.
+    KeepScreenAwake()
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     val nowArt by vm.nowArtworkUri.collectAsStateWithLifecycle()
     val aura by vm.aura.collectAsStateWithLifecycle()
