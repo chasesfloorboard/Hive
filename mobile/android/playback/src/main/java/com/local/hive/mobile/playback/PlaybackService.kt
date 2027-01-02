@@ -193,6 +193,12 @@ class PlaybackService : MediaLibraryService() {
         // Plays once a second is buffered (not ExoPlayer's 2.5): streamed songs start sooner, files are instant anyway.
         fun quickStart() = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000).build()
+        // One short line per audible stutter, so a gap in the car names its own cause in car-log.txt.
+        fun describeTrack(p: ExoPlayer): String {
+            val item = p.currentMediaItem
+            val scheme = item?.localConfiguration?.uri?.scheme ?: "?"
+            return "\"${item?.mediaMetadata?.title}\" [$scheme] @${p.currentPosition}ms car=${CarLog.carConnected}"
+        }
         val player = ExoPlayer.Builder(this, renderers(equaliser))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources, HiveExtractorsFactory()))
             .setLoadControl(quickStart())
@@ -200,6 +206,7 @@ class PlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        player.addAnalyticsListener(AudioGlitchLog(this, "main") { describeTrack(player) })
         // The crossfade's second player takes every other song, under the main player's audio focus.
         crossfader = Crossfader(scope, player, equaliser, app.equaliser.state, newCompanion = { processor ->
             ExoPlayer.Builder(this, renderers(processor))
@@ -207,6 +214,7 @@ class PlaybackService : MediaLibraryService() {
                 .setLoadControl(quickStart())
                 .setAudioAttributes(musicAttributes, /* handleAudioFocus = */ false)
                 .build()
+                .also { comp -> comp.addAnalyticsListener(AudioGlitchLog(this, "crossfade") { describeTrack(comp) }) }
         }, stopsAtSongEnd = { app.stopsAtSongEnd }, songGain = { tracks ->
             val eq = app.equaliser.state.value
             val mode = if (eq.replayGain == "smart") (if (ReplayGain.smartUsesAlbum(player)) "album" else "track") else eq.replayGain
